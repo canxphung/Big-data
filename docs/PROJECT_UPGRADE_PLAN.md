@@ -12,8 +12,8 @@ Tài liệu này dùng để giao việc, không phải báo cáo tính năng đ
 
 ### 1.1. Căn cứ đã đọc
 
-- [Thiết kế Big Data gốc](../Hệ%20thống%20IoT%20Big%20Data%20cho%20Nhà%20kính%20thông%20minh%20—%20Tài%20liệu%20thiết%20kế%20%26%20triển%20khai.md), gồm 15 mục và các giai đoạn P1–P8.
-- [README hiện tại](../README.md), [hướng dẫn Docker](../README.docker.md), [Compose hiện tại](../docker-compose.yml).
+- [Thiết kế Big Data gốc](design/bigdata-design.md), gồm 15 mục và các giai đoạn P1–P8.
+- [README hiện tại](../README.md), [hướng dẫn Docker](runbooks/local-development.md), [Compose](../compose.yaml).
 - Mã nguồn gateway/auth, lifecycle và factory của core, models/collectors/scheduling, API, service dữ liệu và routes của frontend, entrypoint/dependencies/tests của AI.
 
 Đã kiểm tra cú pháp bằng `ast.parse` cho **118 file Python**, không thấy lỗi cú pháp. Đã kiểm tra phương thức trùng và ignore rule của Git. **Chưa cài dependencies, chưa chạy build/test ứng dụng, chưa khởi động Docker và chưa đo hiệu năng**; các nhận xét runtime dưới đây là nguy cơ từ việc đọc mã, không thay cho kết quả chạy thật. Workspace chưa có `node_modules` cho web/auth; chưa có `bigdata/` và `.github/`. Git mới khởi tạo chưa có commit, nên chưa có baseline để các agent tách nhánh.

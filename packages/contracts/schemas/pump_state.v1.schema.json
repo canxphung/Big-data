@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pump_state.v1",
+  "title": "Pump state v1 (device-confirmed, retained)",
+  "type": "object",
+  "required": ["command_id", "state", "event_time", "boot_id", "seq"],
+  "properties": {
+    "command_id": {"type": ["string", "null"]},
+    "state": {"enum": ["on", "off", "rejected", "expired", "failed"]},
+    "event_time": {"type": "string"},
+    "boot_id": {"type": "string"},
+    "seq": {"type": "integer", "minimum": 0}
+  }
+}

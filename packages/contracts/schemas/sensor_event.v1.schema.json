@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sensor_event.v1",
+  "title": "Sensor event v1 (MQTT payload from device, before bridge enrichment)",
+  "type": "object",
+  "required": ["schema_version", "message_id", "device_id", "greenhouse_id", "zone_id", "scope", "sensor_type", "value", "unit", "event_time", "seq", "boot_id"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "message_id": {"type": "string", "minLength": 1, "description": "Stable across retries"},
+    "device_id": {"type": "string", "pattern": "^gh[0-9]{2}-(z[0-9]+-)?[a-z0-9_]+$"},
+    "greenhouse_id": {"type": "string"},
+    "zone_id": {"type": ["string", "null"], "description": "null when scope=greenhouse"},
+    "scope": {"enum": ["zone", "greenhouse"]},
+    "sensor_type": {"enum": ["temperature", "humidity", "light", "soil_moisture", "co2", "soil_temperature", "soil_ph", "soil_ec", "water_level", "water_flow"]},
+    "value": {"type": "number"},
+    "unit": {"type": "string"},
+    "event_time": {"type": "string", "pattern": "Z$|[+-][0-9]{2}:[0-9]{2}$", "description": "ISO-8601 with timezone, UTC"},
+    "seq": {"type": "integer", "minimum": 0, "description": "Monotonic within (device_id, boot_id)"},
+    "boot_id": {"type": "string"},
+    "dataset_id": {"type": ["string", "null"]},
+    "battery": {"type": "integer"},
+    "rssi": {"type": "integer"},
+    "fw": {"type": "string"},
+    "source": {"type": "string"}
+  },
+  "allOf": [
+    {"if": {"properties": {"scope": {"const": "greenhouse"}}}, "then": {"properties": {"zone_id": {"type": "null"}}}},
+    {"if": {"properties": {"scope": {"const": "zone"}}}, "then": {"properties": {"zone_id": {"type": "string"}}}}
+  ]
+}

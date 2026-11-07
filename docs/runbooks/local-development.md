@@ -4,10 +4,10 @@
 
 Dự án DA_CNPM_242 là một hệ thống IoT với nhiều microservices. Dự án bao gồm các thành phần sau:
 
-1. **AI_service**: Dịch vụ AI phân tích dữ liệu và đưa ra khuyến nghị (Python, FastAPI)
-2. **api_gateway**: Gateway API cho toàn bộ hệ thống (Golang)
-3. **data_processor**: Dịch vụ xử lý dữ liệu từ cảm biến (Python, FastAPI)
-4. **user_auth_service**: Dịch vụ xác thực người dùng (Node.js, Express)
+1. **services/ai**: Dịch vụ AI phân tích dữ liệu và đưa ra khuyến nghị (Python, FastAPI)
+2. **services/api-gateway**: Gateway API cho toàn bộ hệ thống (Golang)
+3. **services/core-operations**: Dịch vụ xử lý dữ liệu từ cảm biến (Python, FastAPI)
+4. **services/auth**: Dịch vụ xác thực người dùng (Node.js, Express)
 
 ## Cài đặt và Chạy
 
@@ -18,17 +18,17 @@ Dự án DA_CNPM_242 là một hệ thống IoT với nhiều microservices. D�
 
 ### Các bước chạy
 
-1. Đảm bảo bạn đã có tất cả các file .env cần thiết trong mỗi thư mục service
+1. Đảm bảo bạn đã có tất cả các file .env cần thiết trong mỗi thư mục service trong services/ (copy từ .env.example nếu có)
 2. Chạy toàn bộ hệ thống:
 
 ```bash
-docker-compose up -d
+docker compose -f compose.yaml up -d
 ```
 
 3. Để dừng hệ thống:
 
 ```bash
-docker-compose down
+docker compose -f compose.yaml down
 ```
 
 ## Cổng truy cập
@@ -79,7 +79,7 @@ Nếu bạn thay đổi Dockerfile hoặc requirements:
 
 ```bash
 docker-compose build <tên_service>
-docker-compose up -d <tên_service>
+docker compose -f compose.yaml up -d <tên_service>
 ```
 
 ## Môi trường phát triển
@@ -88,7 +88,7 @@ docker-compose up -d <tên_service>
 
 ```bash
 # Chạy các dịch vụ hỗ trợ (Redis, PostgreSQL, MongoDB)
-docker-compose up -d redis postgres mongodb
+docker compose -f compose.yaml up -d redis postgres mongodb
 
 # Phát triển một dịch vụ cụ thể trên máy local
 cd <thư_mục_service>

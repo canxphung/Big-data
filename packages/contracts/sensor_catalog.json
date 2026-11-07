@@ -1,0 +1,218 @@
+{
+  "catalog_version": "1.0.0",
+  "topology": {
+    "greenhouses": 3,
+    "zones_per_greenhouse": 4,
+    "streams": 111,
+    "greenhouse_scope_key": "_greenhouse"
+  },
+  "sensors": [
+    {
+      "sensor_type": "temperature",
+      "label": "Nhiệt độ không khí",
+      "unit": "°C",
+      "scope": "zone",
+      "period_s": 5,
+      "valid_range": {
+        "min": -40,
+        "max": 80
+      },
+      "stale_after_s": 15,
+      "aliases": [],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 15,
+        "normal_max": 35,
+        "critical_below": 10,
+        "critical_above": 40
+      }
+    },
+    {
+      "sensor_type": "humidity",
+      "label": "Độ ẩm không khí",
+      "unit": "%",
+      "scope": "zone",
+      "period_s": 5,
+      "valid_range": {
+        "min": 0,
+        "max": 100
+      },
+      "stale_after_s": 15,
+      "aliases": [],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 40,
+        "normal_max": 80,
+        "critical_below": 30,
+        "critical_above": 90
+      }
+    },
+    {
+      "sensor_type": "light",
+      "label": "Cường độ ánh sáng",
+      "unit": "lux",
+      "scope": "zone",
+      "period_s": 5,
+      "valid_range": {
+        "min": 0,
+        "max": 65535
+      },
+      "stale_after_s": 15,
+      "aliases": [],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 200,
+        "normal_max": 10000,
+        "critical_below": 50,
+        "critical_above": null,
+        "active_hours_local": {
+          "start": "07:00",
+          "end": "17:00"
+        },
+        "outside_active_hours": "normal"
+      }
+    },
+    {
+      "sensor_type": "soil_moisture",
+      "label": "Độ ẩm đất",
+      "unit": "%",
+      "scope": "zone",
+      "period_s": 10,
+      "valid_range": {
+        "min": 0,
+        "max": 100
+      },
+      "stale_after_s": 30,
+      "aliases": [
+        "moisture",
+        "soil"
+      ],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 30,
+        "normal_max": 80,
+        "critical_below": 20,
+        "critical_above": 90
+      }
+    },
+    {
+      "sensor_type": "co2",
+      "label": "Nồng độ CO2",
+      "unit": "ppm",
+      "scope": "zone",
+      "period_s": 10,
+      "valid_range": {
+        "min": 0,
+        "max": 5000
+      },
+      "stale_after_s": 30,
+      "aliases": [],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 350,
+        "normal_max": 1500,
+        "critical_below": 250,
+        "critical_above": 2500
+      }
+    },
+    {
+      "sensor_type": "soil_temperature",
+      "label": "Nhiệt độ đất",
+      "unit": "°C",
+      "scope": "zone",
+      "period_s": 30,
+      "valid_range": {
+        "min": -55,
+        "max": 125
+      },
+      "stale_after_s": 90,
+      "aliases": [],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 15,
+        "normal_max": 30,
+        "critical_below": 10,
+        "critical_above": 35
+      }
+    },
+    {
+      "sensor_type": "soil_ph",
+      "label": "Độ pH đất",
+      "unit": "pH",
+      "scope": "zone",
+      "period_s": 60,
+      "valid_range": {
+        "min": 0,
+        "max": 14
+      },
+      "stale_after_s": 180,
+      "aliases": [],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 5.5,
+        "normal_max": 7.5,
+        "critical_below": 5.0,
+        "critical_above": 8.0
+      }
+    },
+    {
+      "sensor_type": "soil_ec",
+      "label": "Độ dẫn điện đất",
+      "unit": "mS/cm",
+      "scope": "zone",
+      "period_s": 60,
+      "valid_range": {
+        "min": 0,
+        "max": 20
+      },
+      "stale_after_s": 180,
+      "aliases": [],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 0.8,
+        "normal_max": 3.0,
+        "critical_below": 0.5,
+        "critical_above": 4.0
+      }
+    },
+    {
+      "sensor_type": "water_level",
+      "label": "Mực nước bồn chứa",
+      "unit": "%",
+      "scope": "greenhouse",
+      "period_s": 10,
+      "valid_range": {
+        "min": 0,
+        "max": 100
+      },
+      "stale_after_s": 30,
+      "aliases": [],
+      "status_rule": {
+        "type": "static",
+        "normal_min": 30,
+        "normal_max": null,
+        "critical_below": 15,
+        "critical_above": null
+      }
+    },
+    {
+      "sensor_type": "water_flow",
+      "label": "Lưu lượng nước tưới",
+      "unit": "L/min",
+      "scope": "zone",
+      "period_s": 2,
+      "valid_range": {
+        "min": 0,
+        "max": 30
+      },
+      "stale_after_s": 15,
+      "aliases": [],
+      "status_rule": {
+        "type": "pump_state_cross_rule",
+        "pump_off_leak_above": 0.5,
+        "pump_on_no_flow_below": 0.5,
+        "pump_on_no_flow_after_s": 30
+      }
+    }
+  ]
+}

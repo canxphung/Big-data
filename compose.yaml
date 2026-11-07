@@ -1,16 +1,17 @@
-version: '3.8'
+name: da_cnpm_242  # giữ tên project cũ để không đổi tên volume
+
 
 services:
   ai_service:
-    build: ./AI_service
+    build: ./services/ai
     container_name: ai_service
     ports:
       - "8080:8080"
     volumes:
-      - ./AI_service:/app
+      - ./services/ai:/app
       - ai_service_data:/app/data
     env_file:
-      - ./AI_service/.env
+      - ./services/ai/.env
     depends_on:
       - redis
       - postgres
@@ -19,14 +20,14 @@ services:
     restart: unless-stopped
 
   api_gateway:
-    build: ./api_gateway
+    build: ./services/api-gateway
     container_name: api_gateway
     ports:
       - "8000:8000"
     volumes:
-      - ./api_gateway:/app
+      - ./services/api-gateway:/app
     env_file:
-      - ./api_gateway/.env
+      - ./services/api-gateway/.env
     depends_on:
       - ai_service
       - data_processor
@@ -36,15 +37,15 @@ services:
     restart: unless-stopped
 
   data_processor:
-    build: ./data_processor
+    build: ./services/core-operations
     container_name: data_processor
     ports:
       - "8001:8000"
     volumes:
-      - ./data_processor:/app
+      - ./services/core-operations:/app
       - data_processor_logs:/app/logs
     env_file:
-      - ./data_processor/.env
+      - ./services/core-operations/.env
     depends_on:
       - redis
       - firebase
@@ -53,14 +54,14 @@ services:
     restart: unless-stopped
 
   user_auth_service:
-    build: ./user_auth_service
+    build: ./services/auth
     container_name: user_auth_service
     ports:
       - "3000:3000"
     volumes:
-      - ./user_auth_service:/app
+      - ./services/auth:/app
     env_file:
-      - ./user_auth_service/.env
+      - ./services/auth/.env
     depends_on:
       - mongodb
     networks:

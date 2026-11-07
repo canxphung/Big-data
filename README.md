@@ -36,7 +36,7 @@ Hệ thống được chia làm 5 thành phần chính:
 
 ### Cấu trúc thư mục:
 ```
-api-gateway/
+services/api-gateway/
 ├── cmd/
 │   └── server/
 │       └── main.go
@@ -46,7 +46,7 @@ api-gateway/
 
 ### Cài đặt:
 ```bash
-cd api-gateway
+cd services/api-gateway
 # (Tuỳ chọn) cập nhật module
 go mod tidy
 ```
@@ -62,7 +62,7 @@ go run ./cmd/server/main.go
 
 ### Cấu trúc thư mục:
 ```
-auth-service/
+services/auth/
 ├── src/
 ├── package.json
 └── ...
@@ -70,7 +70,7 @@ auth-service/
 
 ### Cài đặt:
 ```bash
-cd auth-service
+cd services/auth
 npm install
 ```
 
@@ -85,7 +85,7 @@ npm run start
 
 ### Cấu trúc thư mục:
 ```
-core-operations/
+services/core-operations/
 ├── main.py
 ├── requirements.txt
 └── ...
@@ -93,7 +93,7 @@ core-operations/
 
 ### Cài đặt môi trường ảo và thư viện:
 ```bash
-cd core-operations
+cd services/core-operations
 python -m venv venv
 source venv/bin/activate  # Linux/macOS
 venv\Scripts\activate     # Windows
@@ -111,7 +111,7 @@ python main.py
 
 ### Cấu trúc thư mục:
 ```
-ai-service/
+services/ai/
 ├── main.py
 ├── requirements.txt
 └── ...
@@ -119,7 +119,7 @@ ai-service/
 
 ### Cài đặt môi trường ảo và thư viện:
 ```bash
-cd ai-service
+cd services/ai
 python -m venv venv
 source venv/bin/activate  # Linux/macOS
 venv\Scripts\activate     # Windows
@@ -137,7 +137,7 @@ python main.py
 
 ### Cấu trúc thư mục:
 ```
-frontend/
+apps/web/
 ├── index.html
 ├── package.json
 ├── vite.config.js
@@ -147,7 +147,7 @@ frontend/
 
 ### Cài đặt:
 ```bash
-cd frontend
+cd apps/web
 npm install
 ```
 
