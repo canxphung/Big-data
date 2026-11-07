@@ -62,5 +62,46 @@ class FixtureTest(unittest.TestCase):
             self.assertEqual(not errors, f['expect'] == 'valid', f['id'])
 
 
+class StorageContractTest(unittest.TestCase):
+    def test_cql_schema_tables(self):
+        cql = (ROOT / 'cql' / 'schema.cql').read_text(encoding='utf-8')
+        required_tables = [
+            'sensor_readings',
+            'sensor_agg_1m',
+            'alerts',
+            'sensor_daily_stats',
+            'soil_moisture_forecast'
+        ]
+        for tbl in required_tables:
+            self.assertIn(f'CREATE TABLE IF NOT EXISTS iot.{tbl}', cql, f"Missing table {tbl}")
+        # Verify message_id is in sensor_readings PRIMARY KEY for idempotent upsert
+        self.assertIn('PRIMARY KEY ((greenhouse_id, zone_id, sensor_type, day), event_time, message_id)', cql)
+
+    def test_redis_keys_contract(self):
+        redis_keys = json.loads((ROOT / 'redis_keys.json').read_text(encoding='utf-8'))
+        patterns = [k['pattern'] for k in redis_keys['keys']]
+        self.assertIn('gh:{gh}:z:{zone}:latest:{sensor_type}', patterns)
+        self.assertIn('gh:{gh}:water_level:latest', patterns)
+        self.assertIn('cmd:{command_id}', patterns)
+        self.assertIn('pipeline:metrics:latest', patterns)
+
+    def test_openapi_contract_endpoints(self):
+        api_text = (ROOT / 'openapi' / 'bigdata-api.yaml').read_text(encoding='utf-8')
+        required_paths = [
+            '/bigdata/catalog:',
+            '/bigdata/zones:',
+            '/bigdata/zones/{gh}/{zone}/latest:',
+            '/bigdata/readings:',
+            '/bigdata/aggregates:',
+            '/bigdata/alerts:',
+            '/bigdata/daily-stats:',
+            '/bigdata/pipeline/metrics:',
+            '/bigdata/zones/{gh}/{zone}/pump/{action}:',
+            '/bigdata/commands/{command_id}:'
+        ]
+        for p in required_paths:
+            self.assertIn(p, api_text, f"Missing path {p}")
+
+
 if __name__ == '__main__':
     unittest.main()

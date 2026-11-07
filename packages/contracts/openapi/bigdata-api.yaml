@@ -1,0 +1,376 @@
+openapi: 3.0.3
+info:
+  title: Greenhouse Big Data Operations API
+  version: 1.0.0
+  description: Unified Big Data REST API exposed by core-operations and proxied via API Gateway.
+servers:
+  - url: /api/v1/core-operations
+    description: Via API Gateway
+  - url: /api
+    description: Direct Core Operations Service
+
+paths:
+  /bigdata/catalog:
+    get:
+      summary: Lấy danh mục 10 cảm biến và topology chuẩn
+      operationId: getCatalog
+      responses:
+        '200':
+          description: Sensor catalog definition
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  catalog_version:
+                    type: string
+                    example: "1.0.0"
+                  sensors:
+                    type: array
+                    items:
+                      type: object
+
+  /bigdata/zones:
+    get:
+      summary: Danh sách nhà kính, các zone và trạng thái online/stale
+      operationId: getZones
+      responses:
+        '200':
+          description: Danh sách zone
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  greenhouses:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        greenhouse_id:
+                          type: string
+                          example: "gh01"
+                        zones:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              zone_id:
+                                type: string
+                                example: "z1"
+                              last_seen:
+                                type: string
+                                format: date-time
+                              is_stale:
+                                type: boolean
+
+  /bigdata/zones/{gh}/{zone}/latest:
+    get:
+      summary: Giá trị mới nhất của 9 cảm biến zone kèm water_level nhà kính
+      operationId: getZoneLatest
+      parameters:
+        - name: gh
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: zone
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Latest readings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  greenhouse_id:
+                    type: string
+                  zone_id:
+                    type: string
+                  readings:
+                    type: object
+                    description: Key là sensor_type, value là reading object
+                  server_time:
+                    type: string
+                    format: date-time
+
+  /bigdata/readings:
+    get:
+      summary: Truy vấn dữ liệu thô (raw points) theo khoảng thời gian
+      operationId: getReadings
+      parameters:
+        - name: gh
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: zone
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: sensor_type
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 500
+            maximum: 2000
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Danh sách bản ghi điểm đo thô
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                  next_cursor:
+                    type: string
+                    nullable: true
+
+  /bigdata/aggregates:
+    get:
+      summary: Truy vấn số liệu tổng hợp cửa sổ 1 phút từ Cassandra
+      operationId: getAggregates
+      parameters:
+        - name: gh
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: sensor_type
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Dữ liệu tổng hợp cửa sổ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+
+  /bigdata/alerts:
+    get:
+      summary: Danh sách cảnh báo thời gian thực và lịch sử
+      operationId: getAlerts
+      parameters:
+        - name: gh
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: severity
+          in: query
+          schema:
+            type: string
+            enum: [warning, critical]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+      responses:
+        '200':
+          description: Danh sách cảnh báo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  alerts:
+                    type: array
+                    items:
+                      type: object
+
+  /bigdata/daily-stats:
+    get:
+      summary: Thống kê ngày (completeness, p95, min, max, avg)
+      operationId: getDailyStats
+      parameters:
+        - name: gh
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: sensor_type
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: days
+          in: query
+          schema:
+            type: integer
+            default: 7
+      responses:
+        '200':
+          description: Thống kê ngày
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stats:
+                    type: array
+                    items:
+                      type: object
+
+  /bigdata/pipeline/metrics:
+    get:
+      summary: Metrics hiệu năng toàn pipeline
+      operationId: getPipelineMetrics
+      responses:
+        '200':
+          description: Metrics pipeline
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ingest_rate_1m:
+                    type: number
+                  processing_rate_1m:
+                    type: number
+                  p95_latency_ms:
+                    type: number
+                  spark_lag_events:
+                    type: integer
+                  updated_at:
+                    type: string
+                    format: date-time
+
+  /bigdata/zones/{gh}/{zone}/pump/{action}:
+    post:
+      summary: Điều khiển bơm cho zone chỉ định
+      operationId: controlPump
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: gh
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: zone
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: action
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [on, off]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                duration_s:
+                  type: integer
+                  minimum: 1
+                  maximum: 3600
+                  default: 60
+      responses:
+        '202':
+          description: Command accepted and queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  command_id:
+                    type: string
+                  status:
+                    type: string
+                    example: "pending"
+                  issued_at:
+                    type: string
+                    format: date-time
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden
+
+  /bigdata/commands/{command_id}:
+    get:
+      summary: Kiểm tra trạng thái thực thi lệnh bơm
+      operationId: getCommandStatus
+      parameters:
+        - name: command_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Trạng thái lệnh
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  command_id:
+                    type: string
+                  status:
+                    type: string
+                    enum: [pending, applied, rejected, expired, failed]
+                  updated_at:
+                    type: string
+                    format: date-time
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

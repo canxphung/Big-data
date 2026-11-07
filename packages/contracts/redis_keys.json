@@ -1,0 +1,94 @@
+{
+  "version": "1.0.0",
+  "description": "Redis Key Patterns, Data Types, and Semantics for Greenhouse IoT & Big Data",
+  "keys": [
+    {
+      "pattern": "gh:{gh}:z:{zone}:latest:{sensor_type}",
+      "type": "hash",
+      "description": "Giá trị mới nhất của 9 cảm biến cấp zone",
+      "fields": {
+        "event_time": "ISO-8601 UTC timestamp",
+        "value": "float string",
+        "unit": "string",
+        "status": "normal | warning | critical | unknown",
+        "quality": "valid | invalid",
+        "source": "simulator | device",
+        "message_id": "UUID v4",
+        "seq": "integer",
+        "boot_id": "string",
+        "served_at": "ISO-8601 UTC timestamp"
+      },
+      "ttl_policy": "max(3 * period_s, 15s) computed by client; key itself is persistent in Redis AOF",
+      "update_rule": "Monotonic: only update if new (event_time > current.event_time) or (event_time == current.event_time and seq > current.seq)"
+    },
+    {
+      "pattern": "gh:{gh}:water_level:latest",
+      "type": "hash",
+      "description": "Giá trị mới nhất của water_level (scope=greenhouse, dùng chung cả nhà kính)",
+      "fields": {
+        "event_time": "ISO-8601 UTC timestamp",
+        "value": "float string",
+        "unit": "%",
+        "status": "normal | warning | critical",
+        "quality": "valid | invalid",
+        "source": "simulator | device",
+        "message_id": "UUID v4",
+        "seq": "integer",
+        "boot_id": "string",
+        "served_at": "ISO-8601 UTC timestamp"
+      },
+      "ttl_policy": "30s stale threshold"
+    },
+    {
+      "pattern": "gh:{gh}:active_zones",
+      "type": "set",
+      "description": "Tập các zone_id hoạt động trong nhà kính (e.g., {'z1', 'z2', 'z3', 'z4'})"
+    },
+    {
+      "pattern": "gh:{gh}:z:{zone}:actuator:pump:state",
+      "type": "hash",
+      "description": "Trạng thái thực tế của bơm (retained từ actuator)",
+      "fields": {
+        "state": "on | off | rejected | expired | failed",
+        "command_id": "UUID or null",
+        "event_time": "ISO-8601 UTC timestamp",
+        "boot_id": "string",
+        "seq": "integer"
+      }
+    },
+    {
+      "pattern": "cmd:{command_id}",
+      "type": "hash",
+      "description": "Vòng đời lệnh điều khiển bơm",
+      "fields": {
+        "command_id": "UUID",
+        "greenhouse_id": "string",
+        "zone_id": "string",
+        "action": "on | off",
+        "duration_s": "integer",
+        "issued_at": "ISO-8601 UTC",
+        "expires_at": "ISO-8601 UTC",
+        "status": "pending | applied | rejected | expired | failed",
+        "actor": "user | schedule | auto",
+        "updated_at": "ISO-8601 UTC",
+        "rejection_reason": "string or empty"
+      },
+      "ttl_seconds": 86400
+    },
+    {
+      "pattern": "pipeline:metrics:latest",
+      "type": "hash",
+      "description": "Metrics giám sát luồng dữ liệu thời gian thực",
+      "fields": {
+        "ingest_rate_1m": "float msg/s",
+        "processing_rate_1m": "float msg/s",
+        "p95_latency_ms": "float ms",
+        "spark_lag_events": "integer",
+        "total_ingested": "bigint",
+        "total_valid": "bigint",
+        "total_invalid": "bigint",
+        "updated_at": "ISO-8601 UTC"
+      }
+    }
+  ]
+}
