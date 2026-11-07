@@ -93,7 +93,8 @@ func LoadConfig() *Config {
 	viper.BindEnv("services.userAuthServiceURL", "USER_AUTH_SERVICE_URL")
 	viper.BindEnv("services.coreOperationServiceURL", "CORE_OPERATION_SERVICE_URL")
 	viper.BindEnv("services.aiServiceURL", "AI_SERVICE_URL")
-	viper.BindEnv("jwt.secretKey", "JWT_SECRET_KEY")
+	// Chấp nhận cả JWT_SECRET_KEY và JWT_SECRET (tên biến của auth service)
+	viper.BindEnv("jwt.secretKey", "JWT_SECRET_KEY", "JWT_SECRET")
 
 	// Try to read the config file
 	if err := viper.ReadInConfig(); err != nil {

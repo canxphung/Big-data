@@ -69,14 +69,10 @@ class TemperatureReading(SensorReading):
             return SensorStatus.UNKNOWN
             
         value = values['value']
-        if value < 10:  # Nhiệt độ quá thấp
+        if value < 10 or value > 40:  # Nguy hiểm (kiểm tra trước cảnh báo)
             return SensorStatus.CRITICAL
-        elif value < 15:  # Nhiệt độ thấp
+        elif value < 15 or value > 35:  # Cảnh báo
             return SensorStatus.WARNING
-        elif value > 35:  # Nhiệt độ cao
-            return SensorStatus.WARNING
-        elif value > 40:  # Nhiệt độ quá cao
-            return SensorStatus.CRITICAL
         return SensorStatus.NORMAL
 
 class HumidityReading(SensorReading):
@@ -91,14 +87,10 @@ class HumidityReading(SensorReading):
             return SensorStatus.UNKNOWN
             
         value = values['value']
-        if value < 30:  # Độ ẩm quá thấp
+        if value < 30 or value > 90:  # Nguy hiểm (kiểm tra trước cảnh báo)
             return SensorStatus.CRITICAL
-        elif value < 40:  # Độ ẩm thấp
+        elif value < 40 or value > 80:  # Cảnh báo
             return SensorStatus.WARNING
-        elif value > 80:  # Độ ẩm cao
-            return SensorStatus.WARNING
-        elif value > 90:  # Độ ẩm quá cao
-            return SensorStatus.CRITICAL
         return SensorStatus.NORMAL
 
 class SoilMoistureReading(SensorReading):
@@ -113,14 +105,10 @@ class SoilMoistureReading(SensorReading):
             return SensorStatus.UNKNOWN
             
         value = values['value']
-        if value < 20:  # Đất quá khô
+        if value < 20 or value > 90:  # Nguy hiểm (kiểm tra trước cảnh báo)
             return SensorStatus.CRITICAL
-        elif value < 30:  # Đất khô
+        elif value < 30 or value > 80:  # Cảnh báo
             return SensorStatus.WARNING
-        elif value > 80:  # Đất ẩm
-            return SensorStatus.WARNING
-        elif value > 90:  # Đất quá ẩm
-            return SensorStatus.CRITICAL
         return SensorStatus.NORMAL
 
 class EnvironmentSnapshot(BaseModel):

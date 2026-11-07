@@ -9,10 +9,14 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+// TokenTypeAccess là giá trị claim "type" của access token (auth service cấp).
+const TokenTypeAccess = "access"
+
 // Claims defines the custom JWT claims structure
 type Claims struct {
-	UserID string `json:"user_id"`
+	UserID string `json:"user_id,omitempty"` // legacy; ưu tiên claim chuẩn "sub"
 	Role   string `json:"role"`
+	Type   string `json:"type,omitempty"` // "access" | "refresh" (do auth service cấp)
 	jwt.RegisteredClaims
 }
 
@@ -39,7 +43,9 @@ func (m *JWTManager) GenerateToken(userID, role string) (string, error) {
 	claims := Claims{
 		UserID: userID,
 		Role:   role,
+		Type:   TokenTypeAccess,
 		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(now.Add(m.expiration)),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
@@ -73,6 +79,18 @@ func (m *JWTManager) ValidateToken(tokenString string) (*Claims, error) {
 	claims, ok := token.Claims.(*Claims)
 	if !ok || !token.Valid {
 		return nil, errors.New("invalid token")
+	}
+
+	// Chỉ chấp nhận access token; refresh token không được dùng để gọi API.
+	if claims.Type != TokenTypeAccess {
+		return nil, errors.New("token is not an access token")
+	}
+	// Auth service dùng "sub"; giữ "user_id" làm fallback cho token cũ.
+	if claims.Subject != "" {
+		claims.UserID = claims.Subject
+	}
+	if claims.UserID == "" {
+		return nil, errors.New("token has no subject")
 	}
 
 	return claims, nil

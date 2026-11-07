@@ -350,37 +350,7 @@ class BaseCollector(Generic[T], ABC):
             logger.error(f"Error collecting historical data for {self.sensor_type}: {str(e)}")
             return self.get_recent_readings_from_cache(limit)
     
-    def _cache_reading(self, reading: SensorReading) -> bool:
-        """
-        Lưu đọc cảm biến vào cache.
-        
-        Args:
-            reading: Đọc cảm biến cần lưu
-            
-        Returns:
-            bool: Thành công hay thất bại
-        """
-        try:
-            # Tạo khóa Redis
-            cache_key = f"{self.key_prefix}{self.sensor_type.value}:latest"
-            
-            # Lưu giá trị với thời gian hết hạn
-            expiration = self.config.get('redis.default_expiration', 3600)  # 1 giờ mặc định
-            # MODIFIED: Store as JSON string to ensure datetime is serialized correctly
-            self.redis_client.set(cache_key, reading.json(), expiration) 
-            
-            # Lưu vào danh sách lịch sử gần đây (already stores as JSON string)
-            history_key = f"{self.key_prefix}{self.sensor_type.value}:history"
-            self.redis_client.redis.lpush(history_key, reading.json())
-            # Giữ chỉ 100 giá trị gần nhất
-            self.redis_client.redis.ltrim(history_key, 0, 99)
-            
-            return True
-            
-        except Exception as e:
-            logger.error(f"Error caching reading for {self.sensor_type}: {str(e)}")
-            return False
-    
+
     def _store_reading(self, reading: SensorReading) -> bool:
         """
         Lưu đọc cảm biến vào storage dài hạn.
