@@ -1,14 +1,14 @@
 # API Gateway Configuration
 server:
-  port: "3000"
+  port: "8000"
   readTimeout: "15s"
   writeTimeout: "15s"
   shutdownTimeout: "5s"
 
 services:
-  userAuthServiceURL: "http://localhost:8001"
-  coreOperationServiceURL: "http://localhost:8002"
-  aiServiceURL: "http://localhost:8003"
+  userAuthServiceURL: "http://localhost:3001"
+  coreOperationServiceURL: "http://localhost:8001"
+  aiServiceURL: "http://localhost:8080"
 
 jwt:
   secretKey: "your-secret-key-here-change-this-in-production"

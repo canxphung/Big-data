@@ -79,7 +79,10 @@ class DataManager:
         self.collection_interval = 60  # Mặc định: 60 giây
 
         self._snapshot_cache_key = "environment:snapshot:latest"
-        self._snapshot_cache_ttl = 120  # 2 phút
+        # Cấu hình snapshot cache TTL theo data_source để không che dữ liệu luồng (F09)
+        data_source = str(self.config.get('data_source', os.getenv('DATA_SOURCE', 'adafruit'))).lower()
+        default_ttl = 3 if data_source == 'bigdata' else 120
+        self._snapshot_cache_ttl = int(self.config.get('data.snapshot_cache_ttl', default_ttl))
         
         self._initialized = True
         logger.info(f"DataManager initialized (max_data_age: {self.max_data_age}s)")

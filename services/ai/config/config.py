@@ -18,8 +18,8 @@ MODEL_STORAGE_PATH = os.getenv('MODEL_STORAGE_PATH')
 CACHE_STORAGE_PATH = os.getenv('CACHE_STORAGE_PATH')
 
 # API configuration
-API_HOST = os.getenv('API_HOST')
-API_PORT = int(os.getenv('API_PORT'))
+API_HOST = os.getenv('API_HOST', '0.0.0.0')
+API_PORT = int(os.getenv('API_PORT', '8080'))
 
 # Cấu hình tích hợp Core Operations Service
 CORE_OPS_API_URL = os.getenv('CORE_OPS_API_URL')

@@ -10,8 +10,16 @@ services:
     volumes:
       - ./services/ai:/app
       - ai_service_data:/app/data
+    environment:
+      - API_HOST=0.0.0.0
+      - API_PORT=8080
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-iot_db}
+      - CORE_OPS_API_URL=http://data_processor:8000
+      - CORE_OPS_REDIS_HOST=redis
+      - CORE_OPS_REDIS_PORT=6379
     env_file:
-      - ./services/ai/.env
+      - path: ./services/ai/.env
+        required: false
     depends_on:
       - redis
       - postgres
@@ -26,8 +34,15 @@ services:
       - "8000:8000"
     volumes:
       - ./services/api-gateway:/app
+    environment:
+      - GATEWAY_PORT=8000
+      - USER_AUTH_SERVICE_URL=http://user_auth_service:3001
+      - CORE_OPERATION_SERVICE_URL=http://data_processor:8000
+      - AI_SERVICE_URL=http://ai_service:8080
+      - JWT_SECRET_KEY=${JWT_SECRET:-dev-secret-key-change-in-production}
     env_file:
-      - ./services/api-gateway/.env
+      - path: ./services/api-gateway/.env
+        required: false
     depends_on:
       - ai_service
       - data_processor
@@ -44,8 +59,15 @@ services:
     volumes:
       - ./services/core-operations:/app
       - data_processor_logs:/app/logs
+    environment:
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - DATA_SOURCE=bigdata
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
     env_file:
-      - ./services/core-operations/.env
+      - path: ./services/core-operations/.env
+        required: false
     depends_on:
       - redis
       - firebase
@@ -57,11 +79,19 @@ services:
     build: ./services/auth
     container_name: user_auth_service
     ports:
-      - "3000:3000"
+      - "3001:3001"
     volumes:
       - ./services/auth:/app
+    environment:
+      - PORT=3001
+      - HOST=0.0.0.0
+      - MONGODB_URI=mongodb://${MONGO_USERNAME:-root}:${MONGO_PASSWORD:-password}@mongodb:27017/${MONGO_DB:-auth_db}?authSource=admin
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=${JWT_SECRET:-dev-secret-key-change-in-production}
     env_file:
-      - ./services/auth/.env
+      - path: ./services/auth/.env
+        required: false
     depends_on:
       - mongodb
     networks:

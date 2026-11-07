@@ -70,6 +70,7 @@ func LoadConfig() *Config {
 	viper.SetConfigType("yaml")
 	viper.AddConfigPath(".")
 	viper.AddConfigPath("./config")
+	viper.AddConfigPath("./internal/config")
 	viper.AddConfigPath("/etc/api-gateway")
 
 	// Set defaults
