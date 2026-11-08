@@ -1,10 +1,17 @@
 """
 Lớp tiện ích để thao tác với Firebase Realtime Database.
 """
+from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Union
-import firebase_admin
-from firebase_admin import db
+try:
+    import firebase_admin
+    from firebase_admin import db
+    HAS_FIREBASE = True
+except ImportError:
+    firebase_admin = None
+    db = None
+    HAS_FIREBASE = False
 from datetime import datetime
 import json
 
@@ -24,7 +31,7 @@ class FirebaseClient:
         """
         self.base_path = base_path
         # Đảm bảo Firebase đã được khởi tạo
-        if not firebase_admin._apps:
+        if firebase_admin is None or not firebase_admin._apps:
             raise RuntimeError("Firebase app is not initialized. Call firebase_admin.initialize_app() first.")
         
     def _get_reference(self, path: Optional[str] = None) -> db.Reference:

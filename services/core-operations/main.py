@@ -52,25 +52,27 @@ async def lifespan(app: FastAPI):
     factory = get_service_factory()
     factory.init_all_services()
     
-    # Khởi tạo các feed Adafruit cần thiết
-    # Khởi tạo các feed Adafruit cần thiết
-    logger.info("Initializing required Adafruit IO feeds")
-    adafruit_client = factory.create_adafruit_client()
+    # Khởi tạo các feed Adafruit cần thiết (chỉ khi không ở chế độ Big Data)
+    data_source = os.getenv("DATA_SOURCE", "adafruit").lower()
+    if data_source != "bigdata":
+        logger.info("Initializing required Adafruit IO feeds")
+        adafruit_client = factory.create_adafruit_client()
 
-    # Lấy tên feed thực từ config
-    config = factory.get_config_loader()
-    required_feeds = [
-        config.get('adafruit.sensor_feeds.light'),
-        config.get('adafruit.sensor_feeds.temperature'), 
-        config.get('adafruit.sensor_feeds.humidity'),
-        config.get('adafruit.sensor_feeds.soil_moisture'),
-        config.get('adafruit.actuator_feeds.water_pump')
-    ]
+        # Lấy tên feed thực từ config
+        config = factory.get_config_loader()
+        required_feeds = [
+            config.get('adafruit.sensor_feeds.light'),
+            config.get('adafruit.sensor_feeds.temperature'),
+            config.get('adafruit.sensor_feeds.humidity'),
+            config.get('adafruit.sensor_feeds.soil_moisture'),
+            config.get('adafruit.actuator_feeds.water_pump')
+        ]
 
-    # Lọc bỏ None values
-    required_feeds = [f for f in required_feeds if f]
-
-    adafruit_client.initialize_feeds(required_feeds)
+        # Lọc bỏ None values
+        required_feeds = [f for f in required_feeds if f]
+        adafruit_client.initialize_feeds(required_feeds)
+    else:
+        logger.info("DATA_SOURCE=bigdata: Bỏ qua khởi tạo feed Adafruit IO Cloud")
     
     # QUAN TRỌNG: Đăng ký routes sau khi các kết nối đã được khởi tạo
     register_routes(app)
@@ -281,20 +283,29 @@ async def health_check():
         adafruit_client = factory.create_adafruit_client()
         
         # Kiểm tra Redis
-        redis_ok = redis_client.exists("test_key") is not None
-        
-        # Kiểm tra Adafruit
-        adafruit_feeds = None
         try:
-            adafruit_feeds = adafruit_client.client.feeds()
-            adafruit_ok = True
+            redis_ok = bool(redis_client.redis.ping())
         except Exception:
-            adafruit_ok = False
+            redis_ok = False
+
+        # Kiểm tra Adafruit hoặc Big Data stream
+        data_source = os.getenv("DATA_SOURCE", "adafruit").lower()
+        if data_source == "bigdata":
+            adafruit_ok = True
+            adafruit_feeds = []
+        else:
+            adafruit_feeds = None
+            try:
+                adafruit_feeds = adafruit_client.client.feeds()
+                adafruit_ok = True
+            except Exception:
+                adafruit_ok = False
         
         health_status = {
             "status": "healthy",
             "timestamp": datetime.now().isoformat(),
             "version": VERSION,
+            "data_source": data_source,
             "sensors": {
                 "available": len(latest_readings),
                 "status": "ok" if len(latest_readings) > 0 else "warning"
@@ -306,13 +317,15 @@ async def health_check():
             },
             "connections": {
                 "redis": "ok" if redis_ok else "error",
-                "adafruit": "ok" if adafruit_ok else "error",
+                "data_source": data_source,
+                "adafruit": "skipped" if data_source == "bigdata" else ("ok" if adafruit_ok else "error"),
                 "adafruit_feeds": len(adafruit_feeds) if adafruit_feeds else 0
             }
         }
         
         # Xác định HTTP status code
-        if (not redis_ok or not adafruit_ok or len(latest_readings) == 0):
+        if not redis_ok or (data_source != "bigdata" and (not adafruit_ok or not latest_readings)):
+            health_status["status"] = "unhealthy"
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content=health_status

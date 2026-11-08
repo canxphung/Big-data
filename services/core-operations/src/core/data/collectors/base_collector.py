@@ -19,7 +19,6 @@ from src.core.data.models import (
 # Tránh circular import
 # from src.infrastructure import ServiceFactory
 from src.infrastructure.database import RedisClient, FirebaseClient
-from src.adapters.cloud.adafruit import AdafruitIOClient
 
 logger = logging.getLogger(__name__)
 

@@ -4,8 +4,16 @@ Thiết lập kết nối đến Redis và Firebase.
 import os
 import json
 import logging
-import firebase_admin
-from firebase_admin import credentials, db
+try:
+    import firebase_admin
+    from firebase_admin import credentials, db
+    HAS_FIREBASE = True
+except ImportError:
+    firebase_admin = None
+    credentials = None
+    db = None
+    HAS_FIREBASE = False
+
 from .redis_client import RedisClient
 
 # Khởi tạo logger
@@ -22,10 +30,14 @@ async def init_database_connections():
     # Khởi tạo kết nối Redis
     redis_client = init_redis_connection()
     
-    # Khởi tạo kết nối Firebase
-    firebase_app = init_firebase_connection()
+    # Legacy phải báo lỗi khi thiếu cấu hình, không âm thầm đổi kho dữ liệu.
+    data_source = os.getenv("DATA_SOURCE", "adafruit").lower()
+    if data_source != "bigdata":
+        firebase_app = init_firebase_connection()
+    else:
+        logger.info(f"DATA_SOURCE={data_source}: Bỏ qua kết nối Firebase Cloud, sử dụng RedisDocumentStore")
     
-    logger.info("All database connections initialized")
+    logger.info("Database initialization completed")
 
 def init_redis_connection():
     """Khởi tạo kết nối Redis."""
@@ -51,6 +63,8 @@ def init_redis_connection():
 
 def init_firebase_connection():
     """Khởi tạo kết nối Firebase."""
+    if not HAS_FIREBASE:
+        raise RuntimeError("firebase_admin package is required for legacy mode")
     try:
         global firebase_app
         

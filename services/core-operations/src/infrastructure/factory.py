@@ -3,10 +3,11 @@ Factory để khởi tạo các thành phần chính của ứng dụng.
 """
 import logging
 import os
-from typing import Dict, Optional
+from typing import Dict, Optional, Union
 from .config.config_loader import ConfigLoader
 from .database import RedisClient, FirebaseClient
-from src.adapters.cloud.adafruit import AdafruitIOClient
+from .database.redis_document_store import RedisDocumentStore
+from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter
 from .database.connections import get_redis_client, get_firebase_db_reference
 
 logger = logging.getLogger(__name__)
@@ -57,45 +58,53 @@ class ServiceFactory:
             logger.info("Created Redis client")
         return self.services['redis_client']
         
-    def create_firebase_client(self, base_path: str = "") -> FirebaseClient:
+    def create_firebase_client(self, base_path: str = "") -> Union[FirebaseClient, RedisDocumentStore]:
         """
-        Tạo và trả về FirebaseClient.
+        Tạo và trả về FirebaseClient hoặc RedisDocumentStore khi ở chế độ Big Data.
         
         Args:
             base_path: Đường dẫn cơ sở trong database
             
         Returns:
-            FirebaseClient instance
+            FirebaseClient hoặc RedisDocumentStore instance
         """
         service_key = f'firebase_client_{base_path}'
         if service_key not in self.services:
-            # Đảm bảo base_path là chuỗi, không phải None
             if base_path is None:
                 base_path = ""
-                
-            # Kiểm tra xem Firebase app đã được khởi tạo chưa (qua get_firebase_db_reference)
-            # Sử dụng chuỗi rỗng cho path mặc định
+
+            data_source = os.getenv("DATA_SOURCE", "adafruit").lower()
+            if data_source == "bigdata":
+                self.services[service_key] = RedisDocumentStore(base_path)
+                logger.info(f"Using RedisDocumentStore for '{base_path}' (DATA_SOURCE={data_source})")
+                return self.services[service_key]
+
+            # Khi chạy mode legacy có credentials thật
             _ = get_firebase_db_reference("")
-            
-            # Sau khi đảm bảo Firebase đã được khởi tạo, tạo client
             self.services[service_key] = FirebaseClient(base_path)
             logger.info(f"Created Firebase client with base path: '{base_path}'")
         return self.services[service_key]
         
-    def create_adafruit_client(self) -> AdafruitIOClient:
+    def create_adafruit_client(self):
         """
-        Tạo và trả về AdafruitIOClient.
+        Tạo và trả về AdafruitIOClient hoặc BigDataAdafruitAdapter.
         
         Returns:
-            AdafruitIOClient instance
+            AdafruitIOClient hoặc BigDataAdafruitAdapter instance
         """
         if 'adafruit_client' not in self.services:
-            credentials = self.config_loader.get_adafruit_credentials()
-            self.services['adafruit_client'] = AdafruitIOClient(
-                username=credentials['username'],
-                key=credentials['key']
-            )
-            logger.info("Created Adafruit IO client")
+            data_source = os.getenv("DATA_SOURCE", "adafruit").lower()
+            if data_source == "bigdata":
+                self.services['adafruit_client'] = BigDataAdafruitAdapter()
+                logger.info("Using BigDataAdafruitAdapter (DATA_SOURCE=bigdata)")
+            else:
+                from src.adapters.cloud.adafruit import AdafruitIOClient
+                credentials = self.config_loader.get_adafruit_credentials()
+                self.services['adafruit_client'] = AdafruitIOClient(
+                    username=credentials['username'],
+                    key=credentials['key']
+                )
+                logger.info("Created Adafruit IO client")
         return self.services['adafruit_client']
         
     def init_all_services(self) -> None:
