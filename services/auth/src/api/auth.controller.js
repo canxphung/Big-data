@@ -8,8 +8,6 @@ const config = require('../infrastructure/config/index');
  */
 const login = async (req, res) => {
   logger.info('[AUTH CONTROLLER] Login endpoint hit.');
-  logger.info('[AUTH CONTROLLER] Request body for login:', req.body);
-  logger.info('[AUTH CONTROLLER] Request headers for login:', req.headers); // Kiểm tra headers
   try {
     const { email, password } = req.body;
     
@@ -18,9 +16,6 @@ const login = async (req, res) => {
     }
     
     const authData = await authService.login(email, password);
-    console.log('[AUTH CONTROLLER] Login response data:', authData);
-
-    logger.info('Login response data:', authData);
     return res.status(200).json(authData);
   } catch (error) {
     console.error('Login error:', error);

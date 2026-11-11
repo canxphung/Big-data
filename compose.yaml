@@ -1,153 +1,183 @@
-name: da_cnpm_242  # giữ tên project cũ để không đổi tên volume
-
+name: da_cnpm_242 # Giữ project/volume cũ; smoke dùng project riêng.
 
 services:
-  ai_service:
-    build: ./services/ai
-    container_name: ai_service
+  web:
+    profiles: [bigdata, legacy]
+    image: da_cnpm_242-web:local
+    build:
+      context: ./apps/web
+      args:
+        VITE_API_BASE_URL: /api/v1
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${WEB_PUBLISH_PORT:-5173}:80"
+    depends_on:
+      api_gateway:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1/health]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks: [iot_network]
+    restart: unless-stopped
+
+  api_gateway:
+    profiles: [bigdata, legacy]
+    image: da_cnpm_242-api_gateway:local
+    build: ./services/api-gateway
+    ports:
+      - "127.0.0.1:${GATEWAY_PUBLISH_PORT:-8000}:8000"
+    environment:
+      GATEWAY_PORT: "8000"
+      USER_AUTH_SERVICE_URL: http://user_auth_service:3001
+      CORE_OPERATION_SERVICE_URL: http://data_processor:8000
+      AI_SERVICE_URL: http://ai_service:8080
+      JWT_SECRET_KEY: ${JWT_SECRET:-dev-secret-key-change-in-production}
+    depends_on:
+      data_processor:
+        condition: service_healthy
+      user_auth_service:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:8000/health]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks: [iot_network]
+    restart: unless-stopped
+
+  data_processor:
+    profiles: [bigdata, legacy]
+    image: da_cnpm_242-data_processor:local
+    build: ./services/core-operations
+    ports:
+      - "127.0.0.1:${CORE_PUBLISH_PORT:-8001}:8000"
     volumes:
-      - ./services/ai:/app
+      - data_processor_logs:/app/logs
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      DATA_SOURCE: bigdata
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      REDIS_PASSWORD: ""
+      # Không đọc cloud credentials ở chế độ Big Data.
+      FIREBASE_CREDENTIALS_PATH: ""
+      FIREBASE_DATABASE_URL: ""
+      ADAFRUIT_IO_USERNAME: ""
+      ADAFRUIT_IO_KEY: ""
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 20s
+    networks: [iot_network]
+    restart: unless-stopped
+
+  user_auth_service:
+    profiles: [bigdata, legacy]
+    image: da_cnpm_242-user_auth_service:local
+    build: ./services/auth
+    environment:
+      PORT: "3001"
+      HOST: 0.0.0.0
+      NODE_ENV: production
+      API_PREFIX: /api/v1
+      MONGODB_URI: mongodb://${MONGO_USERNAME:-root}:${MONGO_PASSWORD:-password}@mongodb:27017/${MONGO_DB:-auth_db}?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-key-change-in-production}
+      JWT_EXPIRATION: 1d
+      JWT_REFRESH_EXPIRATION: 7d
+      API_GATEWAY_ENABLED: "false"
+      SERVICE_REGISTRY_ENABLED: "false"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3001/api/v1/monitoring/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    networks: [iot_network]
+    restart: unless-stopped
+
+  redis:
+    profiles: [bigdata, legacy, ai, tools]
+    image: redis:7.2.4
+    command: [redis-server, --appendonly, "yes", --appendfsync, everysec]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [iot_network]
+    restart: unless-stopped
+
+  mongodb:
+    profiles: [bigdata, legacy, tools]
+    image: mongo:7.0.7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-password}
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks: [iot_network]
+    restart: unless-stopped
+
+  ai_service:
+    profiles: [ai]
+    image: da_cnpm_242-ai_service:local
+    build: ./services/ai
+    ports:
+      - "127.0.0.1:${AI_PUBLISH_PORT:-8080}:8080"
+    volumes:
       - ai_service_data:/app/data
     environment:
-      - API_HOST=0.0.0.0
-      - API_PORT=8080
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-iot_db}
-      - CORE_OPS_API_URL=http://data_processor:8000
-      - CORE_OPS_REDIS_HOST=redis
-      - CORE_OPS_REDIS_PORT=6379
+      API_HOST: 0.0.0.0
+      API_PORT: "8080"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-iot_db}
+      CORE_OPS_API_URL: http://data_processor:8000
+      CORE_OPS_REDIS_HOST: redis
+      CORE_OPS_REDIS_PORT: "6379"
     env_file:
       - path: ./services/ai/.env
         required: false
     depends_on:
-      - redis
-      - postgres
-    networks:
-      - iot_network
-    restart: unless-stopped
-
-  api_gateway:
-    build: ./services/api-gateway
-    container_name: api_gateway
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./services/api-gateway:/app
-    environment:
-      - GATEWAY_PORT=8000
-      - USER_AUTH_SERVICE_URL=http://user_auth_service:3001
-      - CORE_OPERATION_SERVICE_URL=http://data_processor:8000
-      - AI_SERVICE_URL=http://ai_service:8080
-      - JWT_SECRET_KEY=${JWT_SECRET:-dev-secret-key-change-in-production}
-    env_file:
-      - path: ./services/api-gateway/.env
-        required: false
-    depends_on:
-      - ai_service
-      - data_processor
-      - user_auth_service
-    networks:
-      - iot_network
-    restart: unless-stopped
-
-  data_processor:
-    build: ./services/core-operations
-    container_name: data_processor
-    ports:
-      - "8001:8000"
-    volumes:
-      - ./services/core-operations:/app
-      - data_processor_logs:/app/logs
-    environment:
-      - API_HOST=0.0.0.0
-      - API_PORT=8000
-      - DATA_SOURCE=bigdata
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-    env_file:
-      - path: ./services/core-operations/.env
-        required: false
-    depends_on:
-      - redis
-      - firebase
-    networks:
-      - iot_network
-    restart: unless-stopped
-
-  user_auth_service:
-    build: ./services/auth
-    container_name: user_auth_service
-    ports:
-      - "3001:3001"
-    volumes:
-      - ./services/auth:/app
-    environment:
-      - PORT=3001
-      - HOST=0.0.0.0
-      - MONGODB_URI=mongodb://${MONGO_USERNAME:-root}:${MONGO_PASSWORD:-password}@mongodb:27017/${MONGO_DB:-auth_db}?authSource=admin
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - JWT_SECRET=${JWT_SECRET:-dev-secret-key-change-in-production}
-    env_file:
-      - path: ./services/auth/.env
-        required: false
-    depends_on:
-      - mongodb
-    networks:
-      - iot_network
-    restart: unless-stopped
-
-  # Các services hỗ trợ
-  redis:
-    image: redis:alpine
-    container_name: redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - iot_network
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks: [iot_network]
     restart: unless-stopped
 
   postgres:
+    profiles: [ai]
     image: postgres:15-alpine
-    container_name: postgres
-    ports:
-      - "5432:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-iot_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    networks:
-      - iot_network
-    restart: unless-stopped
-
-  mongodb:
-    image: mongo:latest
-    container_name: mongodb
-    ports:
-      - "27017:27017"
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:-root}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-password}
-      MONGO_INITDB_DATABASE: ${MONGO_DB:-auth_db}
-    volumes:
-      - mongodb_data:/data/db
-    networks:
-      - iot_network
-    restart: unless-stopped
-
-  firebase:
-    image: mtlynch/firebase-emulator
-    container_name: firebase
-    ports:
-      - "9000:9000"
-      - "9099:9099"
-    networks:
-      - iot_network
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [iot_network]
     restart: unless-stopped
 
 networks:

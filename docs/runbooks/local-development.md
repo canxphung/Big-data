@@ -1,96 +1,113 @@
-# Hướng dẫn sử dụng Docker cho dự án DA_CNPM_242
+# Chạy local bằng Docker
 
-## Giới thiệu
+## Stack nền Big Data
 
-Dự án DA_CNPM_242 là một hệ thống IoT với nhiều microservices. Dự án bao gồm các thành phần sau:
-
-1. **services/ai**: Dịch vụ AI phân tích dữ liệu và đưa ra khuyến nghị (Python, FastAPI)
-2. **services/api-gateway**: Gateway API cho toàn bộ hệ thống (Golang)
-3. **services/core-operations**: Dịch vụ xử lý dữ liệu từ cảm biến (Python, FastAPI)
-4. **services/auth**: Dịch vụ xác thực người dùng (Node.js, Express)
-
-## Cài đặt và Chạy
-
-### Yêu cầu
-
-- Docker
-- Docker Compose
-
-### Các bước chạy
-
-1. Đảm bảo bạn đã có tất cả các file .env cần thiết trong mỗi thư mục service trong services/ (copy từ .env.example nếu có)
-2. Chạy toàn bộ hệ thống:
+Yêu cầu Docker Engine, Compose >= 2.24.4 (smoke dùng `!override`), Python 3.10+
+để chạy smoke và Make nếu muốn dùng lệnh tắt. Build image cần truy cập package
+registries. Từ root repo:
 
 ```bash
-docker compose -f compose.yaml up -d
+make bootstrap
+make config
+make up MODE=bigdata
 ```
 
-3. Để dừng hệ thống:
+Bootstrap chỉ tạo env còn thiếu; không ghi đè env hiện có. Compose lấy cấu hình
+chung từ `.env` root, đặt service DNS/port trong container một cách tường minh;
+không tự nạp `.env` riêng của web/gateway/auth/core. Các env riêng vẫn phục vụ
+chạy native. Big Data luôn dùng Redis, không đọc cloud credentials.
+
+| Địa chỉ mặc định | Chức năng |
+| --- | --- |
+| http://localhost:5173 | Web build sẵn, SPA fallback và proxy `/api/` tới gateway |
+| http://localhost:8000/health | Gateway |
+| http://localhost:8001/health | Core; Big Data có thể healthy khi chưa có telemetry |
+| Gateway `/api/v1/user-auth/...` | Auth trên service DNS `user_auth_service:3001` |
+| Gateway `/api/v1/core-operations/...` | Core trên service DNS `data_processor:8000` |
+
+Chỉ web/gateway/core được publish trên localhost. Đổi `WEB_PUBLISH_PORT`,
+`GATEWAY_PUBLISH_PORT`, `CORE_PUBLISH_PORT` trong env root nếu trùng cổng.
+Auth/MongoDB/Redis dùng network nội bộ. `VITE_API_BASE_URL=/api/v1` được truyền
+khi build web Docker, nên đổi cổng host không cần sửa frontend.
+
+Stack này gồm sáu service: web, api_gateway, user_auth_service, data_processor,
+mongodb và redis. Kafka/MQTT/Spark/HDFS/Cassandra chưa có trong profile này.
+Gateway và web chờ backend healthy; AI không nằm trong dependency bắt buộc.
+
+## Các chế độ
+
+- `make up MODE=bigdata`: stack nền dùng Redis, không cần cloud.
+- `make up MODE=legacy`: thêm overlay legacy, core dùng Firebase/Adafruit thật.
+  Thêm các biến trong `deploy/env/legacy.env.example` vào env root; credentials
+  JSON phải có sẵn tại đường dẫn tuyệt đối. Chỉ mount file read-only, không copy
+  vào image, không tự tạo thư mục nếu sai đường dẫn. Chưa nghiệm thu live cloud.
+- `make up MODE=bigdata AI=1`: bật thêm profile AI/PostgreSQL. AI còn cần kiểm
+  chứng dependency resolver/startup; kết quả smoke nền không bao gồm AI.
+- `make up MODE=tools`: chỉ MongoDB/Redis, dùng `docker compose exec` để truy cập.
+
+Không có bind mount source trên `/app` trong cấu hình chạy chính. Khi sửa code,
+chạy lại `make up` để build image. Chạy frontend bằng `npm run dev` khi cần HMR.
+
+Lệnh tương đương khi thiếu Make:
 
 ```bash
-docker compose -f compose.yaml down
+bash scripts/bootstrap.sh
+docker compose --profile bigdata config -q
+docker compose --profile bigdata up -d --build --wait --wait-timeout 180
+python3 scripts/smoke_stack.py
+docker compose --profile bigdata logs -f --tail=100
+docker compose --profile '*' down
 ```
 
-## Cổng truy cập
+Legacy dùng thêm `-f compose.yaml -f infra/compose/legacy.yaml --profile legacy`;
+AI dùng `--profile bigdata --profile ai`. Nếu môi trường thiếu plugin buildx,
+cài plugin hoặc dùng `DOCKER_BUILDKIT=0 COMPOSE_BAKE=false make up` với builder
+legacy còn được Docker Engine hỗ trợ.
 
-- **API Gateway**: http://localhost:8000
-- **AI Service**: http://localhost:8080
-- **Data Processor**: http://localhost:8001
-- **User Auth Service**: http://localhost:3000
-
-## Các dịch vụ hỗ trợ
-
-- **Redis**: localhost:6379
-- **PostgreSQL**: localhost:5432
-- **MongoDB**: localhost:27017
-- **Firebase Emulator**: localhost:9000, localhost:9099
-
-## Volumes
-
-Các dữ liệu quan trọng sẽ được lưu trữ trong Docker volumes:
-
-- **ai_service_data**: Dữ liệu từ AI Service
-- **data_processor_logs**: Logs từ Data Processor
-- **redis_data**: Dữ liệu Redis
-- **postgres_data**: Dữ liệu PostgreSQL
-- **mongodb_data**: Dữ liệu MongoDB
-
-## Khắc phục sự cố
-
-### Logs
-
-Để xem logs của một dịch vụ cụ thể:
+## Smoke test độc lập
 
 ```bash
-docker-compose logs -f <tên_service>
+make smoke
+# Khi các image đã có cho đúng commit:
+python3 scripts/smoke_stack.py --no-build
 ```
 
-Ví dụ: `docker-compose logs -f ai_service`
+Script sinh project `greenhouse-smoke-<run-id>`, env/secret test riêng và cổng
+host ngẫu nhiên. Không dùng database, credentials hay port của stack chính.
+Nó build image; chờ sáu service healthy; kiểm tra web/SPA, đăng ký/đăng nhập,
+auth/me, core health và rewrite /system/info qua gateway; từ chối anonymous,
+token hỏng và refresh token gọi core. Sau đó ghi một giá trị cấu hình, kiểm
+tra Redis AOF/everysec, tạo lại container Redis rồi core và đọc lại giá trị.
+Cuối cùng kiểm tra log không chứa mật khẩu/token test.
 
-### Khởi động lại một dịch vụ
+Report nhỏ ở `artifacts/smoke/<run-id>/report.json` (ignored). Script dừng/xóa
+container và network test, giữ volumes để có thể kiểm tra. `--keep-running`
+giữ container khi cần debug; script không thực hiện thao tác xóa volume.
+
+Đây là smoke HTTP/runtime, chưa thay cho browser E2E, kiểm thử đồng thời,
+chịu lỗi Kafka/Spark hoặc nghiệm thu G1/G3. Chưa kiểm chứng bật bơm/ACK.
+
+## Dữ liệu và rollback
+
+Project chính vẫn tên `da_cnpm_242`. Giữ nguyên các key volume:
+`redis_data`, `mongodb_data`, `data_processor_logs`, `postgres_data`,
+`ai_service_data`. Không khai báo `container_name` cố định để project test
+không đụng container chính. Redis bật AOF, fsync mỗi giây; điều này không cam
+kết không mất dữ liệu khi mất điện trong khoảng chưa fsync.
+
+Trước khi chuyển image của stack có dữ liệu cũ, lưu image ID/version đang dùng
+và backup. Bản cũ dùng tag Redis/MongoDB trôi; không gắn volume được tạo bởi
+version mới hơn vào version cũ hơn nếu chưa xác nhận tương thích. Đợt này chỉ
+chạy volume test mới, không migrate dữ liệu người dùng.
 
 ```bash
-docker-compose restart <tên_service>
+mkdir -p artifacts/backups
+docker compose --profile bigdata exec -T redis redis-cli --rdb /data/manual-backup.rdb
+docker compose --profile bigdata cp redis:/data/manual-backup.rdb artifacts/backups/redis.rdb
+docker compose --profile bigdata exec -T mongodb sh -c 'mongodump --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --archive --gzip' > artifacts/backups/mongodb.archive.gz
+make down
 ```
 
-### Xây dựng lại một dịch vụ
-
-Nếu bạn thay đổi Dockerfile hoặc requirements:
-
-```bash
-docker-compose build <tên_service>
-docker compose -f compose.yaml up -d <tên_service>
-```
-
-## Môi trường phát triển
-
-Để phát triển, bạn có thể chạy một dịch vụ cụ thể mà không cần Docker:
-
-```bash
-# Chạy các dịch vụ hỗ trợ (Redis, PostgreSQL, MongoDB)
-docker compose -f compose.yaml up -d redis postgres mongodb
-
-# Phát triển một dịch vụ cụ thể trên máy local
-cd <thư_mục_service>
-# Cài đặt dependencies và chạy service
-```
+Backup MongoDB lấy bằng công cụ database, không copy nóng file volume. Giữ
+backup ngoài Git. Rollback code/image về bản đã ghi nhận và dùng đúng version
+tương thích với volume/backup; không đổi project name hoặc xóa volume để sửa lỗi.

@@ -1,4 +1,8 @@
-.PHONY: help bootstrap test-contracts test-unit test-gateway test-all up down config
+MODE ?= bigdata
+AI ?= 0
+COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai)
+
+.PHONY: help bootstrap test-contracts test-unit test-gateway test-all build up down config smoke logs
 
 help:
 	@echo "Available commands:"
@@ -7,8 +11,11 @@ help:
 	@echo "  make test-unit       - Run offline unit tests"
 	@echo "  make test-gateway    - Run API Gateway Go unit tests"
 	@echo "  make test-all        - Run all offline test suites"
-	@echo "  make config          - Validate docker compose configuration"
-	@echo "  make up              - Start local Docker Compose services"
+	@echo "  make config          - Validate selected Compose mode (bigdata/legacy/tools)"
+	@echo "  make build           - Build selected images"
+	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0)"
+	@echo "  make smoke           - Build/test an isolated stack, including Redis recovery"
+	@echo "  make logs            - Follow selected stack logs"
 	@echo "  make down            - Stop local Docker Compose services"
 
 bootstrap:
@@ -26,10 +33,19 @@ test-gateway:
 test-all: test-contracts test-unit test-gateway
 
 config:
-	docker compose config -q
+	$(COMPOSE) config -q
+
+build:
+	$(COMPOSE) build
 
 up:
-	docker compose up -d
+	$(COMPOSE) up -d --build --wait --wait-timeout 180
 
 down:
-	docker compose down
+	docker compose -f compose.yaml --profile '*' down
+
+smoke:
+	python3 scripts/smoke_stack.py
+
+logs:
+	$(COMPOSE) logs -f --tail=100

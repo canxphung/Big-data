@@ -49,17 +49,6 @@ app.use(express.json({ limit: '1mb' })); // Parse JSON requests
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(compression()); // Nén response
 
-// THÊM MIDDLEWARE DEBUG NÀY
-app.use((req, res, next) => {
-  logger.info(`[DEBUG] Received request body: ${JSON.stringify(req.body)}`);
-  logger.info(`[DEBUG] Request headers (Content-Type): ${req.get('Content-Type')}`);
-  next();
-});
-// ----------------------------------------------------
-
-app.use(compression()); // Nén response
-// ----------------------------------------------------
-
 // API version handling
 app.use(apiVersionMiddleware('1.0.0'));
 

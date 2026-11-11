@@ -1,5 +1,28 @@
 # Hướng Dẫn Cài Đặt & Chạy Hệ Thống Web Quản Lý Nhà Kính
 
+## Chạy stack nền bằng Docker
+
+```bash
+make bootstrap
+make config
+make up MODE=bigdata
+```
+
+Web: http://localhost:5173; gateway: http://localhost:8000; core: http://localhost:8001.
+Chế độ Big Data chạy web/gateway/auth/core/MongoDB/Redis, không cần Firebase,
+Adafruit hoặc AI. Pipeline MQTT/Kafka/Spark chưa được triển khai trong đợt này.
+Nếu cổng đã được dùng, đổi `WEB_PUBLISH_PORT`, `GATEWAY_PUBLISH_PORT`,
+`CORE_PUBLISH_PORT` trong `.env`; web Docker gọi API qua cùng origin.
+
+```bash
+make smoke                   # Stack test riêng, đăng nhập/API và Redis recovery
+make logs
+make down                    # Giữ toàn bộ volume
+```
+
+Lệnh tương đương khi thiếu Make và cấu hình legacy/AI được ghi ở
+[runbook local](docs/runbooks/local-development.md).
+
 ## Giới thiệu
 
 Hệ thống Web Quản Lý Nhà Kính là một nền tảng nông nghiệp thông minh được phát triển theo kiến trúc microservices. Mục tiêu của hệ thống là hỗ trợ người nông dân và tổ chức nông nghiệp trong việc giám sát và điều khiển điều kiện môi trường trồng trọt như nhiệt độ, độ ẩm, ánh sáng và độ ẩm đất. 
@@ -18,7 +41,7 @@ Mỗi thành phần được triển khai bằng một ngôn ngữ lập trình 
 - Go 1.21+
 - MongoDB
 - Redis
-- Firebase Realtime Database (đã cấu hình sẵn)
+- Firebase Realtime Database và Adafruit chỉ cần cho chế độ legacy
 
 ## Kiến trúc hệ thống Web
 
@@ -170,4 +193,5 @@ npm run dev
 | AI Service              | Python       | `python main.py`                     |
 | Frontend UI             | React + Vite | `npm run dev`                        |
 
-> 💡 Đảm bảo rằng MongoDB, Redis và Firebase đều đã được cấu hình trước khi chạy các service.
+> Khi chạy từng service ngoài Docker, dùng file `.env.example` tương ứng.
+> Firebase/Adafruit chỉ cần với `DATA_SOURCE=adafruit`; Big Data dùng Redis.

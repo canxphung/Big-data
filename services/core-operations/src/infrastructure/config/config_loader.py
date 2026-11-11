@@ -4,6 +4,7 @@ Bộ tải cấu hình tập trung cho ứng dụng.
 import os
 import logging
 import json
+from pathlib import Path
 from typing import Any, Dict, Optional
 from dotenv import load_dotenv
 
@@ -33,7 +34,7 @@ class ConfigLoader:
         
     def _load_all_configs(self) -> None:
         """Tải tất cả các tệp cấu hình."""
-        config_dir = os.path.join(os.getcwd(), 'config')
+        config_dir = Path(__file__).resolve().parents[3] / 'config'
         
         # Kiểm tra thư mục cấu hình
         if not os.path.exists(config_dir):

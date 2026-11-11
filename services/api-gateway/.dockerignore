@@ -1,0 +1,8 @@
+.env
+.env.*
+*.env
+*.log
+logs
+bin
+main
+.git

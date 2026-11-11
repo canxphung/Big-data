@@ -3,6 +3,7 @@ Quản lý thu thập dữ liệu từ tất cả các cảm biến.
 """
 from concurrent.futures import ThreadPoolExecutor
 import logging
+import os
 import time
 import threading
 from typing import Dict, Any, Optional, List
