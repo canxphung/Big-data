@@ -47,6 +47,14 @@ class AdafruitIOClient:
         logger.info(f"Adafruit IO MQTT client initialized for user: {username}, client_id: {mqtt_client_id}")
 
     # ... (MQTT methods: start_mqtt, stop_mqtt, _on_mqtt_connect, _on_mqtt_disconnect, _on_mqtt_message - can remain largely the same) ...
+    def check_connection(self) -> bool:
+        """Gọi thật tới Adafruit IO; dùng cho readiness của legacy."""
+        try:
+            self.client.feeds()
+            return True
+        except Exception:
+            return False
+
     def start_mqtt(self):
         if self.mqtt_running and self.mqtt_connected:
             logger.info("MQTT client is already running and connected.")

@@ -3,7 +3,7 @@ Bộ thu thập dữ liệu từ cảm biến ánh sáng.
 """
 import logging
 from typing import Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 from src.core.data.models import (
     SensorType,
@@ -17,9 +17,9 @@ logger = logging.getLogger(__name__)
 class LightCollector(BaseCollector[LightReading]):
     """Bộ thu thập dữ liệu từ cảm biến ánh sáng."""
     
-    def __init__(self):
+    def __init__(self, **dependencies):
         """Khởi tạo bộ thu thập cảm biến ánh sáng."""
-        super().__init__(SensorType.LIGHT)
+        super().__init__(SensorType.LIGHT, **dependencies)
     
     def process_raw_data(self, raw_data: Dict[str, Any]) -> LightReading:
         """
@@ -46,7 +46,7 @@ class LightCollector(BaseCollector[LightReading]):
                 feed_id=raw_data.get('id'),
                 metadata={
                     "feed_key": self.feed_key,
-                    "source": "adafruit_io"
+                    "source": raw_data.get("source") or "adafruit_io"
                 }
             )
             
@@ -61,6 +61,6 @@ class LightCollector(BaseCollector[LightReading]):
                 raw_value="0",
                 unit="lux",
                 status=SensorStatus.UNKNOWN,
-                timestamp=datetime.now(),
+                timestamp=datetime.now(timezone.utc),
                 metadata={"error": str(e)}
             )

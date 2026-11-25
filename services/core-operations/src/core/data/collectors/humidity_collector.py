@@ -3,7 +3,7 @@ Bộ thu thập dữ liệu từ cảm biến độ ẩm không khí.
 """
 import logging
 from typing import Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 from src.core.data.models import (
     SensorType,
@@ -17,9 +17,9 @@ logger = logging.getLogger(__name__)
 class HumidityCollector(BaseCollector[HumidityReading]):
     """Bộ thu thập dữ liệu từ cảm biến độ ẩm không khí."""
     
-    def __init__(self):
+    def __init__(self, **dependencies):
         """Khởi tạo bộ thu thập cảm biến độ ẩm không khí."""
-        super().__init__(SensorType.HUMIDITY)
+        super().__init__(SensorType.HUMIDITY, **dependencies)
     
     def process_raw_data(self, raw_data: Dict[str, Any]) -> HumidityReading:
         """
@@ -46,7 +46,7 @@ class HumidityCollector(BaseCollector[HumidityReading]):
                 feed_id=raw_data.get('id'),
                 metadata={
                     "feed_key": self.feed_key,
-                    "source": "adafruit_io",
+                    "source": raw_data.get("source") or "adafruit_io",
                     "sensor_model": "DHT20"
                 }
             )
@@ -62,6 +62,6 @@ class HumidityCollector(BaseCollector[HumidityReading]):
                 raw_value="0",
                 unit="%",
                 status=SensorStatus.UNKNOWN,
-                timestamp=datetime.now(),
+                timestamp=datetime.now(timezone.utc),
                 metadata={"error": str(e)}
             )

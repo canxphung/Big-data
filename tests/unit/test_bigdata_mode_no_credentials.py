@@ -105,7 +105,7 @@ class BigDataNoCredentialsTest(unittest.TestCase):
             redis.redis.hgetall.return_value = {}
             self.assertIsNone(adapter.get_last_data('temperature'))
             redis.redis.hgetall.return_value = {'value': '0', 'event_time': '2026-01-01T00:00:00Z', 'quality': 'valid'}
-            self.assertEqual(adapter.get_last_data('temperature').value, '0')
+            self.assertEqual(float(adapter.get_last_data('temperature')['value']), 0.0)
             adapter.get_last_data('water_level')
             redis.redis.hgetall.assert_called_with('gh:gh01:water_level:latest')
             redis.redis.hgetall.return_value['quality'] = 'invalid'
@@ -115,10 +115,17 @@ class BigDataNoCredentialsTest(unittest.TestCase):
             self.assertFalse(adapter.turn_actuator_on())
             redis.redis.set.assert_not_called()
 
+    def _bigdata_factory(self, redis):
+        """Factory thật ở mode bigdata với Redis giả; mọi truy cập credentials cloud sẽ nổ."""
+        factory = ServiceFactory()
+        factory.override('redis_client', redis)
+        factory.config_loader.get_adafruit_credentials = MagicMock(side_effect=AssertionError('credentials accessed'))
+        return factory
+
     def test_lifecycle_skips_legacy_feed_initialization(self):
         import main
-        factory = MagicMock()
-        factory.get_config_loader.return_value.get_interval.return_value = 180
+        redis = MagicMock()
+        factory = self._bigdata_factory(redis)
         data_manager = MagicMock()
         irrigation = MagicMock()
         irrigation.start_system.return_value = {'success': True}
@@ -129,34 +136,66 @@ class BigDataNoCredentialsTest(unittest.TestCase):
                 pass
 
         with patch.object(main, 'init_database_connections', new_callable=unittest.mock.AsyncMock), \
+             patch.object(connections, 'get_redis_client', return_value=redis), \
+             patch('src.infrastructure.factory.get_firebase_db_reference', side_effect=AssertionError('Firebase called')), \
              patch.object(main, 'get_service_factory', return_value=factory), \
              patch.object(main, 'register_routes'), \
              patch.object(main, 'DataManager', return_value=data_manager), \
              patch.object(main, 'IrrigationManager', return_value=irrigation):
             asyncio.run(run_lifecycle())
-        factory.create_adafruit_client.assert_not_called()
+        self.assertIsInstance(factory.create_sensor_source(), BigDataAdafruitAdapter)
         data_manager.start_background_collection.assert_called_once()
         irrigation.stop_system.assert_called_once()
 
-    def test_health_reports_redis_failure_and_skips_cloud(self):
+    def _health(self, factory, readings, mode='bigdata'):
         import main
-        factory = MagicMock()
-        factory.create_redis_client.return_value.redis.ping.side_effect = ConnectionError('offline')
         data_manager = MagicMock()
-        data_manager.get_latest_readings.return_value = {}
+        data_manager.get_latest_readings.return_value = readings
         irrigation = MagicMock()
         irrigation.get_system_status.return_value = {
             'pump': {'is_on': False}, 'auto_irrigation': {'enabled': False},
             'scheduler': {'schedules_count': 0},
         }
-        with patch.object(main, 'get_service_factory', return_value=factory), \
+        with patch.dict('os.environ', {'DATA_SOURCE': mode}), \
+             patch.object(main, 'get_service_factory', return_value=factory), \
              patch.object(main, 'DataManager', return_value=data_manager), \
              patch.object(main, 'IrrigationManager', return_value=irrigation):
-            response = asyncio.run(main.health_check())
+            return asyncio.run(main.health_check())
+
+    def test_health_reports_redis_failure_and_skips_cloud(self):
+        redis = MagicMock()
+        redis.redis.ping.side_effect = ConnectionError('offline')
+        response = self._health(self._bigdata_factory(redis), {})
         self.assertEqual(response.status_code, 503)
         payload = json.loads(response.body)
         self.assertEqual(payload['status'], 'unhealthy')
+        self.assertEqual(payload['connections']['redis'], 'error')
         self.assertEqual(payload['connections']['adafruit'], 'skipped')
+
+    def test_bigdata_ready_without_telemetry_is_warning_not_failure(self):
+        redis = MagicMock()
+        redis.redis.ping.return_value = True
+        payload = self._health(self._bigdata_factory(redis), {})
+        self.assertEqual(payload['status'], 'healthy')
+        self.assertEqual(payload['sensors']['status'], 'warning')
+        self.assertEqual(payload['connections']['adafruit'], 'skipped')
+
+    def test_legacy_readiness_requires_adafruit(self):
+        redis = MagicMock()
+        redis.redis.ping.return_value = True
+        factory = ServiceFactory()
+        factory.override('redis_client', redis)
+        device = MagicMock()
+        device.check_connection.return_value = False
+        factory.override('device_client', device)
+        response = self._health(factory, {'light': object()}, mode='adafruit')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.body)['connections']['adafruit'], 'error')
+
+    def test_liveness_does_not_touch_dependencies(self):
+        import main
+        with patch.object(main, 'get_service_factory', side_effect=AssertionError('dependency touched')):
+            self.assertEqual(asyncio.run(main.liveness())['status'], 'alive')
 
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@ history datasets, not high-volume telemetry.
 import json
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from redis.exceptions import WatchError
@@ -91,14 +91,14 @@ class RedisDocumentStore:
         self.set(path, None)
 
     def store_sensor_data(self, sensor_type: str, data: Dict[str, Any]) -> str:
-        data.setdefault("timestamp", datetime.now().isoformat())
+        data.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
         return self.push(f"sensor_data/{sensor_type}", data)
 
     def get_latest_sensor_data(self, sensor_type: str, limit: int = 10) -> List[Dict[str, Any]]:
         return self._history(f"sensor_data/{sensor_type}", limit)
 
     def store_irrigation_event(self, event_data: Dict[str, Any]) -> str:
-        event_data.setdefault("timestamp", datetime.now().isoformat())
+        event_data.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
         return self.push("irrigation_events", event_data)
 
     def get_irrigation_history(self, limit: int = 20) -> List[Dict[str, Any]]:

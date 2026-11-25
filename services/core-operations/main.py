@@ -5,7 +5,7 @@ import uvicorn
 import os
 import logging
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 from fastapi import FastAPI, Depends, HTTPException, status, Request
 # IMPORTANT: Comment out or remove this import to avoid conflicts
@@ -52,27 +52,9 @@ async def lifespan(app: FastAPI):
     factory = get_service_factory()
     factory.init_all_services()
     
-    # Khởi tạo các feed Adafruit cần thiết (chỉ khi không ở chế độ Big Data)
-    data_source = os.getenv("DATA_SOURCE", "adafruit").lower()
-    if data_source != "bigdata":
-        logger.info("Initializing required Adafruit IO feeds")
-        adafruit_client = factory.create_adafruit_client()
-
-        # Lấy tên feed thực từ config
-        config = factory.get_config_loader()
-        required_feeds = [
-            config.get('adafruit.sensor_feeds.light'),
-            config.get('adafruit.sensor_feeds.temperature'),
-            config.get('adafruit.sensor_feeds.humidity'),
-            config.get('adafruit.sensor_feeds.soil_moisture'),
-            config.get('adafruit.actuator_feeds.water_pump')
-        ]
-
-        # Lọc bỏ None values
-        required_feeds = [f for f in required_feeds if f]
-        adafruit_client.initialize_feeds(required_feeds)
-    else:
-        logger.info("DATA_SOURCE=bigdata: Bỏ qua khởi tạo feed Adafruit IO Cloud")
+    # Chuẩn bị nguồn dữ liệu: legacy tạo feed Adafruit, Big Data không chạm cloud.
+    # Cài đặt do factory chọn theo DATA_SOURCE nên lifecycle không rẽ nhánh theo mode.
+    factory.initialize_data_plane()
     
     # QUAN TRỌNG: Đăng ký routes sau khi các kết nối đã được khởi tạo
     register_routes(app)
@@ -265,45 +247,33 @@ async def root():
         "health": "/health"
     }
 
+@app.get("/health/live", tags=["system"])
+async def liveness():
+    """Liveness: tiến trình còn phục vụ request. Không kiểm tra dependency."""
+    return {"status": "alive", "timestamp": datetime.now(timezone.utc).isoformat(), "version": VERSION}
+
+
 @app.get("/health", tags=["system"])
+@app.get("/health/ready", tags=["system"])
 async def health_check():
-    """Kiểm tra trạng thái hoạt động của service."""
+    """Readiness theo mode: Big Data kiểm tra Redis, legacy kiểm tra thêm Adafruit.
+
+    Trả 503 khi dependency bắt buộc lỗi; thiếu dữ liệu đo chỉ là cảnh báo ở Big Data
+    (pipeline có thể chưa phát), nhưng bắt buộc có dữ liệu ở legacy như trước.
+    """
     try:
-        # Kiểm tra DataManager
+        factory = get_service_factory()
+        dependencies = factory.check_dependencies()
+        data_source = dependencies["data_source"]
+
         data_manager = DataManager()
         latest_readings = data_manager.get_latest_readings()
-        
-        # Kiểm tra IrrigationManager
         irrigation_manager = IrrigationManager()
         system_status = irrigation_manager.get_system_status()
-        
-        # Kiểm tra tất cả các kết nối cần thiết
-        factory = get_service_factory()
-        redis_client = factory.create_redis_client()
-        adafruit_client = factory.create_adafruit_client()
-        
-        # Kiểm tra Redis
-        try:
-            redis_ok = bool(redis_client.redis.ping())
-        except Exception:
-            redis_ok = False
 
-        # Kiểm tra Adafruit hoặc Big Data stream
-        data_source = os.getenv("DATA_SOURCE", "adafruit").lower()
-        if data_source == "bigdata":
-            adafruit_ok = True
-            adafruit_feeds = []
-        else:
-            adafruit_feeds = None
-            try:
-                adafruit_feeds = adafruit_client.client.feeds()
-                adafruit_ok = True
-            except Exception:
-                adafruit_ok = False
-        
         health_status = {
             "status": "healthy",
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "version": VERSION,
             "data_source": data_source,
             "sensors": {
@@ -316,15 +286,13 @@ async def health_check():
                 "schedules_count": system_status["scheduler"]["schedules_count"]
             },
             "connections": {
-                "redis": "ok" if redis_ok else "error",
                 "data_source": data_source,
-                "adafruit": "skipped" if data_source == "bigdata" else ("ok" if adafruit_ok else "error"),
-                "adafruit_feeds": len(adafruit_feeds) if adafruit_feeds else 0
-            }
+                **dependencies["connections"],
+            },
         }
-        
-        # Xác định HTTP status code
-        if not redis_ok or (data_source != "bigdata" and (not adafruit_ok or not latest_readings)):
+
+        needs_readings = data_source != "bigdata" and not latest_readings
+        if not dependencies["ready"] or needs_readings:
             health_status["status"] = "unhealthy"
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -339,7 +307,7 @@ async def health_check():
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={
                 "status": "unhealthy",
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "error": str(e)
             }
         )

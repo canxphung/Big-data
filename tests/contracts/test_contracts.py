@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s tests/contracts   (uses jsonschema if installed for fixtures)
 """
+import ast
 import json
 import pathlib
 import unittest
@@ -47,6 +48,17 @@ class CatalogTest(unittest.TestCase):
     def test_stale_after(self):
         self.assertEqual(BY_TYPE['water_flow']['stale_after_s'], 15)
         self.assertEqual(BY_TYPE['soil_ph']['stale_after_s'], 180)
+
+    def test_core_generated_catalog_has_no_drift(self):
+        path = ROOT.parents[1] / 'services/core-operations/config/sensor_catalog.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        assignment = next(
+            node for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == 'SENSOR_CATALOG'
+                    for target in node.targets)
+        )
+        self.assertEqual(ast.literal_eval(assignment.value), CATALOG)
 
 
 class FixtureTest(unittest.TestCase):

@@ -6,7 +6,7 @@ import json
 import threading
 import time
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Tránh circular import ở đây
 # from src.infrastructure import ServiceFactory
@@ -177,7 +177,7 @@ class IrrigationManager:
             Dict chứa trạng thái hệ thống
         """
         status = {
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "pump": self.pump_controller.get_status(),
             "scheduler": {
                 "active": self.scheduler.is_running,
@@ -298,7 +298,7 @@ class IrrigationManager:
         decision_history = self.decision_maker.get_decision_history(limit=20)
         
         return {
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "irrigation_events": pump_history,
             "auto_decisions": decision_history,
             "statistics": self.pump_controller.calculate_statistics()

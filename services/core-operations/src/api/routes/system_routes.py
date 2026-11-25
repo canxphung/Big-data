@@ -7,7 +7,7 @@ from typing import Dict, Any, Optional, List
 from src.core.data.data_manager import DataManager
 from fastapi import APIRouter, HTTPException, Query, Body, Path, Depends
 from pydantic import BaseModel, Field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from src.infrastructure.config.system_config import SystemConfigManager
 from src.infrastructure.dependencies import handle_exceptions
@@ -156,7 +156,7 @@ async def get_system_info():
         "version": system_config.get("version", "0.1.0"),
         "environment": system_config.get("environment", "development"),
         "uptime": "Unknown",  # Sẽ triển khai sau
-        "timestamp": datetime.now().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "build_date": os.getenv("BUILD_DATE", "unknown"),
         "commit_hash": os.getenv("COMMIT_HASH", "unknown")
     }

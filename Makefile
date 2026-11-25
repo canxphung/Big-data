@@ -2,13 +2,14 @@ MODE ?= bigdata
 AI ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai)
 
-.PHONY: help bootstrap test-contracts test-unit test-gateway test-all build up down config smoke logs
+.PHONY: help bootstrap test-contracts test-unit test-integration test-gateway test-all build up down config smoke logs
 
 help:
 	@echo "Available commands:"
 	@echo "  make bootstrap       - Create local .env files from .env.example if missing"
 	@echo "  make test-contracts  - Run contract & catalog invariant tests"
 	@echo "  make test-unit       - Run offline unit tests"
+	@echo "  make test-integration - Live tests; skipped unless REDIS_TEST_URL points at a throwaway Redis"
 	@echo "  make test-gateway    - Run API Gateway Go unit tests"
 	@echo "  make test-all        - Run all offline test suites"
 	@echo "  make config          - Validate selected Compose mode (bigdata/legacy/tools)"
@@ -26,6 +27,9 @@ test-contracts:
 
 test-unit:
 	python3 -m unittest discover -s tests/unit -v
+
+test-integration:
+	python3 -m unittest discover -s tests/integration -v
 
 test-gateway:
 	cd services/api-gateway && go test ./... -count=1

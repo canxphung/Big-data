@@ -4,7 +4,7 @@ Performance monitoring cho tracking metrics.
 import time
 import logging
 from typing import Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import wraps
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ class PerformanceMonitor:
         self.operation_times.append({
             "name": operation_name,
             "duration": duration,
-            "timestamp": datetime.now()
+            "timestamp": datetime.now(timezone.utc)
         })
         
         # Log slow operations

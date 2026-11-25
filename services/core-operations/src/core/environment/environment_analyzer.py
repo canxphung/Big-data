@@ -3,7 +3,7 @@ Analyzer tổng hợp cho toàn bộ môi trường.
 """
 import logging
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from src.core.data.models import (
     SensorType,
@@ -102,18 +102,10 @@ class EnvironmentAnalyzer:
         """
         results = {}
         
-        # Phân tích từng thành phần trong snapshot
-        if snapshot.soil_moisture:
-            results[SensorType.SOIL_MOISTURE] = self.analyze_reading(snapshot.soil_moisture)
-            
-        if snapshot.temperature:
-            results[SensorType.TEMPERATURE] = self.analyze_reading(snapshot.temperature)
-            
-        if snapshot.humidity:
-            results[SensorType.HUMIDITY] = self.analyze_reading(snapshot.humidity)
-            
-        if snapshot.light:
-            results[SensorType.LIGHT] = self.analyze_reading(snapshot.light)
+        for sensor_type in SensorType:
+            reading = getattr(snapshot, sensor_type.value)
+            if reading:
+                results[sensor_type] = self.analyze_reading(reading)
             
         # Tổng hợp và đưa ra khuyến nghị
         overall_status = snapshot.get_overall_status()
@@ -205,7 +197,7 @@ class EnvironmentAnalyzer:
             "urgency": urgency,
             "reason": reason,
             "recommended_water_amount": water_amount,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
     
     def _generate_action_items(

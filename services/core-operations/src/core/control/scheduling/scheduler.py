@@ -4,7 +4,7 @@ Hệ thống lập lịch tưới tự động.
 import logging
 import json
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import threading
 import time
 
@@ -23,15 +23,19 @@ class IrrigationScheduler:
     
     _instance = None
     
-    def __new__(cls):
-        """Singleton pattern."""
+    def __new__(cls, *args, **kwargs):
+        """Singleton pattern. Tham số chỉ dùng ở lần khởi tạo đầu (xem __init__)."""
         if cls._instance is None:
             cls._instance = super(IrrigationScheduler, cls).__new__(cls)
             cls._instance._initialized = False
         return cls._instance
     
-    def __init__(self):
-        """Khởi tạo IrrigationScheduler."""
+    def __init__(self, document_store=None, redis_client=None, pump_controller=None, config=None):
+        """Khởi tạo IrrigationScheduler.
+
+        Các dependency được inject; thiếu thì lấy từ ServiceFactory theo DATA_SOURCE.
+        ``document_store`` là nguồn sự thật của lịch (bền); Redis chỉ là bản sao đọc nhanh.
+        """
         if self._initialized:
             return
             
@@ -40,16 +44,16 @@ class IrrigationScheduler:
         # Khởi tạo các services (lazy import để tránh circular import)
         from src.infrastructure import get_service_factory
         factory = get_service_factory()
-        self.config = factory.get_config_loader()
-        self.redis_client = factory.create_redis_client()
-        self.firebase_client = factory.create_firebase_client("scheduling")
+        self.config = config or factory.get_config_loader()
+        self.redis_client = redis_client or factory.create_redis_client()
+        self.document_store = document_store or factory.create_document_store("scheduling")
         
         # Khóa Redis cho lịch tưới
         self.redis_key_prefix = self.config.get('redis.key_prefixes.irrigation_schedule', 'schedule:')
         self.redis_schedules_key = f"{self.redis_key_prefix}schedules"
         
         # Lấy WaterPumpController
-        self.pump_controller = WaterPumpController()
+        self.pump_controller = pump_controller or WaterPumpController()
         
         # Biến theo dõi trạng thái
         self.schedules = []
@@ -70,7 +74,7 @@ class IrrigationScheduler:
         logger.info(f"IrrigationScheduler initialized with {len(self.schedules)} schedules")
     
     def load_schedules(self) -> None:
-        """Đọc lịch tưới từ Redis và Firebase."""
+        """Đọc lịch tưới từ Redis (bản sao đọc nhanh) rồi document store."""
         try:
             # Thử đọc từ Redis trước
             schedules = self.redis_client.get(self.redis_schedules_key)
@@ -80,8 +84,8 @@ class IrrigationScheduler:
                 self.schedules = schedules
                 return
                 
-            # Nếu không có trong Redis, đọc từ Firebase
-            schedules_data = self.firebase_client.get("schedules")
+            # Nếu không có trong Redis, đọc từ document store
+            schedules_data = self.document_store.get("schedules")
             
             if schedules_data:
                 if isinstance(schedules_data, dict):
@@ -96,7 +100,7 @@ class IrrigationScheduler:
                     # Lưu vào Redis
                     self.redis_client.set(self.redis_schedules_key, self.schedules)
                     
-                    logger.info(f"Loaded {len(self.schedules)} schedules from Firebase")
+                    logger.info(f"Loaded {len(self.schedules)} schedules from document store")
                 else:
                     logger.error(f"Invalid schedules data format: {type(schedules_data)}")
                     self.schedules = []
@@ -110,7 +114,7 @@ class IrrigationScheduler:
     
     def save_schedules(self) -> bool:
         """
-        Lưu lịch tưới vào Redis và Firebase.
+        Lưu lịch tưới vào Redis và document store.
         
         Returns:
             bool: Thành công hay thất bại
@@ -119,7 +123,7 @@ class IrrigationScheduler:
             # Lưu vào Redis
             self.redis_client.set(self.redis_schedules_key, self.schedules)
             
-            # Lưu vào Firebase
+            # Lưu vào document store
             schedules_dict = {}
             for schedule in self.schedules:
                 schedule_id = schedule.get('id')
@@ -129,7 +133,7 @@ class IrrigationScheduler:
                     schedule_copy.pop('id')
                     schedules_dict[schedule_id] = schedule_copy
                     
-            self.firebase_client.set("schedules", schedules_dict)
+            self.document_store.set("schedules", schedules_dict)
             
             logger.info(f"Saved {len(self.schedules)} schedules to storage")
             return True
@@ -214,7 +218,7 @@ class IrrigationScheduler:
                 schedule['id'] = f"schedule_{int(time.time())}_{len(self.schedules)}"
                 
             # Thêm thời gian tạo
-            schedule['created_at'] = datetime.now().isoformat()
+            schedule['created_at'] = datetime.now(timezone.utc).isoformat()
             
             # Đặt trạng thái mặc định là active
             if 'active' not in schedule:
@@ -312,7 +316,7 @@ class IrrigationScheduler:
             current_schedule.update(updated_data)
             
             # Thêm thời gian cập nhật
-            current_schedule['updated_at'] = datetime.now().isoformat()
+            current_schedule['updated_at'] = datetime.now(timezone.utc).isoformat()
             
             # Lưu thay đổi
             self.save_schedules()

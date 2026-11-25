@@ -4,7 +4,7 @@ Module điều khiển máy bơm nước thông qua Adafruit IO.
 import logging
 import time
 from typing import Dict, Any, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 # Sử dụng lazy import để tránh circular import
 from typing import List
@@ -18,15 +18,19 @@ class WaterPumpController:
     
     _instance = None
     
-    def __new__(cls):
-        """Singleton pattern."""
+    def __new__(cls, *args, **kwargs):
+        """Singleton pattern. Tham số chỉ dùng ở lần khởi tạo đầu (xem __init__)."""
         if cls._instance is None:
             cls._instance = super(WaterPumpController, cls).__new__(cls)
             cls._instance._initialized = False
         return cls._instance
     
-    def __init__(self):
-        """Khởi tạo WaterPumpController."""
+    def __init__(self, actuator=None, document_store=None, redis_client=None, config=None):
+        """Khởi tạo WaterPumpController.
+
+        ``actuator`` là ActuatorGateway, ``document_store`` là DocumentStore; thiếu thì
+        lấy từ ServiceFactory theo DATA_SOURCE.
+        """
         if self._initialized:
             return
             
@@ -35,10 +39,10 @@ class WaterPumpController:
         # Khởi tạo các services (lazy import để tránh circular import)
         from src.infrastructure import get_service_factory
         factory = get_service_factory()
-        self.config = factory.get_config_loader()
-        self.adafruit_client = factory.create_adafruit_client()
-        self.redis_client = factory.create_redis_client()
-        self.firebase_client = factory.create_firebase_client("irrigation_events")
+        self.config = config or factory.get_config_loader()
+        self.actuator = actuator or factory.create_actuator_gateway()
+        self.redis_client = redis_client or factory.create_redis_client()
+        self.document_store = document_store or factory.create_document_store("irrigation_events")
         
         # Lấy khóa feed từ cấu hình
         self.feed_key = self.config.get_actuator_feed_key("water_pump")
@@ -89,6 +93,13 @@ class WaterPumpController:
         self._initialized = True
         logger.info(f"WaterPumpController initialized with feed key: {self.feed_key}")
     
+    @staticmethod
+    def _parse_timestamp(value: str) -> datetime:
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+
     def _load_state(self) -> None:
         """Đọc trạng thái từ Redis."""
         try:
@@ -96,16 +107,16 @@ class WaterPumpController:
             if state:
                 # Chuyển đổi các trường thời gian từ string về datetime
                 if 'start_time' in state and state['start_time']:
-                    state['start_time'] = datetime.fromisoformat(state['start_time'])
+                    state['start_time'] = self._parse_timestamp(state['start_time'])
                     
                 if 'scheduled_stop_time' in state and state['scheduled_stop_time']:
-                    state['scheduled_stop_time'] = datetime.fromisoformat(state['scheduled_stop_time'])
+                    state['scheduled_stop_time'] = self._parse_timestamp(state['scheduled_stop_time'])
                     
                 if 'last_on_time' in state and state['last_on_time']:
-                    state['last_on_time'] = datetime.fromisoformat(state['last_on_time'])
+                    state['last_on_time'] = self._parse_timestamp(state['last_on_time'])
                     
                 if 'last_off_time' in state and state['last_off_time']:
-                    state['last_off_time'] = datetime.fromisoformat(state['last_off_time'])
+                    state['last_off_time'] = self._parse_timestamp(state['last_off_time'])
                     
                 self._current_state.update(state)
                 logger.debug(f"Loaded pump state from Redis: {self._current_state}")
@@ -137,7 +148,7 @@ class WaterPumpController:
         """Đồng bộ trạng thái với Adafruit IO."""
         try:
             # Lấy trạng thái hiện tại từ Adafruit
-            adafruit_state = self.adafruit_client.get_actuator_state(self.feed_key)
+            adafruit_state = self.actuator.get_actuator_state(self.feed_key)
             
             if adafruit_state is None:
                 logger.warning("Could not get pump state from Adafruit for sync")
@@ -150,7 +161,7 @@ class WaterPumpController:
                 if adafruit_state:
                     # Máy bơm đang bật trong Adafruit nhưng tắt trong Redis
                     if self._current_state["start_time"] is None:
-                        self._current_state["start_time"] = datetime.now()
+                        self._current_state["start_time"] = datetime.now(timezone.utc)
                         
                     self._current_state["is_on"] = True
                     logger.info("Synced pump state: Updated local state to ON based on Adafruit")
@@ -177,7 +188,7 @@ class WaterPumpController:
     def _update_runtime(self) -> None:
         """Cập nhật thời gian chạy khi tắt máy bơm."""
         if self._current_state["start_time"]:
-            run_duration = (datetime.now() - self._current_state["start_time"]).total_seconds()
+            run_duration = (datetime.now(timezone.utc) - self._current_state["start_time"]).total_seconds()
             
             # Cập nhật tổng thời gian chạy
             self._current_state["total_runtime_seconds"] += run_duration
@@ -200,15 +211,15 @@ class WaterPumpController:
         """
         try:
             event = {
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "duration_seconds": duration,
                 "water_amount_liters": amount,
                 "source": source,
                 "details": details or {}
             }
             
-            # Lưu vào Firebase
-            self.firebase_client.store_irrigation_event(event)
+            # Lưu vào document store
+            self.document_store.store_irrigation_event(event)
             
             # Lưu vào Redis để truy cập nhanh
             history_key = f"{self.redis_key_prefix}history"
@@ -236,7 +247,7 @@ class WaterPumpController:
             
         # Kiểm tra khoảng thời gian tối thiểu giữa các lần tưới
         if self._current_state["last_off_time"]:
-            time_since_last_run = (datetime.now() - self._current_state["last_off_time"]).total_seconds()
+            time_since_last_run = (datetime.now(timezone.utc) - self._current_state["last_off_time"]).total_seconds()
             if time_since_last_run < self.min_interval:
                 return {
                     "can_start": False,
@@ -286,11 +297,11 @@ class WaterPumpController:
             
         try:
             # Gửi lệnh bật máy bơm đến Adafruit
-            result = self.adafruit_client.turn_actuator_on(self.feed_key)
+            result = self.actuator.turn_actuator_on(self.feed_key)
             
             if result:
                 # Cập nhật trạng thái
-                now = datetime.now()
+                now = datetime.now(timezone.utc)
                 scheduled_stop = now + timedelta(seconds=duration)
                 
                 self._current_state["is_on"] = True
@@ -350,12 +361,12 @@ class WaterPumpController:
             
         try:
             # Gửi lệnh tắt máy bơm đến Adafruit
-            result = self.adafruit_client.turn_actuator_off(self.feed_key)
+            result = self.actuator.turn_actuator_off(self.feed_key)
             
             if result:
                 # Tính toán thời gian chạy
                 start_time = self._current_state["start_time"]
-                now = datetime.now()
+                now = datetime.now(timezone.utc)
                 
                 if start_time:
                     run_duration = (now - start_time).total_seconds()
@@ -415,13 +426,13 @@ class WaterPumpController:
         # Tính toán thông tin bổ sung
         if status["is_on"] and status["start_time"]:
             # Tính thời gian đã chạy
-            current_runtime = (datetime.now() - status["start_time"]).total_seconds()
+            current_runtime = (datetime.now(timezone.utc) - status["start_time"]).total_seconds()
             status["current_runtime_seconds"] = current_runtime
             status["current_water_used"] = current_runtime * self.water_rate
             
             # Tính thời gian còn lại
             if status["scheduled_stop_time"]:
-                remaining = (status["scheduled_stop_time"] - datetime.now()).total_seconds()
+                remaining = (status["scheduled_stop_time"] - datetime.now(timezone.utc)).total_seconds()
                 status["remaining_seconds"] = max(0, remaining)
             else:
                 status["remaining_seconds"] = None
@@ -437,7 +448,7 @@ class WaterPumpController:
                 
         # Thêm thông tin từ Adafruit nếu có thể
         try:
-            adafruit_state = self.adafruit_client.get_actuator_state(self.feed_key)
+            adafruit_state = self.actuator.get_actuator_state(self.feed_key)
             status["adafruit_state"] = adafruit_state
             status["state_synced"] = (adafruit_state == status["is_on"]) # status["is_on"] is already the synced state
         except Exception:
@@ -465,7 +476,7 @@ class WaterPumpController:
         if (
             self._current_state["is_on"] and 
             self._current_state["scheduled_stop_time"] and 
-            datetime.now() >= self._current_state["scheduled_stop_time"]
+            datetime.now(timezone.utc) >= self._current_state["scheduled_stop_time"]
         ):
             # Đến thời điểm tắt máy bơm
             stop_result = self.turn_off(source="schedule", details={"reason": "scheduled_stop"})
@@ -473,7 +484,7 @@ class WaterPumpController:
             result["actions_taken"].append({
                 "action": "stop_pump",
                 "success": stop_result["success"],
-                "time": datetime.now().isoformat(),
+                "time": datetime.now(timezone.utc).isoformat(),
                 "details": stop_result
             })
             
@@ -503,8 +514,8 @@ class WaterPumpController:
                 # Assuming redis_client.redis is a raw redis client and might return bytes or already decoded strings
                 return [json.loads(event_str) for event_str in events_json]
             
-            # Nếu không có trong Redis, lấy từ Firebase
-            return self.firebase_client.get_irrigation_history(limit)
+            # Nếu không có trong Redis, lấy từ document store
+            return self.document_store.get_irrigation_history(limit)
             
         except Exception as e:
             logger.error(f"Error getting irrigation history: {str(e)}")
@@ -529,12 +540,12 @@ class WaterPumpController:
         
         if history:
             # Tính thống kê cho 24 giờ qua
-            now = datetime.now()
+            now = datetime.now(timezone.utc)
             day_ago = now - timedelta(days=1)
             
             events_24h = [
                 event for event in history
-                if datetime.fromisoformat(event["timestamp"]) >= day_ago
+                if self._parse_timestamp(event["timestamp"]) >= day_ago
             ]
             
             stats["events_last_24h"] = len(events_24h)

@@ -104,6 +104,12 @@ def main():
             health = request(web, core_path + '/health', token=token)
             assert health['status'] == 'healthy' and health['data_source'] == 'bigdata'
             assert health['connections']['adafruit'] == 'skipped'
+            snapshot = request(web, core_path + '/sensors/snapshot', token=token)
+            expected_sensors = {'temperature', 'humidity', 'light', 'soil_moisture', 'co2',
+                                'soil_temperature', 'soil_ph', 'soil_ec', 'water_level', 'water_flow'}
+            assert expected_sensors <= snapshot.keys()
+            assert all(snapshot[name] is None for name in expected_sensors)
+            passed('Big Data snapshot exposes ten nullable sensor slots without cloud credentials')
             assert request(web, core_path + '/system/info', token=token)['name'] == 'Core Operations Service'
             request(web, core_path + '/system/info', token=refresh, expected=401)
             request(web, core_path + '/system/info', token='invalid', expected=401)

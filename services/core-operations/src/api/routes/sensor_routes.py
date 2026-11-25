@@ -107,6 +107,7 @@ async def get_environment_snapshot(
         collect_if_needed=True,
         force_collection=collect  # Chỉ force nếu được yêu cầu
     )
+    return snapshot
 
 @router.get("/analyze")
 async def analyze_environment():

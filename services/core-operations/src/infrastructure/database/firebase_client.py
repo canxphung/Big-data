@@ -12,7 +12,7 @@ except ImportError:
     firebase_admin = None
     db = None
     HAS_FIREBASE = False
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 
 logger = logging.getLogger(__name__)
@@ -151,7 +151,7 @@ class FirebaseClient:
         """
         # Đảm bảo dữ liệu có timestamp
         if 'timestamp' not in data:
-            data['timestamp'] = datetime.now().isoformat()
+            data['timestamp'] = datetime.now(timezone.utc).isoformat()
             
         path = f"sensor_data/{sensor_type}"
         return self.push(path, data)
@@ -205,7 +205,7 @@ class FirebaseClient:
         """
         # Đảm bảo dữ liệu có timestamp
         if 'timestamp' not in event_data:
-            event_data['timestamp'] = datetime.now().isoformat()
+            event_data['timestamp'] = datetime.now(timezone.utc).isoformat()
             
         path = "irrigation_events"
         return self.push(path, event_data)

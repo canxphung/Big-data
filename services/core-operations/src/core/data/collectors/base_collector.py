@@ -3,10 +3,11 @@
 Lớp cơ sở cho các bộ thu thập dữ liệu cảm biến.
 """
 import logging
+import math
 import time
 from typing import Dict, Any, Optional, List, Union, Type, TypeVar, Generic
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 # Import json for use in get_recent_readings_from_cache, though Pydantic's parse_raw handles it.
 # It's already used in get_recent_readings_from_cache.
 import json 
@@ -18,7 +19,6 @@ from src.core.data.models import (
 )
 # Tránh circular import
 # from src.infrastructure import ServiceFactory
-from src.infrastructure.database import RedisClient, FirebaseClient
 
 logger = logging.getLogger(__name__)
 
@@ -30,25 +30,30 @@ class BaseCollector(Generic[T], ABC):
     Lớp cơ sở trừu tượng cho các bộ thu thập dữ liệu cảm biến.
     """
     
-    def __init__(self, sensor_type: SensorType):
+    def __init__(self, sensor_type: SensorType, sensor_source=None, document_store=None,
+                 redis_client=None, config=None, feed_key=None):
         """
         Khởi tạo bộ thu thập.
         
         Args:
             sensor_type: Loại cảm biến
+            sensor_source: SensorSource inject; mặc định lấy từ ServiceFactory theo DATA_SOURCE
+            document_store: DocumentStore inject
+            redis_client: RedisClient inject (cache)
+            config: ConfigLoader inject
         """
         self.sensor_type = sensor_type
         
         # Khởi tạo các services (lazy import để tránh circular import)
         from src.infrastructure import get_service_factory
         factory = get_service_factory()
-        self.config = factory.get_config_loader()
-        self.adafruit_client = factory.create_adafruit_client()
-        self.redis_client = factory.create_redis_client()
-        self.firebase_client = factory.create_firebase_client("sensor_data")
+        self.config = config or factory.get_config_loader()
+        self.sensor_source = sensor_source or factory.create_sensor_source()
+        self.redis_client = redis_client or factory.create_redis_client()
+        self.document_store = document_store or factory.create_document_store("sensor_data")
         
         # Lấy khóa feed từ cấu hình
-        self.feed_key = self.config.get_sensor_feed_key(sensor_type.value)
+        self.feed_key = feed_key or self.config.get_sensor_feed_key(sensor_type.value)
         if not self.feed_key:
             logger.warning(f"No feed key configured for sensor type: {sensor_type}")
             
@@ -78,15 +83,18 @@ class BaseCollector(Generic[T], ABC):
             datetime: Đối tượng datetime đã chuyển đổi hoặc thời gian hiện tại nếu lỗi
         """
         if not timestamp_str:
-            return datetime.now()
+            return datetime.now(timezone.utc)
             
         try:
             # Xử lý các định dạng ISO khác nhau
             timestamp_str = timestamp_str.replace('Z', '+00:00')
-            return datetime.fromisoformat(timestamp_str)
+            parsed = datetime.fromisoformat(timestamp_str)
+            if parsed.tzinfo is None:
+                return parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(timezone.utc)
         except (ValueError, TypeError) as e:
             logger.warning(f"Failed to parse timestamp '{timestamp_str}': {str(e)}")
-            return datetime.now()
+            return datetime.now(timezone.utc)
     
     def parse_value(self, raw_value: Any) -> tuple[float, str]:
         """
@@ -98,16 +106,14 @@ class BaseCollector(Generic[T], ABC):
         Returns:
             tuple: (giá trị số thực, chuỗi gốc)
         """
-        # Đảm bảo raw_value là string
-        str_value = str(raw_value) if raw_value is not None else "0"
-        
+        str_value = str(raw_value) if raw_value is not None else ""
         try:
-            # Chuyển đổi thành số thực
             float_value = float(str_value)
-            return float_value, str_value
-        except (ValueError, TypeError):
-            logger.warning(f"Could not convert sensor value to float: {str_value}")
-            return 0.0, str_value
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"Sensor value is not numeric: {str_value!r}") from exc
+        if not math.isfinite(float_value):
+            raise ValueError(f"Sensor value is not finite: {str_value!r}")
+        return float_value, str_value
     
     @abstractmethod
     def process_raw_data(self, raw_data: Dict[str, Any]) -> T:
@@ -137,7 +143,7 @@ class BaseCollector(Generic[T], ABC):
             cached_reading = self.get_latest_reading_from_cache()
             
             if cached_reading:
-                age = (datetime.now() - cached_reading.timestamp).total_seconds()
+                age = (datetime.now(timezone.utc) - cached_reading.timestamp).total_seconds()
                 
                 # Nếu data còn fresh (< 5 phút), dùng luôn
                 if age < self.stale_threshold:
@@ -173,7 +179,7 @@ class BaseCollector(Generic[T], ABC):
             cached_reading = self.get_latest_reading_from_cache()
             
             if cached_reading:
-                age = (datetime.now() - cached_reading.timestamp).total_seconds()
+                age = (datetime.now(timezone.utc) - cached_reading.timestamp).total_seconds()
                 
                 # Fresh data (< 5 phút)
                 if age < 300:
@@ -189,6 +195,15 @@ class BaseCollector(Generic[T], ABC):
         # Cache miss hoặc force refresh
         return self._fetch_from_adafruit()
     
+    @staticmethod
+    def _is_failed_parse(reading: Optional[SensorReading]) -> bool:
+        """Khi parse lỗi các collector trả reading mặc định (value=0.0) kèm ``metadata['error']``.
+
+        Không dựa vào status: validator tính lại status từ value nên reading 0.0 có thể thành
+        CRITICAL chứ không phải UNKNOWN. Reading thật không bao giờ mang ``metadata['error']``.
+        """
+        return reading is None or bool((reading.metadata or {}).get("error"))
+
     def _should_refresh_from_adafruit(self) -> bool:
         """Kiểm tra xem có nên gọi Adafruit không (rate limiting)."""
         now = time.time()
@@ -209,13 +224,17 @@ class BaseCollector(Generic[T], ABC):
             
         try:
             # Lấy dữ liệu mới nhất từ Adafruit
-            raw_data = self.adafruit_client.get_last_data(self.feed_key)
+            raw_data = self.sensor_source.get_last_data(self.feed_key)
             if not raw_data:
                 logger.warning(f"No data available for feed: {self.feed_key}")
                 return None
                 
             # Xử lý dữ liệu thô
             reading = self.process_raw_data(raw_data)
+            if self._is_failed_parse(reading):
+                # Không cache/lưu reading mặc định do lỗi parse như thể đó là số đo thật.
+                logger.error(f"Discarding unparseable payload for {self.sensor_type}: {reading.metadata.get('error')}")
+                return None
             
             # Lưu vào cache với TTL tùy chỉnh
             self._cache_reading(reading, ttl=600)  # 10 phút
@@ -330,13 +349,16 @@ class BaseCollector(Generic[T], ABC):
         try:
             self._last_adafruit_call[self.sensor_type] = time.time()
             
-            raw_data_list = self.adafruit_client.get_data(self.feed_key, limit)
+            raw_data_list = self.sensor_source.get_data(self.feed_key, limit)
             if not raw_data_list:
                 return []
                 
             readings = []
             for raw_data in raw_data_list:
                 reading = self.process_raw_data(raw_data)
+                if self._is_failed_parse(reading):
+                    logger.error(f"Skipping unparseable payload for {self.sensor_type}: {reading.metadata.get('error')}")
+                    continue
                 readings.append(reading)
                 
             # Cache tất cả readings
@@ -361,13 +383,13 @@ class BaseCollector(Generic[T], ABC):
             bool: Thành công hay thất bại
         """
         try:
-            # Lưu vào Firebase
+            # Lưu vào document store
             data = reading.dict()
             # Chuyển đổi datetime thành ISO string
             if isinstance(data.get('timestamp'), datetime):
                 data['timestamp'] = data['timestamp'].isoformat()
                 
-            self.firebase_client.store_sensor_data(self.sensor_type.value, data)
+            self.document_store.store_sensor_data(self.sensor_type.value, data)
             return True
             
         except Exception as e:

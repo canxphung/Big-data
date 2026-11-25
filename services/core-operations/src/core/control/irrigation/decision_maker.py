@@ -4,7 +4,7 @@ Hệ thống quyết định tưới nước tự động dựa trên phân tíc
 import logging
 import json
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 
 # Tránh circular import
 # from src.infrastructure import ServiceFactory
@@ -25,36 +25,35 @@ class IrrigationDecisionMaker:
     
     _instance = None
     
-    def __new__(cls):
-        """Singleton pattern."""
+    def __new__(cls, *args, **kwargs):
+        """Singleton pattern. Tham số chỉ dùng ở lần khởi tạo đầu."""
         if cls._instance is None:
             cls._instance = super(IrrigationDecisionMaker, cls).__new__(cls)
             cls._instance._initialized = False
         return cls._instance
     
-    def __init__(self):
-        """Khởi tạo IrrigationDecisionMaker."""
+    def __init__(self, data_manager=None, environment_analyzer=None, pump_controller=None,
+                 document_store=None, redis_client=None, config=None):
+        """Khởi tạo IrrigationDecisionMaker với dependency inject được."""
         if self._initialized:
             return
             
         logger.info("Initializing IrrigationDecisionMaker")
         
-        # Khởi tạo các services (lazy import để tránh circular import)
         from src.infrastructure import get_service_factory
         factory = get_service_factory()
-        self.config = factory.get_config_loader()
-        self.redis_client = factory.create_redis_client()
-        self.firebase_client = factory.create_firebase_client("irrigation_decisions")
+        self.config = config or factory.get_config_loader()
+        self.redis_client = redis_client or factory.create_redis_client()
+        self.document_store = document_store or factory.create_document_store("irrigation_decisions")
         
         # Khóa Redis
         self.redis_key_prefix = self.config.get('redis.key_prefixes.irrigation_decisions', 'decision:')
         self.redis_last_decision_key = f"{self.redis_key_prefix}last"
         self.redis_history_key = f"{self.redis_key_prefix}history"
         
-        # Các phụ thuộc
-        self.data_manager = DataManager()
-        self.environment_analyzer = EnvironmentAnalyzer()
-        self.pump_controller = WaterPumpController()
+        self.data_manager = data_manager or DataManager()
+        self.environment_analyzer = environment_analyzer or EnvironmentAnalyzer()
+        self.pump_controller = pump_controller or WaterPumpController()
         
         # Cấu hình tưới
         # Lấy interval từ cấu hình - đây là một cải tiến quan trọng
@@ -105,7 +104,7 @@ class IrrigationDecisionMaker:
         
         # Lưu cấu hình
         try:
-            self.firebase_client.set("config/auto_irrigation_enabled", enabled)
+            self.document_store.set("config/auto_irrigation_enabled", enabled)
             self.redis_client.hset("config", "auto_irrigation_enabled", enabled)
             
             logger.info(f"Auto irrigation {'enabled' if enabled else 'disabled'}")
@@ -171,7 +170,7 @@ class IrrigationDecisionMaker:
                         self.watering_durations[key] = int(value)
                         
             # Lưu cấu hình
-            self.firebase_client.set("config", {
+            self.document_store.set("config", {
                 "auto_irrigation_enabled": self.enabled,
                 "min_decision_interval": self.min_decision_interval,
                 "moisture_thresholds": self.moisture_thresholds,
@@ -209,7 +208,7 @@ class IrrigationDecisionMaker:
                 return last_decision
                 
             # Nếu không có trong Redis, lấy từ Firebase
-            last_decision = self.firebase_client.get("last_decision")
+            last_decision = self.document_store.get("last_decision")
             
             # Lưu vào Redis để truy cập nhanh lần sau
             if last_decision:
@@ -248,7 +247,9 @@ class IrrigationDecisionMaker:
         
         if last_decision:
             last_time = datetime.fromisoformat(last_decision.get("timestamp"))
-            time_since_last = (datetime.now() - last_time).total_seconds()
+            if last_time.tzinfo is None:
+                last_time = last_time.replace(tzinfo=timezone.utc)
+            time_since_last = (datetime.now(timezone.utc) - last_time).total_seconds()
             
             if time_since_last < self.min_decision_interval:
                 return {
@@ -290,7 +291,7 @@ class IrrigationDecisionMaker:
         Returns:
             Dict chứa quyết định tưới
         """
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         
         # Kiểm tra điều kiện trước khi quyết định
         check_result = self.can_make_decision()
@@ -427,8 +428,8 @@ class IrrigationDecisionMaker:
             self.redis_client.redis.ltrim(self.redis_history_key, 0, 99)
             
             # Lưu vào Firebase
-            self.firebase_client.set("last_decision", decision)
-            self.firebase_client.push("decision_history", decision)
+            self.document_store.set("last_decision", decision)
+            self.document_store.push("decision_history", decision)
             
             logger.debug(f"Saved irrigation decision at {decision['timestamp']}")
             
@@ -453,7 +454,7 @@ class IrrigationDecisionMaker:
                 return [json.loads(item) for item in history]
                 
             # Nếu không có trong Redis, lấy từ Firebase
-            history_data = self.firebase_client.get("decision_history", default={})
+            history_data = self.document_store.get("decision_history", default={})
             
             if not history_data:
                 return []

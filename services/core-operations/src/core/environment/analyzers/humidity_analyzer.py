@@ -3,7 +3,7 @@ Analyzer chuyên biệt cho dữ liệu độ ẩm không khí.
 """
 import logging
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import statistics
 
 from src.core.data.models import (
@@ -88,7 +88,7 @@ class HumidityAnalyzer(BaseAnalyzer):
         sorted_readings = sorted(readings, key=lambda r: r.timestamp)
         
         # Lọc readings trong khoảng thời gian chỉ định
-        cutoff_time = datetime.now() - timedelta(hours=hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=hours)
         recent_readings = [r for r in sorted_readings if r.timestamp >= cutoff_time]
         
         if len(recent_readings) < 2:

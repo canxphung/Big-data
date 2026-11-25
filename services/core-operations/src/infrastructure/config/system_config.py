@@ -5,7 +5,7 @@ import os
 import json
 import logging
 from typing import Dict, Any, Optional, List, Union
-from datetime import datetime
+from datetime import datetime, timezone
 
 from src.infrastructure.exceptions import ConfigurationError
 from ..factory import ServiceFactory
@@ -19,25 +19,24 @@ class SystemConfigManager:
     
     _instance = None
     
-    def __new__(cls):
-        """Singleton pattern."""
+    def __new__(cls, *args, **kwargs):
+        """Singleton pattern. Tham số chỉ dùng ở lần khởi tạo đầu."""
         if cls._instance is None:
             cls._instance = super(SystemConfigManager, cls).__new__(cls)
             cls._instance._initialized = False
         return cls._instance
     
-    def __init__(self):
-        """Khởi tạo SystemConfigManager."""
+    def __init__(self, document_store=None, redis_client=None, config_loader=None):
+        """Khởi tạo SystemConfigManager với dependency inject được."""
         if self._initialized:
             return
             
         logger.info("Initializing SystemConfigManager")
         
-        # Khởi tạo các services
         factory = ServiceFactory()
-        self.redis_client = factory.create_redis_client()
-        self.firebase_client = factory.create_firebase_client("system_config")
-        self.config_loader = factory.get_config_loader()
+        self.redis_client = redis_client or factory.create_redis_client()
+        self.document_store = document_store or factory.create_document_store("system_config")
+        self.config_loader = config_loader or factory.get_config_loader()
         
         # Khóa Redis cho cấu hình hệ thống
         self.redis_config_key = "system:config"
@@ -141,7 +140,7 @@ class SystemConfigManager:
                 return
                 
             # Nếu không có trong Redis, tải từ Firebase
-            firebase_config = self.firebase_client.get("config")
+            firebase_config = self.document_store.get("config")
             
             if firebase_config:
                 logger.info("Loaded system config from Firebase")
@@ -164,13 +163,13 @@ class SystemConfigManager:
         """
         try:
             # Thêm timestamp
-            self._config["_last_updated"] = datetime.now().isoformat()
+            self._config["_last_updated"] = datetime.now(timezone.utc).isoformat()
             
             # Lưu vào Redis
             self.redis_client.set(self.redis_config_key, self._config)
             
             # Lưu vào Firebase
-            self.firebase_client.set("config", self._config)
+            self.document_store.set("config", self._config)
             
             logger.info("Saved system config")
             return True
