@@ -1,6 +1,7 @@
 const express = require('express');
 const authController = require('./auth.controller');
 const { authenticate } = require('../infrastructure/middlewares/auth.middleware');
+const { loginLimiter, registerLimiter } = require('../infrastructure/middlewares/rate-limit.middleware');
 
 const router = express.Router();
 
@@ -9,7 +10,7 @@ const router = express.Router();
  * @desc Đăng nhập và trả về token
  * @access Public
  */
-router.post('/login', authController.login);
+router.post('/login', loginLimiter, authController.login);
 
 /**
  * @route POST /api/v1/auth/refresh-token
@@ -47,6 +48,6 @@ const { registerRules } = require('../infrastructure/middlewares/validation.midd
  * @desc Đăng ký tài khoản mới
  * @access Public
  */
-router.post('/register', registerRules, authController.register);
+router.post('/register', registerLimiter, registerRules, authController.register);
 
 module.exports = router;

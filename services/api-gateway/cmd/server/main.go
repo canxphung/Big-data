@@ -213,6 +213,9 @@ func main() {
 
 	// Then apply auth middleware to all API v1 routes
 	apiV1.Use(authMiddleware.Authenticate)
+	// Core không tự kiểm tra quyền: chỉ role trong CORE_WRITE_ROLES được bật bơm, sửa lịch/cấu hình.
+	apiV1.Use(auth.RequireRoleForWrites(cfg.Auth.CoreWriteRoles, logger))
+	logger.Info("Core write roles", zap.Strings("roles", cfg.Auth.CoreWriteRoles))
 
 	// Setup service handlers với API v1 subrouter
 	setupServiceHandlers(apiV1, cfg, logger)

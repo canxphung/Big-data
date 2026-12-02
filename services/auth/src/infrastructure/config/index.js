@@ -60,4 +60,28 @@ const config = {
   }
 };
 
+// Secret HS256 dùng chung với gateway: bắt buộc, đủ dài, không phải chuỗi mẫu công khai.
+const MIN_JWT_SECRET_LENGTH = 32;
+const KNOWN_PLACEHOLDER_SECRETS = [
+  'dev-secret-key-change-in-production',
+  'your-secret-key-here-change-this-in-production',
+  'your-secret-key',
+  'secret',
+  'changeme'
+];
+
+const validateJwtSecret = (secret) => {
+  if (!secret) {
+    return 'JWT_SECRET is required';
+  }
+  if (KNOWN_PLACEHOLDER_SECRETS.includes(secret.toLowerCase())) {
+    return 'JWT_SECRET is a public placeholder; generate one with: openssl rand -hex 32';
+  }
+  if (secret.length < MIN_JWT_SECRET_LENGTH) {
+    return `JWT_SECRET must be at least ${MIN_JWT_SECRET_LENGTH} characters`;
+  }
+  return null;
+};
+
 module.exports = config;
+module.exports.validateJwtSecret = validateJwtSecret;

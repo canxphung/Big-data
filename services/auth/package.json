@@ -8,7 +8,8 @@
     "test": "jest --coverage",
     "test:watch": "jest --watch",
     "seed": "node src/infrastructure/database/seed.js",
-    "seed:permissions": "node src/infrastructure/database/seed-permissions.js"
+    "seed:permissions": "node src/infrastructure/database/seed-permissions.js",
+    "create-admin": "node src/infrastructure/database/create-admin.js"
   },
   "keywords": [],
   "author": "",

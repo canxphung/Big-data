@@ -1,7 +1,8 @@
 MODE ?= bigdata
 AI ?= 0
 PIPELINE ?= 0
-COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
+SERVER ?= 0
+COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
 .PHONY: help bootstrap test-contracts test-unit test-bigdata test-integration test-gateway test-all build up down config smoke logs
 
@@ -16,7 +17,8 @@ help:
 	@echo "  make test-all        - Run all offline test suites"
 	@echo "  make config          - Validate selected Compose mode (bigdata/legacy/tools/pipeline)"
 	@echo "  make build           - Build selected images"
-	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0, PIPELINE=0)"
+	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0, PIPELINE=0, SERVER=0)"
+	@echo "                         SERVER=1: chỉ Caddy mở 80/443 với HTTPS cho DOMAIN (xem docs/runbooks/server-deployment.md)"
 	@echo "  make smoke           - Build/test an isolated stack, including Redis recovery"
 	@echo "  make logs            - Follow selected stack logs"
 	@echo "  make down            - Stop local Docker Compose services"
@@ -51,7 +53,7 @@ up:
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
 
 down:
-	docker compose -f compose.yaml --profile '*' down
+	docker compose -f compose.yaml --profile '*' down --remove-orphans
 
 smoke:
 	python3 scripts/smoke_stack.py

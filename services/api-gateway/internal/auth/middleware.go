@@ -33,74 +33,76 @@ func NewAuthMiddleware(jwtManager *JWTManager, logger *zap.Logger) *AuthMiddlewa
 	}
 }
 
-// Các public path được so khớp CHÍNH XÁC (bỏ qua dấu "/" cuối). Chỉ các tiền tố trong
-// publicPrefixes mới được so khớp theo ranh giới đoạn đường dẫn ("/docs" khớp "/docs/x"
-// nhưng không khớp "/docsx"). Path gốc "/" không bao giờ là tiền tố.
-var publicPaths = []string{
-	// Gateway's own common endpoints
-	"/",              // Gateway root endpoint
-	"/health",        // Gateway health check
-	"/metrics",       // Prometheus metrics endpoint
-	"/api/v1/health", // Common API versioned health check
+// Đường dẫn công khai được so khớp CHÍNH XÁC (bỏ qua dấu "/" cuối); tiền tố so khớp theo
+// ranh giới đoạn ("/docs" khớp "/docs/x" nhưng không khớp "/docsx").
+//
+// Mặc định một đường dẫn công khai chỉ công khai cho GET/HEAD: cùng một path ở core có thể
+// vừa có GET đọc vừa có PUT/POST ghi (ví dụ /system/config, /control/schedules, /control/auto),
+// nên KHÔNG được mở công khai theo path mà bỏ qua method.
 
-	// === User & Auth Service (Node.js) endpoints ===
-	"/api/v1/user-auth/auth/login",         // User login endpoint
-	"/api/v1/user-auth/auth/admin/login",   // Admin login endpoint
-	"/api/v1/user-auth/auth/register",      // User registration endpoint
-	"/api/v1/user-auth/auth/refresh-token", // Refresh access token
-	"/api/v1/user-auth/auth/docs",          // Swagger UI for Auth Service
-	"/api/v1/user-auth/auth",               // Root of Auth service
-	"/api/v1/user-auth/monitoring/health",  // Health check for monitoring
-	// user profile and operations
-	"/api/v1/user-auth/users",  // gốc
-	"/api/v1/user-auth/users/", // để dùng với strings.HasPrefix
-
-	// === Core Operations Service (Python/FastAPI) endpoints ===
-	// Hỗ trợ cả hai dạng tiền tố "/api/v1/core-operations" và "/api/v1/core-operation"
-	"/api/v1/core-operations", "/api/v1/core-operation", // Root endpoint
-	"/api/v1/core-operations/", "/api/v1/core-operation/", // Root endpoint with trailing slash
-	"/api/v1/core-operations/health", "/api/v1/core-operation/health", // Health check
-	"/api/v1/core-operations/version", "/api/v1/core-operation/version", // Version info
-	"/api/v1/core-operations/docs", "/api/v1/core-operation/docs", // Swagger UI
-
-	// System Config endpoints
-	"/api/v1/core-operations/system/config", "/api/v1/core-operation/system/config", // GET system config
-
-	// Sensor Data endpoints (NẾU MUỐN CÔNG KHAI - xóa nếu cần authentication)
-	"/api/v1/core-operations/sensors/", "/api/v1/core-operation/sensors/", // List available sensors
-	"/api/v1/core-operations/sensors/collect", "/api/v1/core-operation/sensors/collect", // Collect sensor data
-	"/api/v1/core-operations/sensors/snapshot", "/api/v1/core-operation/sensors/snapshot", // Environmental snapshot
-	"/api/v1/core-operations/sensors/light", "/api/v1/core-operation/sensors/light", // Light sensor data
-	"/api/v1/core-operations/sensors/temperature", "/api/v1/core-operation/sensors/temperature", // Temperature data
-	"/api/v1/core-operations/sensors/humidity", "/api/v1/core-operation/sensors/humidity", // Humidity data
-	"/api/v1/core-operations/sensors/soil_moisture", "/api/v1/core-operation/sensors/soil_moisture", // Soil moisture
-	"/api/v1/core-operations/sensors/analyze/soil_moisture", "/api/v1/core-operation/sensors/analyze/soil_moisture", // Analysis
-
-	// Status endpoints
-	"/api/v1/core-operations/control/status", "/api/v1/core-operation/control/status", // Irrigation system status
-	"/api/v1/core-operations/control/pump/status", "/api/v1/core-operation/control/pump/status", // Pump status
-	"/api/v1/core-operations/control/schedules", "/api/v1/core-operation/control/schedules", // List irrigation schedules
-	"/api/v1/core-operations/control/auto", "/api/v1/core-operation/control/auto", // Auto-irrigation config
-
-	// === Greenhouse AI Service (Python/FastAPI) endpoints ===
-	"/api/v1/greenhouse-ai",        // Root endpoint
-	"/api/v1/greenhouse-ai/health", // Health check
-	"/api/v1/greenhouse-ai/docs",   // Swagger UI
-
-	// Sensors & data endpoints
-	"/api/v1/greenhouse-ai/api/sensors/current", // Current sensor data
-	"/api/v1/greenhouse-ai/api/sensors/history", // Sensor history
-
-	// Analytics endpoints cho data công khai
-	"/api/v1/greenhouse-ai/api/analytics/model-performance", // Model performance
+// publicAnyMethodPaths: endpoint tự xử lý xác thực (đăng nhập/đăng ký/làm mới token, đều là POST).
+var publicAnyMethodPaths = []string{
+	"/api/v1/user-auth/auth/login",
+	"/api/v1/user-auth/auth/admin/login",
+	"/api/v1/user-auth/auth/register",
+	"/api/v1/user-auth/auth/refresh-token",
 }
 
-var publicPrefixes = []string{
+// publicAnyMethodPrefixes: backend tự kiểm tra token và quyền cho mọi route bên dưới.
+var publicAnyMethodPrefixes = []string{
+	"/api/v1/user-auth/users",
+}
+
+// publicReadPaths: chỉ công khai cho GET/HEAD.
+var publicReadPaths = []string{
+	// Gateway
+	"/",
+	"/health",
+	"/metrics",
+	"/api/v1/health",
+
+	// User & Auth Service
+	"/api/v1/user-auth/auth",
 	"/api/v1/user-auth/auth/docs",
-	"/api/v1/user-auth/users", // backend tự kiểm tra token cho các route này
+	"/api/v1/user-auth/monitoring/health",
+
+	// Core Operations Service (cả hai dạng tiền tố "/core-operations" và "/core-operation")
+	"/api/v1/core-operations", "/api/v1/core-operation",
+	"/api/v1/core-operations/health", "/api/v1/core-operation/health",
+	"/api/v1/core-operations/version", "/api/v1/core-operation/version",
+	"/api/v1/core-operations/docs", "/api/v1/core-operation/docs",
+	"/api/v1/core-operations/system/config", "/api/v1/core-operation/system/config",
+	"/api/v1/core-operations/sensors", "/api/v1/core-operation/sensors",
+	"/api/v1/core-operations/sensors/collect", "/api/v1/core-operation/sensors/collect",
+	"/api/v1/core-operations/sensors/snapshot", "/api/v1/core-operation/sensors/snapshot",
+	"/api/v1/core-operations/sensors/light", "/api/v1/core-operation/sensors/light",
+	"/api/v1/core-operations/sensors/temperature", "/api/v1/core-operation/sensors/temperature",
+	"/api/v1/core-operations/sensors/humidity", "/api/v1/core-operation/sensors/humidity",
+	"/api/v1/core-operations/sensors/soil_moisture", "/api/v1/core-operation/sensors/soil_moisture",
+	"/api/v1/core-operations/sensors/analyze/soil_moisture", "/api/v1/core-operation/sensors/analyze/soil_moisture",
+	"/api/v1/core-operations/control/status", "/api/v1/core-operation/control/status",
+	"/api/v1/core-operations/control/pump/status", "/api/v1/core-operation/control/pump/status",
+	"/api/v1/core-operations/control/schedules", "/api/v1/core-operation/control/schedules",
+	"/api/v1/core-operations/control/auto", "/api/v1/core-operation/control/auto",
+
+	// Greenhouse AI Service
+	"/api/v1/greenhouse-ai",
+	"/api/v1/greenhouse-ai/health",
+	"/api/v1/greenhouse-ai/docs",
+	"/api/v1/greenhouse-ai/api/sensors/current",
+	"/api/v1/greenhouse-ai/api/sensors/history",
+	"/api/v1/greenhouse-ai/api/analytics/model-performance",
+}
+
+// publicReadPrefixes: chỉ công khai cho GET/HEAD.
+var publicReadPrefixes = []string{
+	"/api/v1/user-auth/auth/docs",
 	"/api/v1/core-operations/docs", "/api/v1/core-operation/docs",
 	"/api/v1/greenhouse-ai/docs",
 }
+
+// coreServicePrefixes: các thao tác ghi tới đây cần role được phép (xem RequireRoleForWrites).
+var coreServicePrefixes = []string{"/api/v1/core-operations", "/api/v1/core-operation"}
 
 func trimSlash(p string) string {
 	if len(p) > 1 {
@@ -109,15 +111,14 @@ func trimSlash(p string) string {
 	return p
 }
 
-// isPublicPath cho biết đường dẫn có được bỏ qua kiểm tra JWT hay không.
-func isPublicPath(path string) bool {
+func matchesPath(path string, exact, prefixes []string) bool {
 	norm := trimSlash(path)
-	for _, p := range publicPaths {
+	for _, p := range exact {
 		if norm == trimSlash(p) {
 			return true
 		}
 	}
-	for _, p := range publicPrefixes {
+	for _, p := range prefixes {
 		if norm == p || strings.HasPrefix(path, p+"/") {
 			return true
 		}
@@ -125,47 +126,39 @@ func isPublicPath(path string) bool {
 	return false
 }
 
+func isReadMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
+}
+
+// isPublicRequest cho biết request có được bỏ qua kiểm tra JWT hay không.
+func isPublicRequest(method, path string) bool {
+	if matchesPath(path, publicAnyMethodPaths, publicAnyMethodPrefixes) {
+		return true
+	}
+	return isReadMethod(method) && matchesPath(path, publicReadPaths, publicReadPrefixes)
+}
+
 // Authenticate là một middleware xác thực JWT.
-// Nó cho phép các đường dẫn công khai (public paths) đi qua mà không cần xác thực.
+// Nó cho phép các request công khai (path + method) đi qua mà không cần xác thực.
 func (m *AuthMiddleware) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Log all requests that reach the auth middleware
-		m.logger.Debug("Auth middleware processing request",
-			zap.String("method", r.Method),
-			zap.String("path", r.URL.Path),
-			zap.String("origin", r.Header.Get("Origin")))
-
 		// Always allow OPTIONS requests (CORS preflight) to pass through
-		if r.Method == "OPTIONS" {
-			m.logger.Debug("Auth middleware: OPTIONS request detected, passing through",
-				zap.String("path", r.URL.Path))
+		if r.Method == http.MethodOptions {
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		// Danh sách các đường dẫn công khai (không yêu cầu xác thực).
-		// Các đường dẫn này phải là *đường dẫn đầy đủ mà Gateway nhận được từ client*.
-		isPublic := isPublicPath(r.URL.Path)
-		if isPublic {
-			m.logger.Debug("Public path match found", zap.String("request_path", r.URL.Path))
-		}
-
-		if isPublic {
-			m.logger.Debug("Public path detected, no authentication required",
+		if isPublicRequest(r.Method, r.URL.Path) {
+			m.logger.Debug("Public request, no authentication required",
 				zap.String("path", r.URL.Path),
 				zap.String("method", r.Method),
 			)
-			next.ServeHTTP(w, r) // Cho phép request đi tiếp
+			next.ServeHTTP(w, r)
 			return
 		}
 
-		// Nếu không phải đường dẫn công khai, kiểm tra Authorization header
 		authHeader := r.Header.Get("Authorization")
 		if authHeader == "" {
-			m.logger.Debug("No authorization header present for protected path",
-				zap.String("path", r.URL.Path),
-				zap.String("method", r.Method),
-			)
 			http.Error(w, "Authorization header required", http.StatusUnauthorized)
 			return
 		}
@@ -173,17 +166,12 @@ func (m *AuthMiddleware) Authenticate(next http.Handler) http.Handler {
 		// Định dạng expected: "Bearer {token}"
 		authParts := strings.Split(authHeader, " ")
 		if len(authParts) != 2 || authParts[0] != "Bearer" {
-			m.logger.Warn("Invalid authorization header format",
-				zap.String("path", r.URL.Path),
-			)
+			m.logger.Warn("Invalid authorization header format", zap.String("path", r.URL.Path))
 			http.Error(w, "Invalid authorization format", http.StatusUnauthorized)
 			return
 		}
 
-		tokenString := authParts[1]
-
-		// Xác thực token JWT
-		claims, err := m.jwtManager.ValidateToken(tokenString)
+		claims, err := m.jwtManager.ValidateToken(authParts[1])
 		if err != nil {
 			m.logger.Warn("Invalid or expired token",
 				zap.Error(err),
@@ -194,30 +182,54 @@ func (m *AuthMiddleware) Authenticate(next http.Handler) http.Handler {
 			return
 		}
 
-		// Nếu token hợp lệ, thêm thông tin người dùng vào context của request
-		user := &User{
-			ID:   claims.UserID,
-			Role: claims.Role,
-		}
+		user := &User{ID: claims.UserID, Role: claims.Role}
 		ctx := context.WithValue(r.Context(), userContextKey, user)
-
-		m.logger.Debug("Request authenticated successfully",
-			zap.String("user_id", user.ID),
-			zap.String("role", user.Role),
-			zap.String("path", r.URL.Path),
-		)
-
-		// Cho phép request đi tiếp với context đã cập nhật
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
+// RequireRoleForWrites chặn thao tác ghi (mọi method khác GET/HEAD/OPTIONS) tới core-operations
+// nếu người dùng không có role trong allowedRoles. Core không tự kiểm tra quyền, nên
+// đây là chốt chặn duy nhất cho bơm, lịch tưới và cấu hình. Phải gắn SAU Authenticate.
+func RequireRoleForWrites(allowedRoles []string, logger *zap.Logger) func(http.Handler) http.Handler {
+	allowed := make(map[string]bool, len(allowedRoles))
+	for _, role := range allowedRoles {
+		if role = strings.TrimSpace(role); role != "" {
+			allowed[role] = true
+		}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isReadMethod(r.Method) || r.Method == http.MethodOptions ||
+				!matchesPath(r.URL.Path, nil, coreServicePrefixes) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			user := GetUserFromContext(r.Context())
+			if user == nil {
+				http.Error(w, "Authorization header required", http.StatusUnauthorized)
+				return
+			}
+			if !allowed[user.Role] {
+				logger.Warn("Write to core denied for role",
+					zap.String("user_id", user.ID),
+					zap.String("role", user.Role),
+					zap.String("method", r.Method),
+					zap.String("path", r.URL.Path),
+				)
+				http.Error(w, "Insufficient role for this operation", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // GetUserFromContext extracts the user from the request context.
-// Đây là hàm tiện ích để các handler có thể lấy thông tin người dùng.
 func GetUserFromContext(ctx context.Context) *User {
 	user, ok := ctx.Value(userContextKey).(*User)
 	if !ok {
-		return nil // Hoặc panic nếu đây là một endpoint được bảo vệ
+		return nil
 	}
 	return user
 }

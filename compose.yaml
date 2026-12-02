@@ -32,7 +32,9 @@ services:
       USER_AUTH_SERVICE_URL: http://user_auth_service:3001
       CORE_OPERATION_SERVICE_URL: http://data_processor:8000
       AI_SERVICE_URL: http://ai_service:8080
-      JWT_SECRET_KEY: ${JWT_SECRET:-dev-secret-key-change-in-production}
+      JWT_SECRET_KEY: ${JWT_SECRET:?JWT_SECRET chưa đặt trong .env - chạy make bootstrap hoặc openssl rand -hex 32}
+      # Role được gọi method ghi tới core (bơm, lịch, cấu hình); user thường chỉ xem.
+      CORE_WRITE_ROLES: ${CORE_WRITE_ROLES:-admin,manager}
     depends_on:
       data_processor:
         condition: service_healthy
@@ -88,8 +90,8 @@ services:
       HOST: 0.0.0.0
       NODE_ENV: production
       API_PREFIX: /api/v1
-      MONGODB_URI: mongodb://${MONGO_USERNAME:-root}:${MONGO_PASSWORD:-password}@mongodb:27017/${MONGO_DB:-auth_db}?authSource=admin
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-key-change-in-production}
+      MONGODB_URI: mongodb://${MONGO_USERNAME:-root}:${MONGO_PASSWORD:?MONGO_PASSWORD chưa đặt trong .env - chạy make bootstrap}@mongodb:27017/${MONGO_DB:-auth_db}?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET chưa đặt trong .env - chạy make bootstrap hoặc openssl rand -hex 32}
       JWT_EXPIRATION: 1d
       JWT_REFRESH_EXPIRATION: 7d
       API_GATEWAY_ENABLED: "false"
@@ -125,7 +127,7 @@ services:
     image: mongo:7.0.7
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:-root}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-password}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?MONGO_PASSWORD chưa đặt trong .env - chạy make bootstrap}
     volumes:
       - mongodb_data:/data/db
     healthcheck:

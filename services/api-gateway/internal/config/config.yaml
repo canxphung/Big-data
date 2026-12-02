@@ -11,7 +11,7 @@ services:
   aiServiceURL: "http://localhost:8080"
 
 jwt:
-  secretKey: "your-secret-key-here-change-this-in-production"
+  # secretKey KHÔNG đặt ở đây: lấy từ env JWT_SECRET_KEY/JWT_SECRET (bắt buộc, >= 32 ký tự).
   expirationMinutes: 30
   refreshExpirationHours: 24
 

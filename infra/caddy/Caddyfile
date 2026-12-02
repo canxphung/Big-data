@@ -1,0 +1,20 @@
+# Reverse proxy biên cho server: HTTPS tự động (Let's Encrypt) cho {$DOMAIN}, chuyển tiếp tới web.
+# DOMAIN phải trỏ DNS về IP server và cổng 80/443 phải mở để xin chứng chỉ.
+# DOMAIN=localhost: Caddy dùng CA nội bộ (chứng chỉ tự ký) để thử trên máy.
+#
+# Caddy không tin X-Forwarded-For do client gửi (không khai báo trusted_proxies), nên header
+# chuyển tiếp luôn là IP client thật; nginx/gateway/auth dựa vào đó cho rate limit.
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy web:80
+}

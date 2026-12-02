@@ -20,19 +20,33 @@ const speedLimiter = slowDown({
   maxDelayMs: 2000       // ✔ giờ sẽ hiệu lực
 });
 
-// Rate limit cụ thể cho API đăng nhập/đăng ký
-const authLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 giờ
-  max: 10, // giới hạn 10 lần thử đăng nhập trong 1 giờ
+// Đăng nhập: chỉ đếm lần thất bại (status >= 400) để chống dò mật khẩu mà không chặn người dùng đúng.
+// Key là IP client thật; đúng chỉ khi 'trust proxy' được cấu hình theo chuỗi proxy (xem app.js).
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 phút
+  limit: 10,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
-    error: 'Quá nhiều yêu cầu đăng nhập, vui lòng thử lại sau 1 giờ'
+    error: 'Quá nhiều lần đăng nhập sai, vui lòng thử lại sau 15 phút'
+  }
+});
+
+// Đăng ký: giới hạn số tài khoản tạo mới từ một IP.
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 giờ
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Quá nhiều yêu cầu đăng ký, vui lòng thử lại sau 1 giờ'
   }
 });
 
 module.exports = {
   rateLimiter,
   speedLimiter,
-  authLimiter
+  loginLimiter,
+  registerLimiter
 };

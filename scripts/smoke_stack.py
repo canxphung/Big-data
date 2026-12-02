@@ -71,6 +71,17 @@ def main():
             except json.JSONDecodeError:
                 return body
 
+        def failed_login_remaining(base):
+            req = urllib.request.Request(
+                base + '/api/v1/user-auth/auth/login', method='POST',
+                headers={'Content-Type': 'application/json'},
+                data=json.dumps({'email': 'nobody@example.com', 'password': 'wrong-password-1'}).encode())
+            try:
+                urllib.request.urlopen(req, timeout=15)
+            except urllib.error.HTTPError as error:
+                return int(error.headers['RateLimit-Remaining'])
+            raise RuntimeError('Login with a wrong password succeeded')
+
         try:
             if not args.no_build:
                 run('build', capture=False, timeout=1200)
@@ -115,10 +126,48 @@ def main():
             request(web, core_path + '/system/info', token='invalid', expected=401)
             passed('Register/login -> web proxy -> gateway -> auth/core; access token enforced')
 
+            # Lỗ hổng đã khai thác được trước khi sửa: path công khai để đọc nhận cả method ghi,
+            # và user tự đăng ký có toàn quyền ghi vào core.
+            request(web, core_path + '/system/config', 'PUT', {'path': 'system.x', 'value': 1}, expected=401)
+            request(web, core_path + '/control/schedules', 'POST',
+                    {'name': 'x', 'days': ['monday'], 'start_time': '03:00', 'duration': 60}, expected=401)
+            request(web, core_path + '/control/auto', 'PUT', {'enabled': True}, expected=401)
+            request(web, core_path + '/control/schedules')
+            request(web, core_path + '/system/config', 'PUT', {'path': 'system.x', 'value': 1},
+                    token=token, expected=403)
+            request(web, core_path + '/control/system/stop', 'POST', token=token, expected=403)
+            request(web, core_path + '/system/config/reset', 'POST', token=token, expected=403)
+            passed('Anonymous writes rejected (401); role user cannot write to core (403)')
+
+            admin = {'email': f'admin-{uuid.uuid4().hex}@example.com',
+                     'password': 'Aa1-' + secrets.token_urlsafe(20)}
+            sensitive.append(admin['password'])
+            run('exec', '-T', '-e', 'ADMIN_EMAIL=' + admin['email'], '-e', 'ADMIN_PASSWORD=' + admin['password'],
+                'user_auth_service', 'node', 'src/infrastructure/database/create-admin.js')
+            admin_login = request(web, auth_path + '/login', 'POST', admin)
+            assert admin_login['user']['role'] == 'admin'
+            admin_token = admin_login['tokens']['accessToken']
+            sensitive.append(admin_token)
+            passed('create-admin.js creates an admin that can log in')
+
+            # Rate limit theo IP client thật: request từ IP khác (container) không trừ vào bucket của host.
+            host_first = failed_login_remaining(web)
+            other_ip = run('exec', '-T', 'data_processor', 'python', '-c', (
+                'import json, urllib.error, urllib.request\n'
+                'req = urllib.request.Request("http://web/api/v1/user-auth/auth/login", method="POST",'
+                ' headers={"Content-Type": "application/json"},'
+                ' data=json.dumps({"email": "nobody@example.com", "password": "wrong-password-1"}).encode())\n'
+                'try:\n    urllib.request.urlopen(req, timeout=15)\n'
+                'except urllib.error.HTTPError as error:\n    print(error.headers["RateLimit-Remaining"])\n'))
+            host_second = failed_login_remaining(web)
+            assert host_second == host_first - 1, (host_first, other_ip, host_second)
+            assert int(other_ip) != host_first - 1, (host_first, other_ip, host_second)
+            passed('Login rate limit is keyed per client IP, not shared site-wide')
+
             assert run('exec', '-T', 'redis', 'redis-cli', '--raw', 'CONFIG', 'GET', 'appendonly').endswith('yes')
             assert run('exec', '-T', 'redis', 'redis-cli', '--raw', 'CONFIG', 'GET', 'appendfsync').endswith('everysec')
             request(web, core_path + '/system/config', 'PUT',
-                    {'path': 'system.smoke_run_id', 'value': run_id}, token=token)
+                    {'path': 'system.smoke_run_id', 'value': run_id}, token=admin_token)
             assert run('exec', '-T', 'redis', 'redis-cli', 'TTL', 'core:document_store:v1') == '-1'
             for service in ('redis', 'data_processor'):
                 run('up', '-d', '--no-deps', '--force-recreate', '--wait',

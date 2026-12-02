@@ -1,0 +1,38 @@
+# Overlay triển khai server: `make up MODE=bigdata SERVER=1` (cần DOMAIN trong .env).
+# Chỉ Caddy mở cổng ra internet (80/443, HTTPS tự động); web/gateway/core không publish cổng
+# host nào, nên mọi request phải qua Caddy → nginx → gateway (xác thực + phân quyền).
+services:
+  caddy:
+    profiles: [bigdata, legacy]
+    image: caddy:2.8.4-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN chưa đặt trong .env (tên miền trỏ về server, hoặc localhost để thử)}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # chứng chỉ: giữ lại để không bị Let's Encrypt giới hạn khi recreate
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:2019/config/]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks: [iot_network]
+    restart: unless-stopped
+
+  web:
+    ports: !reset []
+  api_gateway:
+    ports: !reset []
+  data_processor:
+    ports: !reset []
+
+volumes:
+  caddy_data:
+  caddy_config:

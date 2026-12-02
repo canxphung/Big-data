@@ -1,7 +1,9 @@
 package config
 
 import (
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -13,6 +15,7 @@ type Config struct {
 	Server   ServerConfig
 	Services ServicesConfig
 	JWT      JWTConfig
+	Auth     AuthConfig
 	Logging  LoggingConfig
 }
 
@@ -36,6 +39,51 @@ type JWTConfig struct {
 	SecretKey              string
 	ExpirationMinutes      int
 	RefreshExpirationHours int
+}
+
+// AuthConfig holds authorization rules enforced by the gateway
+type AuthConfig struct {
+	// CoreWriteRoles: role được phép gọi method ghi (POST/PUT/PATCH/DELETE) tới core-operations.
+	CoreWriteRoles []string
+}
+
+// MinJWTSecretLength là độ dài tối thiểu của secret HS256 dùng chung với auth service.
+const MinJWTSecretLength = 32
+
+// Các chuỗi mẫu từng nằm trong repo/tài liệu: ai cũng biết nên không được dùng làm secret.
+var knownPlaceholderSecrets = []string{
+	"dev-secret-key-change-in-production",
+	"your-secret-key-here-change-this-in-production",
+	"your-secret-key",
+	"secret",
+	"changeme",
+}
+
+// ValidateJWTSecret từ chối secret rỗng, quá ngắn hoặc là chuỗi mẫu công khai.
+func ValidateJWTSecret(secret string) error {
+	if secret == "" {
+		return fmt.Errorf("JWT secret is required (JWT_SECRET)")
+	}
+	for _, placeholder := range knownPlaceholderSecrets {
+		if strings.EqualFold(secret, placeholder) {
+			return fmt.Errorf("JWT secret is a public placeholder; generate one with: openssl rand -hex 32")
+		}
+	}
+	if len(secret) < MinJWTSecretLength {
+		return fmt.Errorf("JWT secret must be at least %d characters", MinJWTSecretLength)
+	}
+	return nil
+}
+
+// ParseRoles tách danh sách role phân cách bởi dấu phẩy, bỏ khoảng trắng và phần tử rỗng.
+func ParseRoles(value string) []string {
+	var roles []string
+	for _, role := range strings.Split(value, ",") {
+		if role = strings.TrimSpace(role); role != "" {
+			roles = append(roles, role)
+		}
+	}
+	return roles
 }
 
 // LoggingConfig holds logging configuration
@@ -82,6 +130,8 @@ func LoadConfig() *Config {
 	viper.SetDefault("jwt.expirationMinutes", 30)
 	viper.SetDefault("jwt.refreshExpirationHours", 24)
 
+	viper.SetDefault("auth.coreWriteRoles", "admin,manager")
+
 	viper.SetDefault("logging.level", "info")
 	viper.SetDefault("logging.format", "json")
 
@@ -96,6 +146,7 @@ func LoadConfig() *Config {
 	viper.BindEnv("services.aiServiceURL", "AI_SERVICE_URL")
 	// Chấp nhận cả JWT_SECRET_KEY và JWT_SECRET (tên biến của auth service)
 	viper.BindEnv("jwt.secretKey", "JWT_SECRET_KEY", "JWT_SECRET")
+	viper.BindEnv("auth.coreWriteRoles", "CORE_WRITE_ROLES")
 
 	// Try to read the config file
 	if err := viper.ReadInConfig(); err != nil {
@@ -143,14 +194,22 @@ func LoadConfig() *Config {
 		RefreshExpirationHours: viper.GetInt("jwt.refreshExpirationHours"),
 	}
 
+	config.Auth = AuthConfig{
+		CoreWriteRoles: ParseRoles(viper.GetString("auth.coreWriteRoles")),
+	}
+
 	config.Logging = LoggingConfig{
 		Level:  viper.GetString("logging.level"),
 		Format: viper.GetString("logging.format"),
 	}
 
 	// Validate required configuration
-	if config.JWT.SecretKey == "" {
-		log.Fatal("JWT secret key is required")
+	if err := ValidateJWTSecret(config.JWT.SecretKey); err != nil {
+		log.Fatal(err)
+	}
+
+	if len(config.Auth.CoreWriteRoles) == 0 {
+		log.Fatal("CORE_WRITE_ROLES must list at least one role")
 	}
 
 	if config.Services.UserAuthServiceURL == "" {

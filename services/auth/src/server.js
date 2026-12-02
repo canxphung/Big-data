@@ -21,6 +21,11 @@ process.on('unhandledRejection', (reason, promise) => {
 
 // Kết nối đến cơ sở dữ liệu trước khi khởi động server
 const startServer = async () => {
+  const secretProblem = config.validateJwtSecret(config.jwt.secret);
+  if (secretProblem) {
+    logger.error(`Refusing to start: ${secretProblem}`);
+    process.exit(1);
+  }
   try {
     // Kết nối đến MongoDB
     await connectToDatabase();

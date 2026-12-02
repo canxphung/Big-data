@@ -12,9 +12,20 @@ make config
 make up MODE=bigdata
 ```
 
-Bootstrap chỉ tạo env còn thiếu; không ghi đè env hiện có. Compose lấy cấu hình
-chung từ `.env` root, đặt service DNS/port trong container một cách tường minh;
-không tự nạp `.env` riêng của web/gateway/auth/core. Các env riêng vẫn phục vụ
+Bootstrap chỉ tạo env còn thiếu và không ghi đè giá trị đã có. Ngoại lệ là `JWT_SECRET`:
+nếu thiếu hoặc yếu, bootstrap sinh mới và dùng chung cho `.env` gốc, auth và gateway (phiên
+đăng nhập cũ sẽ hết hạn). `MONGO_PASSWORD` chỉ được sinh khi `.env` vừa được tạo. Nếu `.env`
+đã có từ trước và volume MongoDB tạo với mật khẩu mặc định cũ, giữ `MONGO_PASSWORD=password`.
+Compose báo lỗi ngay nếu thiếu `JWT_SECRET` hoặc `MONGO_PASSWORD`; gateway và auth từ chối
+khởi động nếu secret ngắn hơn 32 ký tự hoặc là chuỗi mẫu.
+
+Người dùng tự đăng ký có role `user` và chỉ xem được. Bật bơm, sửa lịch và cấu hình cần role
+trong `CORE_WRITE_ROLES` (mặc định `admin,manager`). Tạo admin bằng
+`docker compose --profile bigdata exec -e ADMIN_EMAIL=… -e ADMIN_PASSWORD=… user_auth_service npm run create-admin`.
+Triển khai lên server có HTTPS: xem [server-deployment.md](server-deployment.md).
+
+Compose lấy cấu hình chung từ `.env` root, đặt service DNS/port trong container một cách
+tường minh; không tự nạp `.env` riêng của web/gateway/auth/core. Các env riêng vẫn phục vụ
 chạy native. Big Data luôn dùng Redis, không đọc cloud credentials.
 
 | Địa chỉ mặc định | Chức năng |

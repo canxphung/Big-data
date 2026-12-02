@@ -27,13 +27,13 @@ const app = express();
 // ----------------------------------------------------
 // THÊM DÒNG NÀY ĐỂ TIN TƯỞNG PROXY
 // Cấu hình Express để tin tưởng header X-Forwarded-For từ proxy.
-// - true: Tin tưởng tất cả proxy (ít an toàn nhất nếu có nhiều proxy không kiểm soát)
-// - 1: Tin tưởng 1 hop proxy (nếu Go Gateway là proxy duy nhất giữa client và Node.js)
-// - 'loopback': Nếu cả Gateway và Node.js chạy trên cùng một máy (127.0.0.1 hoặc ::1)
-// - IP Address/Subnet: Tin tưởng các IP hoặc dải IP cụ thể của proxy
-//
-// Trong trường hợp này, vì Go Gateway là proxy trực tiếp, `1` là lựa chọn tốt nhất.
-app.set('trust proxy', 1);
+// Chuỗi thực tế: client → (Caddy trên server) → nginx (web) → Go gateway → service này.
+// Đếm cố định 1 hop làm req.ip luôn là IP container nginx → mọi người dùng chung một bucket
+// rate limit. Tin các địa chỉ nội bộ (loopback/link-local/private: mạng Docker) để req.ip là
+// địa chỉ công khai gần nhất bên phải, tức IP client thật. Proxy biên (nginx/Caddy) phải ghi
+// đè X-Forwarded-For từ client để không bị giả mạo (xem apps/web/nginx.conf).
+// Ghi đè bằng env TRUST_PROXY nếu triển khai khác (giá trị theo cú pháp 'trust proxy' của Express).
+app.set('trust proxy', process.env.TRUST_PROXY || 'loopback, linklocal, uniquelocal');
 // ----------------------------------------------------
 
 // Thiết lập status monitor

@@ -150,9 +150,12 @@ func NewServiceProxy(targetURL string, serviceID string, logger *zap.Logger) (*S
 			zap.String("final_backend_path", req.URL.Path), // Đây là path sẽ gửi đi
 			zap.String("full_backend_url", req.URL.String()),
 		)
-		// Add headers
-		req.Header.Set("X-Forwarded-For", req.RemoteAddr)
-		req.Header.Set("X-Forwarded-Proto", "http")
+		// Không ghi đè X-Forwarded-For: httputil.ReverseProxy tự nối IP của hop trước (nginx) vào
+		// cuối chuỗi sau Director, nên backend vẫn thấy IP client thật do proxy biên (nginx/Caddy) gắn.
+		// Ghi đè bằng RemoteAddr khiến mọi người dùng chung một IP → chung một bucket rate limit.
+		if req.Header.Get("X-Forwarded-Proto") == "" {
+			req.Header.Set("X-Forwarded-Proto", "http")
+		}
 		req.Header.Set("X-Gateway-Service", serviceID)
 		req.Header.Set("X-Original-Path", originalPath)
 	}
