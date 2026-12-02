@@ -1,0 +1,355 @@
+"""Thiết bị ảo: đọc mô hình, cộng nhiễu đo, đóng gói sensor_event.v1 và điều khiển bơm.
+
+Không có I/O ở đây; ``advance``/``handle_command`` trả danh sách ``Outgoing`` để
+lớp MQTT (hoặc stdout, hoặc test) gửi đi. Toàn bộ chạy trên một luồng.
+"""
+import json
+import logging
+import random
+import uuid
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from .catalog import Catalog, SensorDef
+from .model import GreenhouseModel
+
+logger = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
+SOURCE = "simulator"
+FIRMWARE = "1.2.0"
+
+# Nhiễu đo (độ lệch chuẩn) và số chữ số thập phân của từng loại cảm biến.
+NOISE_SIGMA = {
+    "temperature": 0.1, "humidity": 0.5, "light": 0.02, "soil_moisture": 0.3, "co2": 8.0,
+    "soil_temperature": 0.1, "soil_ph": 0.02, "soil_ec": 0.02, "water_level": 0.3, "water_flow": 0.15,
+}
+RELATIVE_NOISE = {"light"}  # nhiễu tỷ lệ với giá trị
+DECIMALS = {
+    "temperature": 2, "humidity": 1, "light": 0, "soil_moisture": 1, "co2": 0,
+    "soil_temperature": 2, "soil_ph": 2, "soil_ec": 3, "water_level": 1, "water_flow": 2,
+}
+
+# Bộ điều khiển cục bộ của zone không do core quản lý (có trễ để không bật/tắt liên tục).
+LOCAL_PUMP_ON_BELOW = 30.0
+LOCAL_PUMP_OFF_ABOVE = 60.0
+MAX_DURATION_S = 3600
+SEEN_COMMANDS_LIMIT = 1000
+DEFAULT_MAX_CATCH_UP_S = 60.0
+
+COMMAND_REQUIRED = ("command_id", "greenhouse_id", "zone_id", "action",
+                    "issued_at", "expires_at", "actor", "correlation_id")
+
+
+def iso_utc(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def parse_iso(value) -> Optional[datetime]:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else None
+
+
+def parse_primary_zones(value: str) -> Tuple[str, ...]:
+    """"gh01/z1,gh02/z3" → ("gh01/z1", "gh02/z3")."""
+    return tuple(part.strip() for part in (value or "").split(",") if part.strip())
+
+
+@dataclass(frozen=True)
+class Outgoing:
+    node: str
+    topic: str
+    payload: bytes
+    qos: int = 1
+    retain: bool = False
+
+    def json(self) -> dict:
+        return json.loads(self.payload)
+
+
+@dataclass(frozen=True)
+class Node:
+    """Một kết nối MQTT: vi điều khiển của một zone, hoặc của bồn nước nhà kính."""
+    key: str                      # "gh01/z1" | "gh01/_greenhouse"
+    status_topic: str
+    command_topic: Optional[str]  # chỉ zone do core điều khiển mới nhận lệnh
+
+
+@dataclass
+class Device:
+    device_id: str
+    greenhouse_id: str
+    zone_id: Optional[str]
+    node: str
+    topic: str
+    sensor: SensorDef
+    next_due: datetime
+    battery: float
+    battery_drain_per_hour: float
+    rssi_base: int
+    seq: int = 0
+
+
+@dataclass
+class Pump:
+    node: str
+    greenhouse_id: str
+    zone_id: str
+    remote: bool
+    state_topic: str
+    off_at: Optional[datetime] = None
+    command_id: Optional[str] = None
+    seq: int = 0
+    # Chống trùng trong bộ nhớ; dedup bền qua restart thuộc A02-05.
+    seen_commands: "OrderedDict[str, bool]" = field(default_factory=OrderedDict)
+
+
+class Simulation:
+    def __init__(self, catalog: Catalog, greenhouses: int, zones_per_greenhouse: int, seed: int,
+                 start: datetime, tz_offset_hours: float = 7.0, primary_zones: Iterable[str] = ("gh01/z1",),
+                 auto_refill: bool = True, boot_id: Optional[str] = None,
+                 max_catch_up_s: Optional[float] = DEFAULT_MAX_CATCH_UP_S):
+        if start.tzinfo is None:
+            raise ValueError("start phải có timezone")
+        self.catalog = catalog
+        self.now = start
+        self.max_catch_up_s = max_catch_up_s  # None: phát mọi mẫu (dùng cho test/backfill)
+        self.rng = random.Random(seed)
+        # boot_id đổi mỗi lần khởi động → (device_id, boot_id, seq) và message_id không trùng giữa các lần chạy.
+        self.boot_id = boot_id or str(uuid.uuid4())
+        self._id_rng = random.Random(f"{seed}:{self.boot_id}")
+        self.model = GreenhouseModel.create(greenhouses, zones_per_greenhouse, self.rng, start,
+                                            tz_offset_hours, auto_refill)
+        self.max_step_s = float(min(s.period_s for s in catalog.sensors.values()))
+        self.primary_zones = set(primary_zones)
+        self.stats = {"sensor_events": 0, "pump_states": 0, "commands": 0, "commands_rejected": 0}
+
+        gh_key = catalog.greenhouse_scope_key
+        self.nodes: Dict[str, Node] = {}
+        self.devices: List[Device] = []
+        self.pumps: Dict[str, Pump] = {}
+        for gh_id, gh in self.model.greenhouses.items():
+            node_key = f"{gh_id}/{gh_key}"
+            self.nodes[node_key] = Node(node_key, f"greenhouse/{gh_id}/{gh_key}/status", None)
+            for sensor in catalog.greenhouse_sensors():
+                self._add_device(f"{gh_id}-{sensor.sensor_type}", gh_id, None, node_key,
+                                 f"greenhouse/{gh_id}/{gh_key}/sensor/{sensor.sensor_type}", sensor)
+            for zone_id in gh.zones:
+                node_key = f"{gh_id}/{zone_id}"
+                remote = node_key in self.primary_zones
+                base = f"greenhouse/{gh_id}/{zone_id}"
+                self.nodes[node_key] = Node(node_key, f"{base}/status", f"{base}/cmd/pump" if remote else None)
+                self.pumps[node_key] = Pump(node_key, gh_id, zone_id, remote, f"{base}/actuator/pump/state")
+                for sensor in catalog.zone_sensors():
+                    self._add_device(f"{gh_id}-{zone_id}-{sensor.sensor_type}", gh_id, zone_id, node_key,
+                                     f"{base}/sensor/{sensor.sensor_type}", sensor)
+
+        missing = self.primary_zones - set(self.pumps)
+        if missing:
+            logger.warning("SIM_PRIMARY_ZONES không có trong topology: %s", ", ".join(sorted(missing)))
+
+    def _add_device(self, device_id, gh_id, zone_id, node, topic, sensor: SensorDef) -> None:
+        # Lệch pha ngẫu nhiên trong một chu kỳ để 111 luồng không gửi dồn cùng một giây.
+        phase = self.rng.uniform(0, sensor.period_s)
+        self.devices.append(Device(
+            device_id=device_id, greenhouse_id=gh_id, zone_id=zone_id, node=node, topic=topic, sensor=sensor,
+            next_due=self.now + timedelta(seconds=phase),
+            battery=self.rng.uniform(70, 100),
+            battery_drain_per_hour=self.rng.uniform(0.02, 0.08),
+            rssi_base=self.rng.randint(-80, -55),
+        ))
+
+    # --- Vòng đời -------------------------------------------------------------------------
+
+    def initial_messages(self) -> List[Outgoing]:
+        """Trạng thái bơm (retained) của lần khởi động mới: tất cả đều tắt."""
+        return [self._pump_state(pump, "off", retain=True) for pump in self.pumps.values()]
+
+    def advance(self, now: datetime) -> List[Outgoing]:
+        """Chạy mô hình tới ``now`` theo bước ≤ chu kỳ nhỏ nhất, trả các bản tin tới hạn.
+
+        Khi bị trễ lâu (máy ngủ, tiến trình bị dừng), chỉ phát bù ``max_catch_up_s`` giây cuối:
+        thiết bị thật không đo được lúc đang tắt, nên không xả dồn hàng giờ dữ liệu quá khứ.
+        """
+        out: List[Outgoing] = []
+        emit_from = None
+        if self.max_catch_up_s is not None:
+            emit_from = now - timedelta(seconds=self.max_catch_up_s)
+        while self.now < now:
+            t = min(now, self.now + timedelta(seconds=self.max_step_s))
+            self.model.step(t, (t - self.now).total_seconds())
+            self.now = t
+            out.extend(self._control_pumps(t))
+            for device in self.devices:
+                if device.next_due > t:
+                    continue
+                if emit_from is not None and t < emit_from:
+                    while device.next_due <= t:
+                        device.next_due += timedelta(seconds=device.sensor.period_s)
+                    continue
+                out.append(self._sensor_event(device, t))
+        return out
+
+    # --- Cảm biến -------------------------------------------------------------------------
+
+    def _measure(self, sensor: SensorDef, true_value: float) -> float:
+        sigma = NOISE_SIGMA.get(sensor.sensor_type, 0.0)
+        if sensor.sensor_type in RELATIVE_NOISE:
+            sigma *= true_value
+        if sensor.sensor_type == "water_flow" and true_value == 0:
+            sigma = 0.0  # cảm biến lưu lượng đọc đúng 0 khi không có dòng chảy
+        value = true_value + self.rng.gauss(0, sigma) if sigma else true_value
+        value = min(sensor.valid_max, max(sensor.valid_min, value))
+        return round(value, DECIMALS.get(sensor.sensor_type, 2))
+
+    def _sensor_event(self, device: Device, t: datetime) -> Outgoing:
+        if device.zone_id is None:
+            true_value = self.model.greenhouses[device.greenhouse_id].value(device.sensor.sensor_type)
+        else:
+            true_value = self.model.zone(device.greenhouse_id, device.zone_id).value(device.sensor.sensor_type)
+        drain = device.battery_drain_per_hour * device.sensor.period_s / 3600
+        device.battery = max(5.0, device.battery - drain)
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "message_id": str(uuid.UUID(int=self._id_rng.getrandbits(128), version=4)),
+            "device_id": device.device_id,
+            "greenhouse_id": device.greenhouse_id,
+            "zone_id": device.zone_id,
+            "scope": device.sensor.scope,
+            "sensor_type": device.sensor.sensor_type,
+            "value": self._measure(device.sensor, true_value),
+            "unit": device.sensor.unit,
+            "event_time": iso_utc(t),
+            "seq": device.seq,
+            "boot_id": self.boot_id,
+            "battery": int(device.battery),
+            "rssi": device.rssi_base + int(round(self.rng.gauss(0, 2))),
+            "fw": FIRMWARE,
+            "source": SOURCE,
+        }
+        device.seq += 1
+        device.next_due += timedelta(seconds=device.sensor.period_s)
+        if device.next_due <= t:  # bị trễ (máy ngủ, lag): bỏ mẫu đã lỡ, không xả dồn
+            device.next_due = t + timedelta(seconds=device.sensor.period_s)
+        self.stats["sensor_events"] += 1
+        return Outgoing(device.node, device.topic, _dumps(payload))
+
+    # --- Bơm --------------------------------------------------------------------------------
+
+    def _set_pump(self, pump: Pump, on: bool) -> None:
+        self.model.zone(pump.greenhouse_id, pump.zone_id).pump_on = on
+
+    def _pump_on(self, pump: Pump) -> bool:
+        return self.model.zone(pump.greenhouse_id, pump.zone_id).pump_on
+
+    def _pump_state(self, pump: Pump, state: str, retain: bool, command_id: Optional[str] = None) -> Outgoing:
+        payload = {
+            "command_id": command_id if command_id is not None else pump.command_id,
+            "state": state,
+            "event_time": iso_utc(self.now),
+            "boot_id": self.boot_id,
+            "seq": pump.seq,
+        }
+        pump.seq += 1
+        self.stats["pump_states"] += 1
+        return Outgoing(pump.node, pump.state_topic, _dumps(payload), retain=retain)
+
+    def _control_pumps(self, t: datetime) -> List[Outgoing]:
+        out = []
+        for pump in self.pumps.values():
+            on = self._pump_on(pump)
+            if pump.remote:
+                if on and pump.off_at is not None and t >= pump.off_at:
+                    self._set_pump(pump, False)
+                    pump.off_at = None
+                    out.append(self._pump_state(pump, "off", retain=True))
+                continue
+            moisture = self.model.zone(pump.greenhouse_id, pump.zone_id).soil_moisture
+            if not on and moisture < LOCAL_PUMP_ON_BELOW:
+                self._set_pump(pump, True)
+                pump.command_id = None
+                out.append(self._pump_state(pump, "on", retain=True))
+            elif on and moisture > LOCAL_PUMP_OFF_ABOVE:
+                self._set_pump(pump, False)
+                out.append(self._pump_state(pump, "off", retain=True))
+        return out
+
+    def handle_command(self, node: str, raw: bytes, now: datetime) -> List[Outgoing]:
+        """Xử lý pump_command.v1. Trạng thái on/off là retained (trạng thái thật của bơm);
+        rejected/expired là phản hồi không retained để không che trạng thái thật.
+        Mô hình được chạy tới ``now`` trước, nên kết quả gồm cả các bản tin tới hạn trong khoảng đó."""
+        out = self.advance(now) if now > self.now else []
+        out.extend(self._apply_command(node, raw, now))
+        return out
+
+    def _apply_command(self, node: str, raw: bytes, now: datetime) -> List[Outgoing]:
+        pump = self.pumps.get(node)
+        if pump is None:
+            logger.warning("Lệnh tới node không có bơm: %s", node)
+            return []
+        self.stats["commands"] += 1
+        try:
+            command = json.loads(raw)
+        except (ValueError, UnicodeDecodeError):
+            command = None
+        command_id = command.get("command_id") if isinstance(command, dict) else None
+        if not isinstance(command_id, str) or not command_id:
+            self.stats["commands_rejected"] += 1
+            logger.warning("Bỏ lệnh không đọc được trên %s (không có command_id để phản hồi)", node)
+            return []
+
+        seen = pump.seen_commands
+        if command_id in seen:
+            # Gửi lại cùng command_id: không chạy lại timer, chỉ xác nhận lại trạng thái hiện tại.
+            return [self._pump_state(pump, "on" if self._pump_on(pump) else "off", retain=True)]
+        seen[command_id] = True
+        while len(seen) > SEEN_COMMANDS_LIMIT:
+            seen.popitem(last=False)
+
+        reason = _command_problem(command, pump)
+        if reason:
+            self.stats["commands_rejected"] += 1
+            logger.warning("Từ chối lệnh %s trên %s: %s", command_id, node, reason)
+            return [self._pump_state(pump, "rejected", retain=False, command_id=command_id)]
+        if now > parse_iso(command["expires_at"]):
+            self.stats["commands_rejected"] += 1
+            return [self._pump_state(pump, "expired", retain=False, command_id=command_id)]
+
+        pump.command_id = command_id
+        if command["action"] == "on":
+            self._set_pump(pump, True)
+            pump.off_at = now + timedelta(seconds=command["duration_s"])
+            return [self._pump_state(pump, "on", retain=True)]
+        self._set_pump(pump, False)
+        pump.off_at = None
+        return [self._pump_state(pump, "off", retain=True)]
+
+
+def _command_problem(command: dict, pump: Pump) -> Optional[str]:
+    missing = [name for name in COMMAND_REQUIRED if name not in command]
+    if missing:
+        return "thiếu " + ", ".join(missing)
+    if not pump.remote:
+        return "zone do bộ điều khiển cục bộ quản lý"
+    if command["greenhouse_id"] != pump.greenhouse_id or command["zone_id"] != pump.zone_id:
+        return "greenhouse_id/zone_id không khớp topic"
+    if command["action"] not in ("on", "off"):
+        return "action không hợp lệ"
+    if parse_iso(command["issued_at"]) is None or parse_iso(command["expires_at"]) is None:
+        return "issued_at/expires_at không phải ISO-8601 có timezone"
+    if command["action"] == "on":
+        duration = command.get("duration_s")
+        if not isinstance(duration, int) or isinstance(duration, bool) or not 1 <= duration <= MAX_DURATION_S:
+            return f"duration_s phải là số nguyên trong [1, {MAX_DURATION_S}]"
+    return None
+
+
+def _dumps(payload: dict) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

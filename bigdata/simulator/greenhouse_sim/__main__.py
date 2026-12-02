@@ -1,0 +1,80 @@
+"""Chạy simulator realtime.
+
+    python -m greenhouse_sim                 # publish MQTT theo biến môi trường
+    python -m greenhouse_sim --dry-run -d 20 # in ra stdout 20 giây, không cần broker
+"""
+import argparse
+import logging
+import os
+import signal
+import threading
+
+from .catalog import load_catalog
+from .runner import StdoutPublisher, run_realtime, utc_now
+from .simulation import Simulation, parse_primary_zones
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None or value == "":
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.getenv(name)
+    return int(value) if value not in (None, "") else default
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="greenhouse_sim", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dry-run", action="store_true", help="in bản tin ra stdout thay vì gửi MQTT")
+    parser.add_argument("-d", "--duration", type=float, default=None, help="dừng sau N giây (mặc định chạy mãi)")
+    parser.add_argument("--greenhouses", type=int, default=None, help="ghi đè SIM_GREENHOUSES")
+    parser.add_argument("--zones", type=int, default=None, help="ghi đè SIM_ZONES_PER_GREENHOUSE")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    log = logging.getLogger("greenhouse_sim")
+
+    catalog = load_catalog()
+    greenhouses = args.greenhouses or _env_int("SIM_GREENHOUSES", catalog.greenhouses)
+    zones = args.zones or _env_int("SIM_ZONES_PER_GREENHOUSE", catalog.zones_per_greenhouse)
+    sim = Simulation(
+        catalog,
+        greenhouses=greenhouses,
+        zones_per_greenhouse=zones,
+        seed=_env_int("SIM_SEED", 42),
+        start=utc_now(),
+        tz_offset_hours=float(os.getenv("SIM_TZ_OFFSET_HOURS", "7")),
+        primary_zones=parse_primary_zones(os.getenv("SIM_PRIMARY_ZONES", "gh01/z1")),
+        auto_refill=_env_bool("SIM_TANK_AUTO_REFILL", True),
+    )
+    rate = sum(1 / d.sensor.period_s for d in sim.devices)
+    log.info("catalog %s, %d greenhouse × %d zone → %d luồng, ≈%.1f msg/s, boot_id=%s, primary=%s",
+             catalog.version, greenhouses, zones, len(sim.devices), rate, sim.boot_id,
+             ",".join(sorted(sim.primary_zones)) or "-")
+
+    if args.dry_run:
+        publisher = StdoutPublisher()
+    else:
+        from .mqtt_io import MqttPublisher  # import muộn: --dry-run không cần paho
+        publisher = MqttPublisher(
+            host=os.getenv("MQTT_HOST", "localhost"),
+            port=_env_int("MQTT_PORT", 1883),
+            username=os.getenv("MQTT_USERNAME") or None,
+            password=os.getenv("MQTT_PASSWORD") or None,
+            tls=_env_bool("MQTT_TLS", False),
+            client_prefix=os.getenv("SIM_CLIENT_PREFIX", "sim"),
+        )
+
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    run_realtime(sim, publisher, stop, duration_s=args.duration)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,20 +1,22 @@
 MODE ?= bigdata
 AI ?= 0
-COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai)
+PIPELINE ?= 0
+COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap test-contracts test-unit test-integration test-gateway test-all build up down config smoke logs
+.PHONY: help bootstrap test-contracts test-unit test-bigdata test-integration test-gateway test-all build up down config smoke logs
 
 help:
 	@echo "Available commands:"
 	@echo "  make bootstrap       - Create local .env files from .env.example if missing"
 	@echo "  make test-contracts  - Run contract & catalog invariant tests"
 	@echo "  make test-unit       - Run offline unit tests"
+	@echo "  make test-bigdata    - Run simulator/pipeline unit tests (no broker needed)"
 	@echo "  make test-integration - Live tests; skipped unless REDIS_TEST_URL points at a throwaway Redis"
 	@echo "  make test-gateway    - Run API Gateway Go unit tests"
 	@echo "  make test-all        - Run all offline test suites"
-	@echo "  make config          - Validate selected Compose mode (bigdata/legacy/tools)"
+	@echo "  make config          - Validate selected Compose mode (bigdata/legacy/tools/pipeline)"
 	@echo "  make build           - Build selected images"
-	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0)"
+	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0, PIPELINE=0)"
 	@echo "  make smoke           - Build/test an isolated stack, including Redis recovery"
 	@echo "  make logs            - Follow selected stack logs"
 	@echo "  make down            - Stop local Docker Compose services"
@@ -28,13 +30,16 @@ test-contracts:
 test-unit:
 	python3 -m unittest discover -s tests/unit -v
 
+test-bigdata:
+	python3 -m unittest discover -s bigdata/tests -v
+
 test-integration:
 	python3 -m unittest discover -s tests/integration -v
 
 test-gateway:
 	cd services/api-gateway && go test ./... -count=1
 
-test-all: test-contracts test-unit test-gateway
+test-all: test-contracts test-unit test-bigdata test-gateway
 
 config:
 	$(COMPOSE) config -q

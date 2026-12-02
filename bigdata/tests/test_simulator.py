@@ -1,0 +1,276 @@
+"""Unit test simulator (A02-01/A02-02): topology, schema, bất biến vật lý, bơm, tái lập.
+
+Chạy: python3 -m unittest discover -s bigdata/tests -v   (không cần broker hay paho)
+"""
+import json
+import pathlib
+import statistics
+import sys
+import unittest
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "bigdata" / "simulator"))
+
+from greenhouse_sim.catalog import load_catalog  # noqa: E402
+from greenhouse_sim.simulation import Simulation, iso_utc  # noqa: E402
+
+CATALOG = load_catalog(ROOT / "packages" / "contracts" / "sensor_catalog.json")
+SCHEMA = json.loads((ROOT / "packages" / "contracts" / "schemas" / "sensor_event.v1.schema.json").read_text())
+LOCAL = timezone(timedelta(hours=7))
+START = datetime(2026, 11, 2, 0, 0, tzinfo=LOCAL).astimezone(timezone.utc)  # 00:00 giờ VN
+
+
+def make_sim(**overrides) -> Simulation:
+    params = dict(greenhouses=1, zones_per_greenhouse=2, seed=7, start=START,
+                  boot_id="boot-test", max_catch_up_s=None)
+    params.update(overrides)
+    return Simulation(CATALOG, **params)
+
+
+def run(sim: Simulation, seconds: float, step_s: float = 60):
+    out = []
+    end = sim.now + timedelta(seconds=seconds)
+    while sim.now < end:
+        out.extend(sim.advance(min(end, sim.now + timedelta(seconds=step_s))))
+    return out
+
+
+def sensor_events(out):
+    return [o.json() for o in out if "/sensor/" in o.topic]
+
+
+def pump_states(out, node="gh01/z1"):
+    return [o for o in out if o.node == node and o.topic.endswith("/actuator/pump/state")]
+
+
+def command(action="on", duration_s=600, now=START, **overrides):
+    payload = {
+        "command_id": "cmd-1", "greenhouse_id": "gh01", "zone_id": "z1", "action": action,
+        "issued_at": iso_utc(now), "expires_at": iso_utc(now + timedelta(minutes=5)),
+        "actor": "user", "correlation_id": "corr-1",
+    }
+    if action == "on":
+        payload["duration_s"] = duration_s
+    payload.update(overrides)
+    return json.dumps(payload).encode()
+
+
+class TopologyTest(unittest.TestCase):
+    def test_demo_topology_matches_catalog(self):
+        sim = Simulation(CATALOG, CATALOG.greenhouses, CATALOG.zones_per_greenhouse, seed=1, start=START)
+        self.assertEqual(len(sim.devices), 111)
+        self.assertEqual(len(sim.devices), json.loads(
+            (ROOT / "packages" / "contracts" / "sensor_catalog.json").read_text())["topology"]["streams"])
+        rate = sum(1 / d.sensor.period_s for d in sim.devices)
+        self.assertAlmostEqual(rate, 16.7, places=1)
+
+    def test_water_level_is_greenhouse_scope_and_only_primary_zone_takes_commands(self):
+        sim = make_sim()
+        water = [d for d in sim.devices if d.sensor.sensor_type == "water_level"]
+        self.assertEqual(len(water), 1)
+        self.assertEqual(water[0].device_id, "gh01-water_level")
+        self.assertIsNone(water[0].zone_id)
+        self.assertEqual(water[0].topic, "greenhouse/gh01/_greenhouse/sensor/water_level")
+        commanded = {key for key, node in sim.nodes.items() if node.command_topic}
+        self.assertEqual(commanded, {"gh01/z1"})
+        self.assertEqual(sim.nodes["gh01/z1"].command_topic, "greenhouse/gh01/z1/cmd/pump")
+
+
+class DayRunTest(unittest.TestCase):
+    """26 giờ mô phỏng, 1 nhà kính × 2 zone."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sim = make_sim()
+        cls.events = sensor_events(run(cls.sim, 26 * 3600))
+
+    def by(self, sensor_type, zone="z1"):
+        return [e for e in self.events if e["sensor_type"] == sensor_type
+                and (e["zone_id"] == zone or e["scope"] == "greenhouse")]
+
+    @staticmethod
+    def local_hour(event):
+        return datetime.fromisoformat(event["event_time"].replace("Z", "+00:00")).astimezone(LOCAL).hour
+
+    def test_events_validate_against_schema(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+        validator = jsonschema.Draft202012Validator(SCHEMA)
+        sample = self.events[:2000] + self.events[::97]
+        for event in sample:
+            errors = list(validator.iter_errors(event))
+            self.assertEqual(errors, [], event)
+
+    def test_values_within_valid_range_with_catalog_unit(self):
+        for event in self.events:
+            sensor = CATALOG.sensors[event["sensor_type"]]
+            self.assertEqual(event["unit"], sensor.unit)
+            self.assertGreaterEqual(event["value"], sensor.valid_min, event)
+            self.assertLessEqual(event["value"], sensor.valid_max, event)
+
+    def test_seq_contiguous_and_message_ids_unique(self):
+        seqs = defaultdict(list)
+        for event in self.events:
+            seqs[event["device_id"]].append(event["seq"])
+        self.assertEqual(len(seqs), 19)  # 2 zone × 9 + 1 water_level
+        for device_id, values in seqs.items():
+            self.assertEqual(values, list(range(len(values))), device_id)
+        ids = [e["message_id"] for e in self.events]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_publish_interval_matches_catalog_period(self):
+        times = defaultdict(list)
+        for event in self.events:
+            key = (event["device_id"], event["sensor_type"])
+            times[key].append(datetime.fromisoformat(event["event_time"].replace("Z", "+00:00")))
+        for (device_id, sensor_type), stamps in times.items():
+            period = CATALOG.sensors[sensor_type].period_s
+            gaps = [(b - a).total_seconds() for a, b in zip(stamps, stamps[1:])]
+            self.assertAlmostEqual(statistics.mean(gaps), period, delta=0.1, msg=device_id)
+            self.assertLessEqual(max(abs(g - period) for g in gaps), self.sim.max_step_s, device_id)
+
+    def test_day_night_cycle_is_correlated(self):
+        def mean(sensor_type, hours):
+            return statistics.mean(e["value"] for e in self.by(sensor_type) if self.local_hour(e) in hours)
+
+        night, noon = {1, 2, 3, 4}, {11, 12, 13}
+        self.assertTrue(all(e["value"] == 0 for e in self.by("light") if self.local_hour(e) in night))
+        self.assertGreater(mean("light", noon), 3000)
+        self.assertGreater(mean("temperature", noon), mean("temperature", night) + 5)
+        self.assertLess(mean("humidity", noon), mean("humidity", night) - 10)
+        self.assertGreater(mean("co2", night), mean("co2", noon) + 150)
+        # Đất trễ hơn và dao động ít hơn không khí.
+        air_swing = mean("temperature", noon) - mean("temperature", night)
+        soil_swing = mean("soil_temperature", noon) - mean("soil_temperature", night)
+        self.assertLess(abs(soil_swing), air_swing * 0.6)
+
+    def test_soil_dries_only_with_light_when_pump_off(self):
+        soil = self.by("soil_moisture")
+        first_night_end = iso_utc(START + timedelta(hours=5))
+        night = [e["value"] for e in soil if e["event_time"] < first_night_end]
+        # Ban đêm không bốc hơi: chỉ còn nhiễu đo (σ = 0,3), không có xu hướng giảm.
+        self.assertLess(statistics.stdev(night), 0.5)
+        self.assertLess(abs(statistics.mean(night[:100]) - statistics.mean(night[-100:])), 0.3)
+        self.assertLess(soil[-1]["value"], soil[0]["value"] - 3)  # một ngày nắng làm đất khô đi
+        self.assertTrue(all(e["value"] == 0 for e in self.by("water_flow")))
+
+
+class ReproducibilityTest(unittest.TestCase):
+    def test_same_seed_and_boot_reproduce_exact_payloads(self):
+        a = run(make_sim(), 3600)
+        b = run(make_sim(), 3600)
+        self.assertEqual([o.payload for o in a], [o.payload for o in b])
+
+    def test_new_boot_changes_ids_not_physics(self):
+        a = sensor_events(run(make_sim(), 1800))
+        b = sensor_events(run(make_sim(boot_id="boot-other"), 1800))
+        self.assertEqual([e["value"] for e in a], [e["value"] for e in b])
+        self.assertTrue(set(e["message_id"] for e in a).isdisjoint(e["message_id"] for e in b))
+
+
+class PumpTest(unittest.TestCase):
+    def test_remote_command_irrigates_then_turns_off_after_duration(self):
+        sim = make_sim()
+        run(sim, 600)
+        zone, greenhouse = sim.model.zone("gh01", "z1"), sim.model.greenhouses["gh01"]
+        moisture_before, tank_before = zone.soil_moisture, greenhouse.tank_liters
+
+        acks = sim.handle_command("gh01/z1", command(duration_s=600, now=sim.now), sim.now)
+        self.assertEqual([(a.json()["state"], a.json()["command_id"], a.retain) for a in acks],
+                         [("on", "cmd-1", True)])
+
+        during = run(sim, 540)
+        flows = [e["value"] for e in sensor_events(during)
+                 if e["sensor_type"] == "water_flow" and e["zone_id"] == "z1"]
+        self.assertGreater(statistics.mean(flows[1:]), 7.0)
+        self.assertGreater(zone.soil_moisture - moisture_before, 10.0)
+        self.assertLess(greenhouse.tank_liters, tank_before - 60)
+        self.assertEqual(pump_states(during), [])
+
+        after = run(sim, 120)
+        states = [(o.json()["state"], o.json()["command_id"], o.retain) for o in pump_states(after)]
+        self.assertEqual(states, [("off", "cmd-1", True)])
+        self.assertFalse(zone.pump_on)
+
+    def test_duplicate_command_does_not_restart_timer(self):
+        sim = make_sim()
+        sim.handle_command("gh01/z1", command(duration_s=120), START)
+        run(sim, 60)
+        again = sim.handle_command("gh01/z1", command(duration_s=120), sim.now)
+        self.assertEqual([a.json()["state"] for a in again], ["on"])
+        out = run(sim, 62, step_s=2)
+        self.assertEqual([o.json()["state"] for o in pump_states(out)], ["off"])
+
+    def test_expired_and_invalid_commands_are_rejected_without_retain(self):
+        sim = make_sim()
+        cases = {
+            "expired": command(command_id="c-exp", expires_at=iso_utc(START - timedelta(seconds=1))),
+            "wrong-zone": command(command_id="c-zone", zone_id="z2"),
+            "bad-duration": command(command_id="c-dur", duration_s=0),
+            "missing": json.dumps({"command_id": "c-miss", "action": "on"}).encode(),
+        }
+        expected = {"expired": "expired", "wrong-zone": "rejected", "bad-duration": "rejected", "missing": "rejected"}
+        for name, raw in cases.items():
+            acks = sim.handle_command("gh01/z1", raw, START)
+            self.assertEqual([(a.json()["state"], a.retain) for a in acks], [(expected[name], False)], name)
+        self.assertEqual(sim.handle_command("gh01/z1", b"{not json", START), [])
+        self.assertFalse(sim.model.zone("gh01", "z1").pump_on)
+
+    def test_command_advances_model_to_receipt_time_first(self):
+        sim = make_sim()
+        later = START + timedelta(seconds=10)
+        out = sim.handle_command("gh01/z1", command(now=later), later)
+        self.assertEqual(sim.now, later)
+        self.assertTrue(any("/sensor/" in o.topic for o in out))  # bản tin tới hạn trong 10 s
+        self.assertEqual(out[-1].json()["state"], "on")
+        self.assertEqual(out[-1].json()["event_time"], iso_utc(later))
+
+    def test_command_to_locally_controlled_zone_is_rejected(self):
+        sim = make_sim()
+        acks = sim.handle_command("gh01/z2", command(zone_id="z2"), START)
+        self.assertEqual([a.json()["state"] for a in acks], ["rejected"])
+
+    def test_local_controller_has_hysteresis(self):
+        sim = make_sim()
+        zone = sim.model.zone("gh01", "z2")
+        zone.soil_moisture = 25.0
+        on = pump_states(sim.advance(START + timedelta(seconds=2)), node="gh01/z2")
+        self.assertEqual([(o.json()["state"], o.json()["command_id"], o.retain) for o in on], [("on", None, True)])
+        zone.soil_moisture = 45.0
+        self.assertEqual(pump_states(sim.advance(START + timedelta(seconds=4)), node="gh01/z2"), [])
+        zone.soil_moisture = 61.0
+        off = pump_states(sim.advance(START + timedelta(seconds=6)), node="gh01/z2")
+        self.assertEqual([o.json()["state"] for o in off], ["off"])
+
+    def test_empty_tank_gives_no_flow_while_pump_on(self):
+        sim = make_sim(auto_refill=False)
+        sim.model.greenhouses["gh01"].tank_liters = 20.0
+        sim.model.zone("gh01", "z1").pump_on = True  # bơm chạy không có lệnh hết hạn
+        out = run(sim, 300)
+        self.assertEqual(sim.model.greenhouses["gh01"].tank_liters, 0.0)
+        last_flows = [e["value"] for e in sensor_events(out)
+                      if e["sensor_type"] == "water_flow" and e["zone_id"] == "z1"][-10:]
+        self.assertEqual(last_flows, [0.0] * 10)
+
+    def test_tank_refills_when_low(self):
+        sim = make_sim()
+        sim.model.greenhouses["gh01"].tank_liters = 50.0
+        run(sim, 120)
+        self.assertGreater(sim.model.greenhouses["gh01"].tank_liters, 150.0)
+
+
+class CatchUpTest(unittest.TestCase):
+    def test_long_gap_only_replays_bounded_window(self):
+        sim = make_sim(max_catch_up_s=60)
+        out = sensor_events(sim.advance(START + timedelta(hours=1)))
+        flows = [e for e in out if e["device_id"] == "gh01-z1-water_flow"]
+        self.assertLessEqual(len(flows), 31)  # ~60 s / 2 s, không phải 1.800 mẫu
+        self.assertEqual([e["seq"] for e in flows], list(range(len(flows))))
+
+
+if __name__ == "__main__":
+    unittest.main()
