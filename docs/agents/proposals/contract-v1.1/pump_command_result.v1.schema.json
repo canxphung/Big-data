@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pump_command_result.v1",
+  "title": "Pump command result v1 (kết quả xử lý một lệnh, không retained)",
+  "description": "MQTT greenhouse/{gh}/{zone}/actuator/pump/result, QoS 1, không retained; Kafka iot.actuator.results (key {gh}-{zone}). Mỗi command_id có đúng một kết quả; nhận lại cùng command_id thì gửi lại kết quả cũ, không chạy lại lệnh.",
+  "type": "object",
+  "required": ["command_id", "result", "event_time", "boot_id", "seq"],
+  "properties": {
+    "command_id": {"type": "string", "minLength": 1},
+    "result": {"enum": ["applied", "rejected", "expired", "failed"]},
+    "reason": {
+      "type": ["string", "null"],
+      "enum": [null, "missing_field", "local_controller", "scope_mismatch", "invalid_action", "invalid_timestamp", "invalid_duration", "actuator_fault"],
+      "description": "Bắt buộc khi result là rejected hoặc failed. Mã máy đọc được; chi tiết người đọc để ở log thiết bị."
+    },
+    "event_time": {"type": "string", "pattern": "Z$|[+-][0-9]{2}:[0-9]{2}$", "description": "ISO-8601 có timezone, UTC"},
+    "boot_id": {"type": "string", "minLength": 1},
+    "seq": {"type": "integer", "minimum": 0, "description": "Dùng chung bộ đếm với pump_state.v1 trong (thiết bị, boot_id)."}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"result": {"enum": ["rejected", "failed"]}}},
+      "then": {"required": ["reason"], "properties": {"reason": {"type": "string"}}}
+    },
+    {
+      "if": {"properties": {"result": {"enum": ["applied", "expired"]}}},
+      "then": {"properties": {"reason": {"const": null}}}
+    }
+  ]
+}
