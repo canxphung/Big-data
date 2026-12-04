@@ -56,29 +56,32 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
   chứng dependency resolver/startup; kết quả smoke nền không bao gồm AI.
 - `make up MODE=tools`: chỉ MongoDB/Redis, dùng `docker compose exec` để truy cập.
 - `make up MODE=pipeline`: chỉ pipeline Big Data (Mosquitto, Kafka KRaft, tạo topic,
-  simulator). `make up MODE=bigdata PIPELINE=1` bật cả pipeline lẫn stack nền.
+  bridge MQTT → Kafka, simulator). `make up MODE=bigdata PIPELINE=1` bật cả pipeline lẫn stack nền.
 
 ## Pipeline Big Data (đang xây dựng, R1)
 
-Hiện có: simulator → Mosquitto, và Kafka với 7 topic. **Chưa có bridge MQTT → Kafka và
-Spark**, nên dữ liệu simulator chưa vào Kafka/Redis và dashboard chưa hiện số liệu.
+Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw`. **Chưa có Spark**, nên
+dữ liệu dừng ở Kafka, chưa vào Redis/Cassandra và dashboard chưa hiện số liệu.
 
 | Service | Địa chỉ | Ghi chú |
 | --- | --- | --- |
 | mosquitto | `mosquitto:1883`, host `localhost:${MQTT_PUBLISH_PORT:-1883}` | Persistence trong volume `mosquitto_data` |
 | kafka | `kafka:9092`, host `localhost:${KAFKA_PUBLISH_PORT:-9094}` | KRaft một node, heap 512 MB, volume `kafka_data` |
 | kafka_init | chạy một lần rồi thoát 0 | `infra/kafka/create-topics.sh`, idempotent |
+| mqtt_bridge | `mqtt_bridge:9108` (`/metrics`, `/healthz`), không publish ra host | At-least-once, ACK MQTT sau khi Kafka xác nhận; [bigdata/ingestion/README.md](../../bigdata/ingestion/README.md) |
 | simulator | — | 111 luồng ≈ 16,7 msg/s; cấu hình ở [bigdata/simulator/README.md](../../bigdata/simulator/README.md) |
 
 ```bash
 make up MODE=pipeline
 docker compose --profile pipeline exec mosquitto mosquitto_sub -v -t 'greenhouse/#'
 docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic iot.sensor.raw --max-messages 3
+docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify --duration 60
 make test-bigdata
 ```
 
-Simulator image lấy `sensor_catalog.json` qua `additional_contexts` của Compose, nên cần
-BuildKit (mặc định trên Docker hiện tại); builder legacy `DOCKER_BUILDKIT=0` không build được service này.
+Image simulator và bridge lấy `sensor_catalog.json` qua `additional_contexts` của Compose, nên cần
+BuildKit (mặc định trên Docker hiện tại); builder legacy `DOCKER_BUILDKIT=0` không build được hai service này.
 
 Không có bind mount source trên `/app` trong cấu hình chạy chính. Khi sửa code,
 chạy lại `make up` để build image. Chạy frontend bằng `npm run dev` khi cần HMR.

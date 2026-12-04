@@ -182,7 +182,7 @@ services:
     networks: [iot_network]
     restart: unless-stopped
 
-  # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → (bridge) → Kafka ---
+  # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → bridge → Kafka ---
 
   mosquitto:
     profiles: [pipeline]
@@ -249,6 +249,35 @@ services:
     networks: [iot_network]
     restart: "no"
 
+  mqtt_bridge:
+    profiles: [pipeline]
+    image: da_cnpm_242-mqtt-bridge:local
+    build:
+      context: ./bigdata/ingestion
+      additional_contexts:
+        contracts: ./packages/contracts
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # Client ID cố định: broker giữ session (subscription + tin chưa ACK) theo ID này.
+      BRIDGE_CLIENT_ID: ${BRIDGE_CLIENT_ID:-bridge-uplink-1}
+      BRIDGE_RECEIVE_MAXIMUM: ${BRIDGE_RECEIVE_MAXIMUM:-1000}
+      BRIDGE_SOURCE: ${BRIDGE_SOURCE:-mqtt}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9108/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      kafka_init:
+        condition: service_completed_successfully
+    networks: [iot_network]
+    restart: unless-stopped
+
   simulator:
     profiles: [pipeline]
     image: da_cnpm_242-simulator:local
@@ -267,6 +296,9 @@ services:
       SIM_TANK_AUTO_REFILL: ${SIM_TANK_AUTO_REFILL:-true}
     depends_on:
       mosquitto:
+        condition: service_healthy
+      # Chờ bridge subscribe lần đầu: trước đó broker chưa có session để giữ tin cho bridge.
+      mqtt_bridge:
         condition: service_healthy
     networks: [iot_network]
     restart: unless-stopped
