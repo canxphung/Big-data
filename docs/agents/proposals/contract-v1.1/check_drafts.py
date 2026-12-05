@@ -5,7 +5,7 @@
 Lấy dump: docker compose --profile pipeline exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server localhost:9092 --topic iot.sensor.raw --from-beginning --max-messages 3000 > dump.jsonl
 
-Bridge hiện còn ghi `source`; script đổi tạm thành `ingest_channel` (đúng thay đổi đề xuất ở mục 2) trước khi validate.
+Record ghi trước khi bridge đổi tên (2026-12-05) còn `source`; script đổi thành `ingest_channel` trước khi validate.
 Cần jsonschema (đã có sẵn trong môi trường chạy tests/contracts).
 """
 import json
@@ -62,7 +62,7 @@ def main():
     errors = 0
     for topic, payload, max_bytes in cases:
         e = build_envelope(topic, payload, qos=1, retain=False, dup=False, ingest_time=datetime.now(timezone.utc),
-                           source="mqtt", bridge_id="check", greenhouse_scope_key="_greenhouse",
+                           ingest_channel="mqtt", bridge_id="check", greenhouse_scope_key="_greenhouse",
                            max_payload_bytes=max_bytes)
         doc = shim(json.loads(e.value))
         errs = [x.message for x in env_v.iter_errors(doc)]

@@ -7,6 +7,9 @@ from typing import Dict, List, Mapping, Optional
 
 _HERE = Path(__file__).resolve()
 
+# Giá trị hợp lệ của `ingest_channel` trong raw_envelope.v1.
+INGEST_CHANNELS = ("mqtt", "replay", "backfill")
+
 
 def _catalog_candidates(env: Mapping[str, str]) -> List[Path]:
     paths = []
@@ -49,7 +52,7 @@ class BridgeConfig:
     kafka_sasl_mechanism: str = ""
     kafka_sasl_username: str = ""
     kafka_sasl_password: str = field(default="", repr=False)
-    source: str = "mqtt"
+    ingest_channel: str = "mqtt"
     max_payload_bytes: int = 64 * 1024
     metrics_port: int = 9108
     stats_interval_s: float = 30.0
@@ -97,6 +100,10 @@ def from_env(env: Mapping[str, str] = os.environ) -> BridgeConfig:
     receive_maximum = int(get("BRIDGE_RECEIVE_MAXIMUM", "1000"))
     if not 1 <= receive_maximum <= 65535:
         raise ValueError("BRIDGE_RECEIVE_MAXIMUM phải trong 1..65535")
+    # Tên biến giữ là BRIDGE_SOURCE để không đổi compose/.env; giá trị ghi vào `ingest_channel`.
+    ingest_channel = get("BRIDGE_SOURCE", "mqtt")
+    if ingest_channel not in INGEST_CHANNELS:
+        raise ValueError(f"BRIDGE_SOURCE phải là một trong {', '.join(INGEST_CHANNELS)}")
     return BridgeConfig(
         greenhouse_scope_key=load_greenhouse_scope_key(env),
         mqtt_host=get("MQTT_HOST", "localhost"),
@@ -116,7 +123,7 @@ def from_env(env: Mapping[str, str] = os.environ) -> BridgeConfig:
         kafka_sasl_mechanism=get("KAFKA_SASL_MECHANISM"),
         kafka_sasl_username=get("KAFKA_SASL_USERNAME"),
         kafka_sasl_password=get("KAFKA_SASL_PASSWORD"),
-        source=get("BRIDGE_SOURCE", "mqtt"),
+        ingest_channel=ingest_channel,
         max_payload_bytes=int(get("BRIDGE_MAX_PAYLOAD_BYTES", str(64 * 1024))),
         metrics_port=int(get("BRIDGE_METRICS_PORT", "9108")),
         stats_interval_s=float(get("BRIDGE_STATS_INTERVAL_S", "30")),

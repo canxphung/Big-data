@@ -5,7 +5,8 @@ nếu không phải UTF-8) để bronze lưu được cả JSON hỏng. Bridge c
 `device_id` trong payload nếu hợp lệ, nếu không thì suy từ MQTT topic. Spark chịu trách nhiệm
 kiểm tra schema, khoảng giá trị, trùng và trễ.
 
-Định dạng envelope là đề xuất của A02, chờ A00 chốt thành contract (xem README).
+Định dạng: `raw_envelope.v1`, bản nháp ở docs/agents/proposals/contract-v1.1/, chờ A00 đưa vào
+packages/contracts.
 """
 import base64
 import hashlib
@@ -77,7 +78,7 @@ def _payload_device_id(text: str):
 
 
 def build_envelope(topic: str, payload: bytes, *, qos: int, retain: bool, dup: bool,
-                   ingest_time: datetime, source: str, bridge_id: str,
+                   ingest_time: datetime, ingest_channel: str, bridge_id: str,
                    greenhouse_scope_key: str, max_payload_bytes: int) -> Envelope:
     parse_error: Optional[str] = None
     device_id: Optional[str] = None
@@ -105,7 +106,7 @@ def build_envelope(topic: str, payload: bytes, *, qos: int, retain: bool, dup: b
     doc = {
         "envelope_version": ENVELOPE_VERSION,
         "ingest_time": iso_utc(ingest_time),
-        "source": source,
+        "ingest_channel": ingest_channel,
         "bridge_id": bridge_id,
         "mqtt_topic": topic,
         "mqtt_qos": qos,

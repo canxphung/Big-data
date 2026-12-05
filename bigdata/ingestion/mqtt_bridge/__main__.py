@@ -24,9 +24,9 @@ def main() -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     log = logging.getLogger("mqtt_bridge")
     config = from_env()
-    log.info("bridge %s: MQTT %s:%d '%s' → Kafka %s '%s' (receive_maximum=%d, source=%s)",
+    log.info("bridge %s: MQTT %s:%d '%s' → Kafka %s '%s' (receive_maximum=%d, ingest_channel=%s)",
              config.client_id, config.mqtt_host, config.mqtt_port, config.subscription,
-             config.kafka_bootstrap, config.kafka_topic, config.receive_maximum, config.source)
+             config.kafka_bootstrap, config.kafka_topic, config.receive_maximum, config.ingest_channel)
 
     # Import muộn để unit test không cần các thư viện này.
     from confluent_kafka import KafkaException, Producer

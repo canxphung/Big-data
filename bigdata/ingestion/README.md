@@ -37,13 +37,17 @@ phục hồi được. Trong cả hai trường hợp nó không ACK tin nào ch
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9094` | `kafka:9092` trong Docker |
 | `BRIDGE_KAFKA_TOPIC` | `iot.sensor.raw` | Topic đích |
 | `KAFKA_SECURITY_PROTOCOL` / `KAFKA_SASL_*` | trống | Cho Kafka cloud (`SASL_SSL`, `PLAIN`, user, password) |
-| `BRIDGE_SOURCE` | `mqtt` | Giá trị `source` trong envelope |
+| `BRIDGE_SOURCE` | `mqtt` | Giá trị `ingest_channel` trong envelope (`mqtt`, `replay`, `backfill`) |
 | `BRIDGE_MAX_PAYLOAD_BYTES` | `65536` | Lớn hơn thì chỉ giữ 1 KiB đầu + sha256 |
 | `BRIDGE_METRICS_PORT` | `9108` | `/metrics`, `/healthz`; `0` để tắt |
 | `BRIDGE_STATS_INTERVAL_S` | `30` | Chu kỳ log thống kê |
 | `SENSOR_CATALOG_PATH` | tự tìm | Lấy `greenhouse_scope_key` để suy key từ topic |
 
-## Envelope v1 (đề xuất, chờ A00 chốt)
+## Envelope v1
+
+Schema `raw_envelope.v1` đang ở dạng đề xuất cho A00, kèm fixture:
+[docs/agents/proposals/contract-v1.1](../../docs/agents/proposals/contract-v1.1/README.md). Test bridge
+kiểm mọi nhánh của `build_envelope` theo schema đó.
 
 Mỗi Kafka record có key là `device_id` và value là JSON:
 
@@ -51,7 +55,7 @@ Mỗi Kafka record có key là `device_id` và value là JSON:
 {
   "envelope_version": 1,
   "ingest_time": "2026-12-03T08:00:05.410Z",
-  "source": "mqtt",
+  "ingest_channel": "mqtt",
   "bridge_id": "bridge-uplink-1",
   "mqtt_topic": "greenhouse/gh01/z2/sensor/soil_moisture",
   "mqtt_qos": 1,
@@ -70,7 +74,7 @@ Mỗi Kafka record có key là `device_id` và value là JSON:
 | Trường | Ý nghĩa |
 | --- | --- |
 | `ingest_time` | Giờ bridge nhận (UTC, ms). Không dùng giá trị thiết bị gửi |
-| `source` | Kênh thu nhận (cấu hình); `source` do thiết bị khai vẫn nằm trong payload |
+| `ingest_channel` | Kênh đưa bản tin vào Kafka (`mqtt`). Khác `source` trong payload, là nguồn do thiết bị tự khai (`simulator`, …) |
 | `key`, `key_source` | `payload`: `device_id` hợp lệ trong payload. `topic`: payload hỏng, suy từ topic (`{gh}-{zone}-{type}`, scope nhà kính là `{gh}-{type}`). `mqtt_topic`: topic lạ, dùng nguyên topic |
 | `parse_error` | `null`, `invalid_json` (kể cả NaN/Infinity), `not_object`, `invalid_utf8`, `payload_too_large`. Chỉ là thông tin tối thiểu, không phải kết quả validate |
 | `payload_encoding`, `payload` | `text`: đúng chuỗi UTF-8 đã nhận. `base64`: payload không phải UTF-8 hoặc bị cắt |

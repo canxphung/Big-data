@@ -29,7 +29,7 @@ TANK_TOPIC = f"greenhouse/gh01/{SCOPE_KEY}/sensor/water_level"
 
 def build(payload: bytes, topic: str = ZONE_TOPIC, max_payload_bytes: int = 65536) -> env.Envelope:
     return env.build_envelope(topic, payload, qos=1, retain=False, dup=False, ingest_time=NOW,
-                              source="mqtt", bridge_id="bridge-test", greenhouse_scope_key=SCOPE_KEY,
+                              ingest_channel="mqtt", bridge_id="bridge-test", greenhouse_scope_key=SCOPE_KEY,
                               max_payload_bytes=max_payload_bytes)
 
 
@@ -94,6 +94,28 @@ class EnvelopeTest(unittest.TestCase):
 
     def test_scope_key_comes_from_catalog(self):
         self.assertEqual(load_greenhouse_scope_key({"SENSOR_CATALOG_PATH": str(CATALOG_PATH)}), SCOPE_KEY)
+
+    def test_every_branch_matches_raw_envelope_schema(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema chưa cài")
+        # Ưu tiên bản đã vào contract; trước khi A00 duyệt thì dùng bản nháp của đề xuất.
+        candidates = [ROOT / "packages/contracts/schemas/raw_envelope.v1.schema.json",
+                      ROOT / "docs/agents/proposals/contract-v1.1/raw_envelope.v1.schema.json"]
+        schema_path = next((p for p in candidates if p.is_file()), None)
+        if schema_path is None:
+            self.skipTest("không tìm thấy raw_envelope.v1.schema.json")
+        validator = jsonschema.Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
+        cases = [build(json.dumps(FIXTURES[0]["event"]).encode()), build(b'{"value": '),
+                 build(b"[1]"), build(b"\xff\xfe"), build(b"x" * 5000, max_payload_bytes=4096),
+                 build(b"{}", "lab/sensor/x"), build(b"not json", TANK_TOPIC)]
+        for e in cases:
+            d = doc(e)
+            self.assertEqual([err.message for err in validator.iter_errors(d)], [], d["payload"][:40])
+            self.assertEqual(d["key"].encode(), e.key)
+            self.assertEqual(d["ingest_channel"], "mqtt")
+            self.assertNotIn("source", d)
 
 
 class AckTrackerTest(unittest.TestCase):
@@ -274,6 +296,11 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("mqtt-secret", repr(cfg))
         with self.assertRaises(ValueError):
             from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_RECEIVE_MAXIMUM": "0"})
+
+    def test_ingest_channel_is_validated(self):
+        self.assertEqual(from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH)}).ingest_channel, "mqtt")
+        with self.assertRaises(ValueError):
+            from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_SOURCE": "simulator"})
 
 
 if __name__ == "__main__":

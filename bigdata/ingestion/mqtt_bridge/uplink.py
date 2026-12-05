@@ -89,7 +89,7 @@ class UplinkBridge:
             return  # không ACK: broker giữ tin và gửi lại khi bridge chạy lại
         envelope = build_envelope(
             topic, payload, qos=qos, retain=retain, dup=dup, ingest_time=self._clock(),
-            source=self.config.source, bridge_id=self.config.client_id,
+            ingest_channel=self.config.ingest_channel, bridge_id=self.config.client_id,
             greenhouse_scope_key=self.config.greenhouse_scope_key,
             max_payload_bytes=self.config.max_payload_bytes,
         )
