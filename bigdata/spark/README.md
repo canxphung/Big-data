@@ -8,8 +8,12 @@
   readings và batch).
 - **Q3 aggregate**: cửa sổ 1 phút đã chốt vào `iot.sensor_agg_1m` (mỗi `message_id` đếm một lần).
 - **Q4 alerts**: luật cảnh báo theo thiết bị → Kafka `iot.alerts` (alert.v1) và Cassandra `iot.alerts`.
+- **Metrics pipeline**: mỗi 10 s driver ghi Redis `pipeline:metrics:latest` (cửa sổ 1 phút: tốc độ, độ trễ, tồn Kafka
+  từng query).
+- **Batch B1** (service `spark_batch`): thống kê theo ngày từ `iot.sensor_readings` vào `iot.sensor_daily_stats`.
 
-Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md).
+Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md); B1 và metrics:
+[ADR-0005](../../docs/adr/0005-daily-stats-and-pipeline-metrics.md).
 Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-design.md) mục 6.
 
 | Thư mục | Nội dung |
@@ -22,6 +26,9 @@ Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-de
 | `streaming/verify_q2.py` | Đối chiếu Kafka ↔ Cassandra: bản valid nào thiếu, `message_id` nào có nhiều dòng |
 | `streaming/alert_rules.py` | Luật cảnh báo Q4 theo thiết bị, Python thuần (test không cần Spark) |
 | `streaming/alert_stream.py` | Bọc luật cho `applyInPandasWithState` (state JSON, timeout processing-time) |
+| `streaming/pipeline_metrics.py` | Metrics cửa sổ 1 phút từ `recentProgress` + mẫu độ trễ của Q5 → Redis (không cần Spark) |
+| `batch/daily_stats.py` | B1: một ngày địa phương → `iot.sensor_daily_stats` (count, completeness, p95, tỷ lệ trong ngưỡng) |
+| `batch/scheduler.py` | Lịch tối thiểu của `spark_batch`: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10 |
 | [infra/spark](../../infra/spark/) | Image `spark:3.5.7-python3` + connector Kafka (sha256 ghim trong `connectors.txt`) |
 
 ## Chạy
@@ -34,6 +41,18 @@ docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:late
 ```
 
 Spark UI: `http://localhost:${SPARK_UI_PUBLISH_PORT:-4040}` (tab Structured Streaming).
+
+## Batch B1 (thống kê theo ngày)
+
+```bash
+docker compose --profile pipeline logs -f spark_batch     # lịch: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10
+make batch JOB=daily DATE=2026-12-05                       # chạy lại một ngày (today/yesterday cũng được)
+curl "localhost:8001/api/bigdata/daily-stats?gh=gh01&sensor_type=temperature&zone=z1&days=7"
+```
+
+`day` là ngày theo `topology.timezone`. completeness = min(số bản valid khác nhau / floor(số giây đã tính /
+period_s), 1); pipeline dừng thì completeness giảm theo. Upsert theo `((gh, sensor), day, zone)`: chạy lại cùng ngày
+không cộng dồn. Đối chiếu ngày 05/12, gh01/z1/temperature: B1 đếm 4.819, cqlsh trên 2 partition UTC cũng 4.819.
 
 ## Xử lý mỗi micro-batch (5 s)
 
@@ -128,7 +147,9 @@ docker compose --profile pipeline exec cassandra cqlsh -e \
   vì serving chỉ cần bản mới nhất. `failOnDataLoss=false` cùng lý do.
 - Redis hoặc Cassandra lỗi thì batch lỗi, query dừng, container khởi động lại và chạy lại batch đó.
 - Healthcheck dựa trên file heartbeat, file này được chạm mỗi 10 s khi query còn chạy. Kafka ngừng
-  thì query vẫn chạy và chờ, nên container vẫn healthy; xem log hoặc Spark UI.
+  thì query vẫn chạy và chờ, nên container vẫn healthy; xem `/api/bigdata/pipeline/metrics`, log hoặc Spark UI.
+- Máy host ngủ rồi thức: consumer Kafka hết hạn 60 s khi hỏi offset, query dừng, container khởi động lại và đọc
+  tiếp từ checkpoint (đã gặp 2 lần ngày 05/12; bộ đếm `total_*` của metrics về 0).
 
 ## Cấu hình
 
@@ -149,6 +170,7 @@ docker compose --profile pipeline exec cassandra cqlsh -e \
 | `Q3_ENABLED`, `Q3_STARTING_OFFSETS`, `Q3_WATERMARK` | `true`, `earliest`, `2 minutes` | Q3 aggregate |
 | `Q4_ENABLED`, `Q4_STARTING_OFFSETS` | `true`, `latest` | Q4 alerts (trạng thái bơm luôn từ earliest) |
 | `KAFKA_STATE_TOPIC`, `KAFKA_ALERTS_TOPIC` | `iot.actuator.state`, `iot.alerts` | Topic của Q4 |
+| `DAILY_STATS_INTERVAL_S`, `DAILY_STATS_FINALIZE_AFTER` | `900`, `00:10` | Lịch B1 (service `spark_batch`) |
 
 ## Test
 
@@ -166,5 +188,4 @@ docker rm -f redis-test
 - Q1 bronze (HDFS, chờ A01), Q6 archive. Q1 dùng lại `parse_readings` và giữ cả bản invalid kèm `error_reason`.
 - Aggregate tạm thời cho phút đang chạy (xem ADR-0004 vì sao chưa có).
 - Status `water_flow` ở Q5 vẫn `unknown`; luật bơm của Q4 đã dùng trạng thái bơm.
-- Metrics pipeline vào `pipeline:metrics:latest` (A03-07).
 - Chạy Spark cluster (master/worker) thay cho `local[4]` trong một container: 4 query đã dùng khoảng 4 s trong nhịp 5 s.

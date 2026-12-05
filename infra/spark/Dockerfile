@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# Spark 3.5.7 (Scala 2.12, Java 17, Python 3.10) + connector Kafka, chạy các streaming query
-# trong bigdata/spark. Build qua compose: context ./infra/spark, additional_contexts
-# `app` (bigdata/spark) và `contracts` (packages/contracts). Cần BuildKit.
+# Spark 3.5.7 (Scala 2.12, Java 17, Python 3.10) + connector Kafka/Cassandra, chạy các streaming query và job
+# batch trong bigdata/spark (service spark_streaming và spark_batch dùng chung image). Build qua compose:
+# context ./infra/spark, additional_contexts `app` (bigdata/spark) và `contracts` (packages/contracts). Cần BuildKit.
 FROM spark:3.5.7-python3
 
 USER root
@@ -23,6 +23,7 @@ RUN mkdir -p /checkpoints /opt/app/contracts && chown spark:spark /checkpoints
 COPY --from=contracts sensor_catalog.json /opt/app/contracts/sensor_catalog.json
 COPY --from=app common /opt/app/common
 COPY --from=app streaming /opt/app/streaming
+COPY --from=app batch /opt/app/batch
 
 ENV PYTHONPATH=/opt/app:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip \
     SENSOR_CATALOG_PATH=/opt/app/contracts/sensor_catalog.json \

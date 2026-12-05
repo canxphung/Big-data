@@ -283,6 +283,21 @@ class SparkTransformTest(unittest.TestCase):
         silent = list(handle(("gh01", "z1", "temperature"), iter([]), state))
         self.assertEqual(silent[0].iloc[0]["rule"], "device_silent")
 
+    def test_quality_counts_with_samples_in_one_job(self):
+        from common.transforms import parse_readings
+        from streaming.stream_processor import quality_counts_with_samples
+
+        values = [kafka_value(event(event_time=f"2026-11-05T01:00:{i:02d}.000Z")) for i in range(5)]
+        values += [kafka_value(event(unit="F")), "not an envelope"]
+        readings = parse_readings(self.spark.createDataFrame([(v,) for v in values], "value string"), self.catalog, TZ)
+        total, invalid, samples = quality_counts_with_samples(readings, 3)
+        self.assertEqual((total, invalid), (7, {"unit_mismatch": 1, "invalid_envelope": 1}))
+        self.assertEqual(len(samples), 3)  # cắt còn sample_limit, chỉ lấy bản valid
+        start = int(datetime(2026, 11, 5, 1, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        for event_ms, ingest_ms in samples:
+            self.assertTrue(start <= event_ms < start + 5000)
+            self.assertGreater(ingest_ms, event_ms)  # ingest_time của bridge là lúc chạy test
+
     def test_requires_utc_session(self):
         from common.transforms import parse_readings
 

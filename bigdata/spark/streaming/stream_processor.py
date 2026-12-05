@@ -17,6 +17,8 @@ Các query độc lập trong cùng một ứng dụng, mỗi query có checkpoi
   `applyInPandasWithState` theo thiết bị (luật trong `alert_rules.py`) → Kafka `iot.alerts` (alert.v1) và
   Cassandra `iot.alerts`. Bản ghi cảm biến bắt đầu từ `latest`: cảnh báo là thời gian thực, không phát lại quá khứ.
 
+Mỗi 10 s driver ghi metrics cửa sổ 1 phút vào Redis `pipeline:metrics:latest` (`pipeline_metrics.py`, A03-07).
+
 Một query lỗi thì cả tiến trình thoát mã ≠ 0; container khởi động lại và các query đọc tiếp từ checkpoint.
 """
 import logging
@@ -35,6 +37,7 @@ from common.catalog import catalog_path, load_catalog  # noqa: E402
 from common.transforms import (ALERT_EVENT_FIELDS, agg_rows, aggregate_1m, alert_inputs_from_readings,  # noqa: E402
                                alert_rows, cassandra_rows, catalog_frame, latest_per_key, parse_pump_states,
                                parse_readings)
+from streaming.pipeline_metrics import PipelineMetrics  # noqa: E402
 from streaming.redis_latest import RedisLatestWriter  # noqa: E402
 
 log = logging.getLogger("stream_processor")
@@ -165,16 +168,31 @@ def quality_counts(readings):
     return sum(r["count"] for r in rows), {r["error_reason"]: r["count"] for r in rows if r["quality"] == "invalid"}
 
 
-def start_q5(spark, cfg: Config, catalog, writer: RedisLatestWriter):
+def quality_counts_with_samples(readings, sample_limit: int):
+    """Như `quality_counts`, kèm tối đa `sample_limit` cặp (event_time ms, ingest_time ms) của bản valid để đo độ
+    trễ. Cùng một Spark job với phép đếm, không thêm job nào cho mỗi batch."""
+    from pyspark.sql import functions as F
+
+    sample = F.struct(F.unix_millis("event_ts").alias("e"), F.unix_millis(F.to_timestamp("ingest_time")).alias("i"))
+    rows = (readings.groupBy("quality", "error_reason")
+            .agg(F.count(F.lit(1)).alias("count"), F.slice(F.collect_list(sample), 1, sample_limit).alias("samples"))
+            .collect())
+    samples = [(s["e"], s["i"]) for r in rows if r["quality"] == "valid" for s in r["samples"]]
+    return (sum(r["count"] for r in rows), {r["error_reason"]: r["count"] for r in rows if r["quality"] == "invalid"},
+            samples)
+
+
+def start_q5(spark, cfg: Config, catalog, writer: RedisLatestWriter, metrics: PipelineMetrics):
     def process(batch_df, batch_id: int) -> None:
         started = time.monotonic()
         readings = parse_readings(batch_df, catalog, cfg.greenhouse_tz, cfg.max_future_s).persist()
         try:
-            total, invalid = quality_counts(readings)
+            total, invalid, samples = quality_counts_with_samples(readings, metrics.max_samples_per_batch)
             latest = [row.asDict() for row in latest_per_key(readings).collect()]
         finally:
             readings.unpersist()
         result = writer.write(latest)
+        metrics.record_q5_batch(time.time(), samples, total, sum(invalid.values()))
         log.info("q5 batch %d: %d record (%d invalid %s), %d key, ghi %d, bỏ %d cũ hơn, %.0f ms",
                  batch_id, total, sum(invalid.values()), invalid or "", len(latest),
                  result.updated, result.stale, (time.monotonic() - started) * 1000)
@@ -315,14 +333,15 @@ def main() -> int:
     log.info("Kafka %s '%s', catalog %s v%s, tz %s, checkpoint %s", cfg.kafka_bootstrap, cfg.kafka_topic,
              catalog_path(), catalog_doc["catalog_version"], cfg.greenhouse_tz, cfg.checkpoint_dir)
 
+    import redis
+
+    client = redis.Redis(host=cfg.redis_host, port=cfg.redis_port, db=cfg.redis_db,
+                         password=cfg.redis_password or None, socket_timeout=10)
+    metrics = PipelineMetrics()
     queries = []
     if cfg.q5_enabled:
-        import redis
-
-        client = redis.Redis(host=cfg.redis_host, port=cfg.redis_port, db=cfg.redis_db,
-                             password=cfg.redis_password or None, socket_timeout=10)
         client.ping()  # Redis không sẵn sàng thì dừng ngay để container khởi động lại
-        queries.append(start_q5(spark, cfg, catalog, RedisLatestWriter(client)))
+        queries.append(start_q5(spark, cfg, catalog, RedisLatestWriter(client), metrics))
         log.info("Q5 (%s) → Redis %s:%d/%d", cfg.starting_offsets, cfg.redis_host, cfg.redis_port, cfg.redis_db)
     if cfg.q2_enabled:
         queries.append(start_q2(spark, cfg, catalog))
@@ -355,6 +374,7 @@ def main() -> int:
     while not spark.streams.awaitAnyTermination(10):
         if all(query.isActive for query in queries):
             heartbeat.touch()
+        metrics.publish(client, queries)  # Redis lỗi chỉ ghi log, không dừng stream
         if time.monotonic() - last_progress_log >= 60:
             last_progress_log = time.monotonic()
             log_progress(queries)

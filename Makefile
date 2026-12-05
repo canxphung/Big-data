@@ -8,7 +8,7 @@ PIPELINE ?= 0
 SERVER ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs
+.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch
 
 help:
 	@echo "Available commands:"
@@ -26,6 +26,7 @@ help:
 	@echo "                         SERVER=1: chỉ Caddy mở 80/443 với HTTPS cho DOMAIN (xem docs/runbooks/server-deployment.md)"
 	@echo "  make smoke           - Build/test an isolated stack, including Redis recovery"
 	@echo "  make logs            - Follow selected stack logs"
+	@echo "  make batch JOB=daily DATE=YYYY-MM-DD - Chạy lại B1 daily stats cho một ngày (cần stack pipeline đang chạy)"
 	@echo "  make down            - Stop local Docker Compose services"
 
 bootstrap:
@@ -70,3 +71,10 @@ smoke:
 
 logs:
 	$(COMPOSE) logs -f --tail=100
+
+JOB ?= daily
+DATE ?= yesterday
+batch:
+	@test "$(JOB)" = daily || { echo "JOB chỉ hỗ trợ daily"; exit 2; }
+	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
+		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/batch/daily_stats.py --date $(DATE)
