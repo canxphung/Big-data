@@ -13,7 +13,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY --from=contracts sensor_catalog.json /app/contracts/sensor_catalog.json
 COPY greenhouse_sim/ /app/greenhouse_sim/
 
-RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin sim
+# /data: trạng thái lệnh bơm bền qua restart (SIM_STATE_FILE); volume mới nhận quyền của thư mục này.
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin sim \
+    && mkdir -p /data && chown sim /data
 USER sim
 
 ENTRYPOINT ["python", "-m", "greenhouse_sim"]

@@ -108,8 +108,8 @@ class Pump:
     off_at: Optional[datetime] = None
     command_id: Optional[str] = None
     seq: int = 0  # dùng chung cho pump_state và pump_command_result trong một boot
-    # command_id → payload kết quả đã gửi, để gửi lại đúng bản cũ khi nhận trùng lệnh.
-    # Chống trùng trong bộ nhớ; dedup bền qua restart thuộc A02-05.
+    # command_id → payload kết quả đã gửi, để gửi lại đúng bản cũ khi nhận trùng lệnh. Lưu bền qua
+    # restart bằng command_snapshot()/restore_commands() + state_store.CommandStateStore.
     seen_commands: "OrderedDict[str, bytes]" = field(default_factory=OrderedDict)
 
 
@@ -133,6 +133,8 @@ class Simulation:
         self.primary_zones = set(primary_zones)
         self.stats = {"sensor_events": 0, "pump_states": 0, "command_results": 0, "commands": 0,
                       "commands_rejected": 0}
+        # True khi trạng thái lệnh (đã xử lý, timer) đổi so với lần lưu gần nhất; xem take_command_state_dirty.
+        self.command_state_dirty = False
 
         gh_key = catalog.greenhouse_scope_key
         self.nodes: Dict[str, Node] = {}
@@ -173,8 +175,52 @@ class Simulation:
     # --- Vòng đời -------------------------------------------------------------------------
 
     def initial_messages(self) -> List[Outgoing]:
-        """Trạng thái bơm (retained) của lần khởi động mới: tất cả đều tắt."""
-        return [self._pump_state(pump, "off", retain=True) for pump in self.pumps.values()]
+        """Trạng thái bơm (retained) lúc khởi động: tắt, trừ bơm được restore_commands bật lại."""
+        return [self._pump_state(pump, "on" if self._pump_on(pump) else "off", retain=True)
+                for pump in self.pumps.values()]
+
+    # --- Lưu bền trạng thái lệnh (chống trùng qua restart) ---------------------------------
+
+    def command_snapshot(self) -> dict:
+        """Trạng thái lệnh của các bơm do core điều khiển, dạng JSON được (xem state_store)."""
+        pumps = {}
+        for key, pump in self.pumps.items():
+            if not pump.remote:
+                continue
+            pumps[key] = {
+                "seen": [[command_id, payload.decode("utf-8")] for command_id, payload in pump.seen_commands.items()],
+                "command_id": pump.command_id,
+                "off_at": iso_utc(pump.off_at) if pump.off_at else None,
+            }
+        return {"version": 1, "saved_at": iso_utc(self.now), "boot_id": self.boot_id, "pumps": pumps}
+
+    def restore_commands(self, snapshot: Optional[dict]) -> int:
+        """Nạp trạng thái đã lưu; gọi trước initial_messages. Trả số bơm được nạp.
+
+        Chính sách timer: bơm đang chạy theo lệnh lúc tắt máy được bật lại tới đúng `off_at` cũ (không
+        kéo dài thời gian tưới); đã quá `off_at` thì để tắt. Lệnh gửi lại sau restart nhận lại nguyên
+        văn kết quả cũ và không khởi động lại timer.
+        """
+        restored = 0
+        for key, data in ((snapshot or {}).get("pumps") or {}).items():
+            pump = self.pumps.get(key)
+            if pump is None or not pump.remote or not isinstance(data, dict):
+                continue  # đổi topology hoặc zone không còn do core điều khiển
+            seen = [(item[0], item[1].encode("utf-8")) for item in data.get("seen") or []
+                    if isinstance(item, list) and len(item) == 2]
+            pump.seen_commands = OrderedDict(seen[-SEEN_COMMANDS_LIMIT:])
+            pump.command_id = data.get("command_id")
+            off_at = parse_iso(data.get("off_at"))
+            if off_at is not None and off_at > self.now:
+                self._set_pump(pump, True)
+                pump.off_at = off_at
+                logger.info("%s: bơm bật lại theo lệnh %s tới %s", key, pump.command_id, iso_utc(off_at))
+            restored += 1
+        return restored
+
+    def take_command_state_dirty(self) -> bool:
+        dirty, self.command_state_dirty = self.command_state_dirty, False
+        return dirty
 
     def advance(self, now: datetime) -> List[Outgoing]:
         """Chạy mô hình tới ``now`` theo bước ≤ chu kỳ nhỏ nhất, trả các bản tin tới hạn.
@@ -278,6 +324,7 @@ class Simulation:
         pump.seq += 1
         self.stats["command_results"] += 1
         out = Outgoing(pump.node, pump.result_topic, _dumps(payload), retain=False)
+        self.command_state_dirty = True
         seen = pump.seen_commands
         seen[command_id] = out.payload
         while len(seen) > SEEN_COMMANDS_LIMIT:
@@ -292,6 +339,7 @@ class Simulation:
                 if on and pump.off_at is not None and t >= pump.off_at:
                     self._set_pump(pump, False)
                     pump.off_at = None
+                    self.command_state_dirty = True
                     out.append(self._pump_state(pump, "off", retain=True))
                 continue
             moisture = self.model.zone(pump.greenhouse_id, pump.zone_id).soil_moisture

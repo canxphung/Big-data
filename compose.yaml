@@ -299,6 +299,10 @@ services:
       # Trống: theo topology.timezone của catalog.
       SIM_TZ_OFFSET_HOURS: ${SIM_TZ_OFFSET_HOURS:-}
       SIM_TANK_AUTO_REFILL: ${SIM_TANK_AUTO_REFILL:-true}
+      # Lệnh đã xử lý và timer bơm, bền qua restart (như flash của thiết bị).
+      SIM_STATE_FILE: /data/simulator-state.json
+    volumes:
+      - simulator_data:/data
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -356,3 +360,4 @@ volumes:
   mosquitto_data:
   kafka_data:
   spark_checkpoints:
+  simulator_data:

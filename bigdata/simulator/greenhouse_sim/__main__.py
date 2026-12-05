@@ -9,9 +9,12 @@ import os
 import signal
 import threading
 
+from pathlib import Path
+
 from .catalog import load_catalog
 from .runner import StdoutPublisher, run_realtime, utc_now
 from .simulation import Simulation, parse_primary_zones
+from .state_store import CommandStateStore
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -62,6 +65,16 @@ def main() -> None:
              ",".join(sorted(sim.primary_zones)) or "-", tz_offset_hours,
              "SIM_TZ_OFFSET_HOURS" if tz_override else catalog.timezone)
 
+    store = None
+    state_file = os.getenv("SIM_STATE_FILE", "").strip()
+    if state_file:
+        store = CommandStateStore(Path(state_file))
+        restored = sim.restore_commands(store.load())
+        store.save(sim.command_snapshot())  # kiểm tra ghi được ngay lúc khởi động, không đợi lệnh đầu tiên
+        log.info("trạng thái lệnh bền ở %s (%d bơm được nạp)", state_file, restored)
+    elif sim.primary_zones:
+        log.warning("SIM_STATE_FILE trống: chống trùng lệnh chỉ trong bộ nhớ, mất khi restart")
+
     if args.dry_run:
         publisher = StdoutPublisher()
     else:
@@ -78,7 +91,7 @@ def main() -> None:
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    run_realtime(sim, publisher, stop, duration_s=args.duration)
+    run_realtime(sim, publisher, stop, duration_s=args.duration, store=store)
 
 
 if __name__ == "__main__":

@@ -35,6 +35,7 @@ docker compose --profile pipeline exec mosquitto mosquitto_sub -v -t 'greenhouse
 | `SIM_TZ_OFFSET_HOURS` | theo catalog | Ghi đè độ lệch giờ cho chu kỳ ngày/đêm; mặc định lấy từ `topology.timezone` |
 | `SIM_TANK_AUTO_REFILL` | `true` | Tắt để demo cảnh báo hết nước |
 | `SENSOR_CATALOG_PATH` | tự tìm | Đường dẫn `sensor_catalog.json` |
+| `SIM_STATE_FILE` | trống (compose: `/data/simulator-state.json`) | File lưu bền trạng thái lệnh bơm; trống thì chống trùng chỉ trong bộ nhớ |
 
 ## Giao thức
 
@@ -54,7 +55,15 @@ Topic `state` chỉ mang trạng thái vật lý của bơm (`on`/`off`, retaine
 trên topic `result`: `applied` (rồi state mới), `rejected` kèm mã `reason` (`missing_field`,
 `local_controller`, `scope_mismatch`, `invalid_action`, `invalid_timestamp`, `invalid_duration`),
 hoặc `expired`. Nhận lại cùng `command_id` thì gửi lại nguyên văn kết quả cũ, không chạy lại lệnh.
-`seq` dùng chung cho state và result. Contract: `pump_state.v1`, `pump_command_result.v1` trong
+`seq` dùng chung cho state và result.
+
+**Bền qua restart.** Với `SIM_STATE_FILE`, simulator lưu các `command_id` đã xử lý (kèm nguyên văn kết
+quả), lệnh gần nhất và `off_at` của bơm, ghi atomic có fsync (giống flash của vi điều khiển). Với mỗi
+lệnh: xử lý → lưu → publish kết quả → PUBACK thủ công. Chết ở bất kỳ bước nào thì broker gửi lại lệnh
+(session bền, chưa ACK); bản đã lưu khiến lệnh gửi lại chỉ nhận lại kết quả cũ, không chạy lại, không
+khởi động lại timer. Lưu lỗi thì tiến trình dừng: không phản hồi điều chưa lưu được. Chính sách timer:
+bơm đang chạy theo lệnh lúc tắt máy được bật lại tới đúng `off_at` cũ (không kéo dài), đã quá `off_at`
+thì để tắt. File hỏng được đổi tên `.corrupt` và simulator chạy với trạng thái rỗng (log ERROR). Contract: `pump_state.v1`, `pump_command_result.v1` trong
 [packages/contracts/schemas](../../packages/contracts/schemas/), quyết định ở ADR-0002.
 
 Thử lệnh bơm bằng tay:
@@ -87,6 +96,5 @@ make test-bigdata   # python3 -m unittest discover -s bigdata/tests -v
 ## Chưa làm
 
 - Chèn lỗi spike/stuck/dropout/duplicate/late/malformed/pump_fault và ground truth (A02-03).
-- Downlink lệnh qua bridge, forward state/result vào Kafka và dedup bền qua restart (A02-05).
 - Profile medium/load và backfill (A02-06).
 - Trạng thái vật lý (độ ẩm đất, bồn) khởi tạo lại mỗi lần restart.

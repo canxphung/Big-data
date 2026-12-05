@@ -31,11 +31,14 @@ class MqttPublisher:
         self.published = 0
         self.dropped = 0
 
-    def start(self, nodes: Iterable[Node], on_command: Callable[[str, bytes], None]) -> None:
+    def start(self, nodes: Iterable[Node], on_command: Callable[[str, bytes, Callable[[], None]], None]) -> None:
         for node in nodes:
             client_id = f"{self.client_prefix}-{node.key.replace('/', '-')}"
-            # Session bền: lệnh QoS 1 gửi lúc simulator khởi động lại vẫn được broker giữ.
-            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, clean_session=False)
+            # Session bền: lệnh QoS 1 gửi lúc simulator khởi động lại vẫn được broker giữ. Node nhận lệnh
+            # dùng manual ACK: chỉ PUBACK sau khi lệnh đã được xử lý và lưu bền (runner), nên lệnh không mất
+            # khi simulator chết giữa chừng; broker gửi lại và chống trùng giữ cho lệnh không chạy hai lần.
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, clean_session=False,
+                                 manual_ack=bool(node.command_topic))
             client.will_set(node.status_topic, "offline", qos=1, retain=True)
             if self.username:
                 client.username_pw_set(self.username, self.password)
@@ -46,7 +49,8 @@ class MqttPublisher:
             client.on_connect = self._make_on_connect(node)
             client.on_disconnect = self._make_on_disconnect(node)
             if node.command_topic:
-                client.on_message = lambda _c, _u, msg, key=node.key: on_command(key, msg.payload)
+                client.on_message = lambda c, _u, msg, key=node.key: on_command(
+                    key, msg.payload, lambda mid=msg.mid, qos=msg.qos, c=c: c.ack(mid, qos))
             client.connect_async(self.host, self.port, keepalive=30)
             client.loop_start()
             self.clients[node.key] = client

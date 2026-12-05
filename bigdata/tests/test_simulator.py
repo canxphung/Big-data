@@ -6,6 +6,7 @@ import json
 import pathlib
 import statistics
 import sys
+import threading
 import unittest
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -15,6 +16,8 @@ sys.path.insert(0, str(ROOT / "bigdata" / "simulator"))
 
 from greenhouse_sim.catalog import load_catalog  # noqa: E402
 from greenhouse_sim.simulation import Simulation, iso_utc  # noqa: E402
+from greenhouse_sim.runner import run_realtime, utc_now  # noqa: E402
+from greenhouse_sim.state_store import CommandStateStore  # noqa: E402
 
 CATALOG = load_catalog(ROOT / "packages" / "contracts" / "sensor_catalog.json")
 SCHEMA = json.loads((ROOT / "packages" / "contracts" / "schemas" / "sensor_event.v1.schema.json").read_text())
@@ -313,6 +316,126 @@ class CatchUpTest(unittest.TestCase):
         flows = [e for e in out if e["device_id"] == "gh01-z1-water_flow"]
         self.assertLessEqual(len(flows), 31)  # ~60 s / 2 s, không phải 1.800 mẫu
         self.assertEqual([e["seq"] for e in flows], list(range(len(flows))))
+
+
+class DurableDedupTest(unittest.TestCase):
+    """Chống trùng lệnh và timer bơm qua restart (A02-05)."""
+
+    def restart(self, sim, at, boot_id="boot-2"):
+        snapshot = json.loads(json.dumps(sim.command_snapshot()))  # như qua file
+        fresh = make_sim(start=at, boot_id=boot_id)
+        self.assertEqual(fresh.restore_commands(snapshot), 1)
+        return fresh
+
+    def test_resend_after_restart_gets_original_result_and_timer_keeps_deadline(self):
+        sim = make_sim()
+        first = pump_results(sim.handle_command("gh01/z1", command(command_id="c-1", duration_s=600), START))
+        later = START + timedelta(seconds=60)
+        sim2 = self.restart(sim, later)
+        boot = pump_states(sim2.initial_messages())
+        self.assertEqual([(o.json()["state"], o.json()["command_id"]) for o in boot], [("on", "c-1")])
+        again = sim2.handle_command("gh01/z1", command(command_id="c-1", duration_s=600), later)
+        self.assertEqual([o.payload for o in again], [first[0].payload])  # nguyên văn, kể cả boot_id cũ
+        self.assertEqual(sim2.pumps["gh01/z1"].off_at, START + timedelta(seconds=600))  # không khởi động lại timer
+        self.assertTrue(sim2.model.zone("gh01", "z1").pump_on)
+        off = pump_states(run(sim2, 545, step_s=5))
+        self.assertEqual([o.json()["state"] for o in off], ["off"])
+
+    def test_restart_after_deadline_leaves_pump_off(self):
+        sim = make_sim()
+        first = pump_results(sim.handle_command("gh01/z1", command(command_id="c-1", duration_s=60), START))
+        sim2 = self.restart(sim, START + timedelta(seconds=120))
+        self.assertEqual([o.json()["state"] for o in pump_states(sim2.initial_messages())], ["off"])
+        again = sim2.handle_command("gh01/z1", command(command_id="c-1", duration_s=60), sim2.now)
+        self.assertEqual([o.payload for o in again], [first[0].payload])
+        self.assertFalse(sim2.model.zone("gh01", "z1").pump_on)
+
+    def test_snapshot_only_covers_core_controlled_pumps(self):
+        sim = make_sim()
+        snapshot = sim.command_snapshot()
+        self.assertEqual(set(snapshot["pumps"]), {"gh01/z1"})
+        snapshot["pumps"]["gh01/z2"] = {"seen": [], "command_id": "x", "off_at": "2099-01-01T00:00:00Z"}
+        snapshot["pumps"]["gh09/z9"] = {"seen": []}
+        fresh = make_sim()
+        self.assertEqual(fresh.restore_commands(snapshot), 1)
+        self.assertFalse(fresh.model.zone("gh01", "z2").pump_on)  # zone tự tưới không bị bật từ file
+
+    def test_dirty_flag_tracks_command_state(self):
+        sim = make_sim()
+        self.assertFalse(sim.take_command_state_dirty())
+        sim.handle_command("gh01/z1", command(command_id="c-1", duration_s=10), START)
+        self.assertTrue(sim.take_command_state_dirty())
+        self.assertFalse(sim.take_command_state_dirty())
+        run(sim, 5, step_s=1)
+        self.assertFalse(sim.take_command_state_dirty())
+        run(sim, 10, step_s=1)  # timer tự tắt
+        self.assertTrue(sim.take_command_state_dirty())
+
+    def test_store_round_trip_and_corrupt_file_is_kept_aside(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            store = CommandStateStore(pathlib.Path(tmp) / "state" / "sim.json")
+            self.assertIsNone(store.load())
+            sim = make_sim()
+            sim.handle_command("gh01/z1", command(command_id="c-1"), START)
+            store.save(sim.command_snapshot())
+            self.assertEqual(store.load(), json.loads(json.dumps(sim.command_snapshot())))
+            self.assertEqual(sorted(p.name for p in store.path.parent.iterdir()), ["sim.json"])  # không sót file tạm
+            for broken in ("{not json", json.dumps({"version": 99, "pumps": {}})):
+                store.path.write_text(broken)
+                with self.assertLogs("greenhouse_sim.state_store", "ERROR"):
+                    self.assertIsNone(store.load())
+                self.assertTrue(store.path.with_name("sim.json.corrupt").is_file())
+                self.assertFalse(store.path.exists())
+
+
+class RecordingPublisher:
+    def __init__(self, events, raw_command):
+        self.events, self.raw_command = events, raw_command
+        self.published = self.dropped = 0
+
+    def start(self, nodes, on_command):
+        on_command("gh01/z1", self.raw_command, lambda: self.events.append("ack"))
+
+    def publish(self, out):
+        if "/actuator/pump/" in out.topic:
+            self.events.append("publish " + out.topic.rsplit("/", 1)[1])
+
+    def stop(self):
+        pass
+
+
+class RecordingStore:
+    def __init__(self, events, fail=False):
+        self.events, self.fail = events, fail
+
+    def save(self, snapshot):
+        if self.fail:
+            raise OSError("disk full")
+        self.events.append("save")
+
+
+class RunnerOrderTest(unittest.TestCase):
+    def setUp(self):
+        self.now = utc_now()
+        self.sim = make_sim(start=self.now, max_catch_up_s=60)
+        self.raw = command(command_id="c-run", duration_s=30, now=self.now)
+
+    def test_saves_before_publishing_and_acks_last(self):
+        events = []
+        run_realtime(self.sim, RecordingPublisher(events, self.raw), threading.Event(), duration_s=0,
+                     store=RecordingStore(events))
+        first_save = events.index("save")
+        self.assertEqual(set(events[:first_save]), {"publish state"})  # state lúc khởi động
+        self.assertEqual(events[first_save:first_save + 4], ["save", "publish result", "publish state", "ack"])
+
+    def test_no_ack_when_state_cannot_be_saved(self):
+        events = []
+        with self.assertRaises(OSError):
+            run_realtime(self.sim, RecordingPublisher(events, self.raw), threading.Event(), duration_s=0,
+                         store=RecordingStore(events, fail=True))
+        self.assertNotIn("ack", events)
+        self.assertNotIn("publish result", events)
 
 
 if __name__ == "__main__":

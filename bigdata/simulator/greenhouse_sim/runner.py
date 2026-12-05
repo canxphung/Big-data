@@ -22,7 +22,7 @@ class StdoutPublisher:
         self.published = 0
         self.dropped = 0
 
-    def start(self, nodes: Iterable[Node], on_command: Callable[[str, bytes], None]) -> None:
+    def start(self, nodes: Iterable[Node], on_command: Callable[[str, bytes, Callable[[], None]], None]) -> None:
         pass
 
     def publish(self, out: Outgoing) -> None:
@@ -40,9 +40,20 @@ def utc_now() -> datetime:
 
 
 def run_realtime(sim: Simulation, publisher, stop: threading.Event, duration_s: Optional[float] = None,
-                 tick_s: float = 1.0) -> None:
+                 tick_s: float = 1.0, store=None) -> None:
+    """`store` (CommandStateStore): lưu trạng thái lệnh trước khi phản hồi.
+
+    Với mỗi lệnh: xử lý → lưu bền → publish kết quả → PUBACK. Chết ở bất kỳ bước nào thì broker gửi lại
+    lệnh (session bền, chưa ACK); bản đã lưu khiến lệnh gửi lại chỉ nhận lại kết quả cũ, không chạy lại.
+    Lưu lỗi thì exception lan ra: không phản hồi, không ACK điều chưa lưu được.
+    """
     commands: "queue.Queue[tuple]" = queue.Queue()
-    publisher.start(sim.nodes.values(), lambda node, payload: commands.put((node, payload)))
+    publisher.start(sim.nodes.values(), lambda node, payload, ack: commands.put((node, payload, ack)))
+
+    def persist() -> None:
+        if store is not None and sim.take_command_state_dirty():
+            store.save(sim.command_snapshot())
+
     try:
         for out in sim.initial_messages():
             publisher.publish(out)
@@ -53,12 +64,17 @@ def run_realtime(sim: Simulation, publisher, stop: threading.Event, duration_s: 
             now = utc_now()
             while True:  # lệnh đến từ luồng MQTT; xử lý trên luồng chính cùng mô hình
                 try:
-                    node, payload = commands.get_nowait()
+                    node, payload, ack = commands.get_nowait()
                 except queue.Empty:
                     break
-                for out in sim.handle_command(node, payload, now):
+                outs = sim.handle_command(node, payload, now)
+                persist()
+                for out in outs:
                     publisher.publish(out)
-            for out in sim.advance(now):
+                ack()
+            outs = sim.advance(now)
+            persist()
+            for out in outs:
                 publisher.publish(out)
 
             monotonic_now = time.monotonic()
