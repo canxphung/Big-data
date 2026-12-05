@@ -64,6 +64,9 @@ services:
       REDIS_PORT: "6379"
       REDIS_DB: "0"
       REDIS_PASSWORD: ""
+      # Lệnh bơm (iot.actuator.commands) và phản hồi (iot.actuator.state/results), ADR-0002. Không có
+      # profile pipeline thì Kafka vắng: API bơm trả 503, phần còn lại của core vẫn chạy.
+      KAFKA_BOOTSTRAP_SERVERS: ${CORE_KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
       # Không đọc cloud credentials ở chế độ Big Data.
       FIREBASE_CREDENTIALS_PATH: ""
       FIREBASE_DATABASE_URL: ""

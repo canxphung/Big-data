@@ -58,6 +58,9 @@ async def lifespan(app: FastAPI):
     
     # QUAN TRỌNG: Đăng ký routes sau khi các kết nối đã được khởi tạo
     register_routes(app)
+
+    # Big Data + Kafka: luồng nền ghi trạng thái bơm và kết quả lệnh vào Redis (ADR-0002).
+    factory.start_actuator_feedback()
     
     # Khởi tạo DataManager và bắt đầu thu thập dữ liệu ngầm
     data_manager = DataManager()
@@ -91,6 +94,7 @@ async def lifespan(app: FastAPI):
     
     # Shutdown
     logger.info("Application shutting down")
+    get_service_factory().stop_actuator_feedback()
     
     # Dừng thu thập dữ liệu ngầm
     data_manager = DataManager()

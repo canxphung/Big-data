@@ -7,6 +7,8 @@ from typing import Any, Dict
 from .config.config_loader import ConfigLoader
 from .database import RedisClient, FirebaseClient
 from .database.redis_document_store import RedisDocumentStore
+from src.adapters.bigdata.actuator_feedback import ActuatorFeedback, FeedbackRunner
+from src.adapters.bigdata.pump_commands import PumpCommandService, producer_config
 from src.adapters.bigdata.redis_latest_repository import RedisLatestRepository
 from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter
 from src.core.ports import (
@@ -117,6 +119,68 @@ class ServiceFactory:
 
     def create_actuator_gateway(self) -> ActuatorGateway:
         return self._device_client()
+
+    # --- Điều khiển bơm qua pipeline (ADR-0002) -------------------------------------------
+
+    @property
+    def kafka_bootstrap(self) -> str:
+        return os.getenv("KAFKA_BOOTSTRAP_SERVERS", "")
+
+    def _require_pipeline(self) -> None:
+        if self.data_source != "bigdata" or not self.kafka_bootstrap:
+            raise DependencyUnavailable("Điều khiển bơm qua pipeline cần DATA_SOURCE=bigdata và KAFKA_BOOTSTRAP_SERVERS")
+
+    def create_pump_command_service(self) -> PumpCommandService:
+        if 'pump_command_service' not in self.services:
+            self._require_pipeline()
+            from confluent_kafka import Producer  # import muộn: legacy/test không cần thư viện này
+
+            timeout = float(os.getenv("PUMP_COMMAND_DELIVERY_TIMEOUT_S", "5"))
+            self.services['pump_command_service'] = PumpCommandService(
+                self.create_redis_client().redis,
+                Producer(producer_config(self.kafka_bootstrap, timeout)),
+                topic=os.getenv("KAFKA_COMMAND_TOPIC", "iot.actuator.commands"),
+                expires_s=int(os.getenv("PUMP_COMMAND_EXPIRES_S", "60")),
+                delivery_timeout_s=timeout,
+            )
+        return self.services['pump_command_service']
+
+    def command_status_reader(self) -> PumpCommandService:
+        """Đọc `cmd:{id}` chỉ cần Redis, không cần Kafka."""
+        return PumpCommandService(self.create_redis_client().redis, producer=None)
+
+    def start_actuator_feedback(self) -> bool:
+        """Luồng nền đọc iot.actuator.{state,results} → Redis. Không có Kafka thì bỏ qua (không lỗi)."""
+        if 'actuator_feedback' in self.services:
+            return True
+        try:
+            self._require_pipeline()
+        except DependencyUnavailable as exc:
+            logger.info("Không chạy actuator feedback: %s", exc)
+            return False
+        from confluent_kafka import Consumer
+
+        conf = {
+            "bootstrap.servers": self.kafka_bootstrap,
+            "group.id": os.getenv("ACTUATOR_FEEDBACK_GROUP", "core-actuator-feedback"),
+            "client.id": "core-operations-feedback",
+            "enable.auto.commit": False,
+            # state là topic compacted: group mới đọc từ đầu để dựng lại trạng thái mới nhất mỗi zone.
+            "auto.offset.reset": "earliest",
+            "logger": logging.getLogger("librdkafka.feedback"),
+        }
+        topics = [os.getenv("KAFKA_STATE_TOPIC", "iot.actuator.state"),
+                  os.getenv("KAFKA_RESULT_TOPIC", "iot.actuator.results")]
+        runner = FeedbackRunner(ActuatorFeedback(self.create_redis_client().redis), lambda: Consumer(conf), topics)
+        runner.start()
+        self.services['actuator_feedback'] = runner
+        return True
+
+    def stop_actuator_feedback(self) -> None:
+        runner = self.services.pop('actuator_feedback', None)
+        if runner is not None:
+            runner.stop()
+            runner.join(timeout=5)
 
     def create_time_series_repository(self) -> TimeSeriesRepository:
         if 'time_series_repository' not in self.services:

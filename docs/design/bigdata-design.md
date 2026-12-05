@@ -233,7 +233,7 @@ Bridge dùng một subscriber bền vững `greenhouse/+/+/sensor/+`; shared sub
 | iot.sensor.raw | 6 | device\_id | 7 ngày | bridge, backfill, replay → Spark | Envelope `raw_envelope.v1` chứa bản ghi cảm biến |
 | iot.sensor.deadletter | 1 | — | 14 ngày | Spark → người vận hành | Bản ghi lỗi kèm `error_reason` |
 | iot.alerts | 3 | greenhouse\_id | 7 ngày | Spark → data\_processor | Cảnh báo |
-| iot.actuator.commands | 3 | `{gh}-{zone}` | 1 ngày | data\_processor → bridge | Lệnh bơm |
+| iot.actuator.commands | 3 | `{gh}-{zone}` | 1 ngày | data\_processor → bridge | Lệnh bơm (`pump_command.v1` nguyên văn) |
 | iot.actuator.state | 3 | `{gh}-{zone}` | compacted | bridge → Spark, data\_processor | Trạng thái bơm mới nhất mỗi zone (`on`/`off`) |
 | iot.actuator.results | 3 | `{gh}-{zone}` | 7 ngày | bridge → data\_processor | Kết quả xử lý lệnh (`pump_command_result.v1`) |
 | iot.irrigation.events | 1 | `{gh}-{zone}` | 30 ngày | data\_processor → Spark | Sự kiện tưới: bắt đầu, kết thúc, lượng nước |

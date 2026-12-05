@@ -17,6 +17,7 @@
    - Redis latest và Cassandra lưu `source` của payload; Cassandra `sensor_readings` có thêm cột `source`.
 4. **Trạng thái bơm tách khỏi kết quả lệnh.**
    - `pump_state.v1` chỉ còn `on | off`, retained, trên `…/actuator/pump/state` → Kafka `iot.actuator.state` (compacted) → Redis `…:actuator:pump:state`.
+   - Lệnh đi trên Kafka `iot.actuator.commands` dưới dạng `pump_command.v1` nguyên văn (không envelope, vì do core tạo chứ không phải thiết bị), key `{gh}-{zone}`. *(Làm rõ khi triển khai A04-07, 2026-12-05.)*
    - Kết quả lệnh dùng schema mới `pump_command_result.v1`, đi trên `…/actuator/pump/result`, QoS 1, không retained → Kafka `iot.actuator.results` (3 partition, giữ 7 ngày, key `{gh}-{zone}`).
    - Mỗi `command_id` có đúng một kết quả `applied | rejected | expired | failed`; nhận trùng thì gửi lại nguyên văn kết quả cũ.
    - `reason` là mã cố định, bắt buộc khi `rejected`/`failed`.

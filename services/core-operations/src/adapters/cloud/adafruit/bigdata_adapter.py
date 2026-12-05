@@ -1,7 +1,8 @@
 """SensorSource + ActuatorGateway cho zone chính khi chạy Big Data (không Adafruit).
 
-Chỉ phơi bày trạng thái *đã quan sát* trong Redis. Lệnh điều khiển bị từ chối cho
-tới khi có pipeline command/ACK (A04-07); không ghi trạng thái giả.
+Chỉ phơi bày trạng thái *đã quan sát* trong Redis. Lệnh bơm đi qua PumpCommandService (Kafka →
+bridge → MQTT); `True` chỉ có nghĩa là lệnh đã vào hàng đợi. Trạng thái bơm đọc từ Redis do thiết bị
+xác nhận, không suy ra từ lệnh. Không có Kafka thì lệnh bị từ chối (`False`), không ghi trạng thái giả.
 """
 import logging
 import os
@@ -22,6 +23,7 @@ class BigDataAdafruitAdapter:
         repository: Optional[RedisLatestRepository] = None,
         greenhouse_id: Optional[str] = None,
         zone_id: Optional[str] = None,
+        command_service_provider: Optional[Callable[[], Any]] = None,
     ):
         if repository is None:
             from src.infrastructure.database.connections import get_redis_client
@@ -32,6 +34,9 @@ class BigDataAdafruitAdapter:
         self.mqtt_connected = False
         self.mqtt_running = False
         self.message_handlers: Dict[str, Callable] = {}
+        self._command_service_provider = command_service_provider
+        # Bộ điều khiển bơm cũ không truyền thời lượng; thiết bị tự tắt sau ngần này giây.
+        self.default_duration_s = int(os.getenv("PUMP_DEFAULT_DURATION_S", "300"))
 
     def start_mqtt(self):
         # There is no subscription in this adapter.
@@ -89,15 +94,35 @@ class BigDataAdafruitAdapter:
         reading = self.get_last_data(feed_key)
         return [reading] if reading is not None and limit > 0 else []
 
+    def _command_service(self):
+        if self._command_service_provider is not None:
+            return self._command_service_provider()
+        from src.infrastructure import get_service_factory
+        return get_service_factory().create_pump_command_service()
+
+    def _send(self, action: str, duration_s: Optional[int] = None, actor: str = "user") -> bool:
+        if action == "on" and duration_s is None:
+            duration_s = self.default_duration_s
+        try:
+            result = self._command_service().send(self.greenhouse_id, self.zone_id, action, duration_s, actor)
+        except Exception as exc:  # noqa: BLE001 - Kafka/Redis không sẵn sàng hoặc lệnh sai: báo thất bại thật
+            logger.warning("Không gửi được lệnh bơm %s cho %s/%s: %s", action, self.greenhouse_id, self.zone_id, exc)
+            return False
+        logger.info("Lệnh bơm %s đã vào hàng đợi: %s", action, result["command_id"])
+        return True
+
     def publish(self, feed_key: str, value: Any, *args, **kwargs) -> bool:
-        logger.warning("Big Data command publishing is not implemented")
-        return False
+        action = {"on": "on", "1": "on", "true": "on", "off": "off", "0": "off", "false": "off"}.get(str(value).lower())
+        if action is None:
+            logger.warning("Giá trị lệnh bơm không hợp lệ: %r", value)
+            return False
+        return self._send(action, kwargs.get("duration_s"), kwargs.get("actor", "user"))
 
     def turn_actuator_on(self, feed_key: str = "water_pump", *args, **kwargs) -> bool:
-        return self.publish(feed_key, "on")
+        return self._send("on", kwargs.get("duration_s"), kwargs.get("actor", "user"))
 
     def turn_actuator_off(self, feed_key: str = "water_pump", *args, **kwargs) -> bool:
-        return self.publish(feed_key, "off")
+        return self._send("off", actor=kwargs.get("actor", "user"))
 
     def get_actuator_state(self, feed_key: str = "water_pump", *args, **kwargs) -> Optional[bool]:
         try:

@@ -81,6 +81,9 @@ docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-topics.sh --bo
 docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic iot.sensor.raw --max-messages 3
 docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify --duration 60
 docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:latest:temperature
+# Điều khiển bơm qua pipeline (core → Kafka → bridge → MQTT → thiết bị → kết quả về Redis):
+curl -X POST localhost:8001/api/bigdata/zones/gh01/z1/pump/on -H 'Content-Type: application/json' -d '{"duration_s":20}'
+curl localhost:8001/api/bigdata/commands/<command_id>   # pending → applied | rejected | expired | failed
 make test-bigdata
 make test-spark
 ```
