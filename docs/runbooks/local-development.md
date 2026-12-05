@@ -62,8 +62,9 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
 ## Pipeline Big Data (đang xây dựng, R1)
 
 Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest và
-Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày), đọc qua `/api/bigdata/*` cho cả 12 zone.
-**Chưa có HDFS** (Q1 bronze), aggregates/alerts (Q3/Q4). Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
+Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày), đọc qua `/api/bigdata/*` cho cả 12 zone;
+Q3 → `iot.sensor_agg_1m` (cửa sổ 1 phút đã chốt), Q4 → `iot.alerts` (Kafka + Cassandra). **Chưa có HDFS** (Q1
+bronze) và API cho aggregates/alerts. Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
 (`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID`, mặc định `gh01/z1`).
 
 | Service | Địa chỉ | Ghi chú |
@@ -101,7 +102,7 @@ make test-spark
 
 Image simulator, bridge và Spark lấy `sensor_catalog.json` qua `additional_contexts` của Compose, nên
 cần BuildKit (mặc định trên Docker hiện tại); builder legacy `DOCKER_BUILDKIT=0` không build được ba
-service này. Spark và Cassandra mỗi service cần khoảng 1,5 GB RAM (`mem_limit: 2g`).
+service này. Cassandra cần khoảng 1,5 GB RAM (`mem_limit: 2g`); Spark chạy 4 query cần khoảng 2,5 GB (`mem_limit: 3g`).
 
 Không có bind mount source trên `/app` trong cấu hình chạy chính. Khi sửa code,
 chạy lại `make up` để build image. Chạy frontend bằng `npm run dev` khi cần HMR.
