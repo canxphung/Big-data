@@ -1,4 +1,8 @@
 MODE ?= bigdata
+# BuildKit mặc định gắn provenance attestation (có timestamp) vào image, nên mỗi lần build ra digest mới dù nội dung y
+# hệt và `compose up --build` tạo lại mọi container: simulator restart, Spark Q4 mở device_silent giả. Tắt để chỉ
+# service thực sự đổi mới bị tạo lại.
+export BUILDX_NO_DEFAULT_ATTESTATIONS ?= 1
 AI ?= 0
 PIPELINE ?= 0
 SERVER ?= 0

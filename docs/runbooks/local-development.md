@@ -107,6 +107,10 @@ Image simulator, bridge và Spark lấy `sensor_catalog.json` qua `additional_co
 cần BuildKit (mặc định trên Docker hiện tại); builder legacy `DOCKER_BUILDKIT=0` không build được ba
 service này. Cassandra cần khoảng 1,5 GB RAM (`mem_limit: 2g`); Spark chạy 4 query cần khoảng 2,5 GB (`mem_limit: 3g`).
 
+`make build`/`make up` đặt `BUILDX_NO_DEFAULT_ATTESTATIONS=1`: thiếu biến này, mỗi lần build có digest mới và compose
+tạo lại mọi container dù không đổi gì (simulator restart sinh cảnh báo `device_silent` giả). Khi gọi thẳng
+`docker compose up --build`, đặt biến này trước.
+
 Không có bind mount source trên `/app` trong cấu hình chạy chính. Khi sửa code,
 chạy lại `make up` để build image. Chạy frontend bằng `npm run dev` khi cần HMR.
 
