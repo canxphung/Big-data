@@ -18,6 +18,7 @@ import LandingPage from "../pages/LangdingPage/LandingPage";
 import AIRecommendations from "../pages/AI/AIRecommendations";
 import AIChat from "../pages/AI/AIChat";
 import AdvancedAnalytics from "../pages/AI/AdvancedAnalytics";
+import ZonesDashboard from "../pages/Zones/ZonesDashboard";
 
 
 import { AuthProvider, useAuth } from "../contexts/AuthContext";
@@ -112,6 +113,10 @@ export const router = createBrowserRouter([
           {
             path: "/profile", // Changed from /account to /profile to match Sidebar
             element: <User />,
+          },
+          {
+            path: "/bigdata", // Giám sát 12 zone (pipeline Big Data, A05-03)
+            element: <ZonesDashboard />,
           },
           {
             path: "/devices",

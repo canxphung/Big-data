@@ -62,6 +62,16 @@ export const API_ENDPOINTS = {
       ANALYZE_SPECIFIC: (type) => `/core-operations/sensors/analyze/${type}`,
       BY_TYPE: (type) => `/core-operations/sensors/${type}`,
     },
+    // Big Data (Spark → Redis/Cassandra, packages/contracts/openapi/bigdata-api.yaml)
+    BIGDATA: {
+      CATALOG: `/core-operations/bigdata/catalog`,
+      ZONES: `/core-operations/bigdata/zones`,
+      ZONE_LATEST: (gh, zone) => `/core-operations/bigdata/zones/${gh}/${zone}/latest`,
+      ZONE_PUMP: (gh, zone) => `/core-operations/bigdata/zones/${gh}/${zone}/pump`,
+      PUMP_ACTION: (gh, zone, action) => `/core-operations/bigdata/zones/${gh}/${zone}/pump/${action}`,
+      COMMAND: (id) => `/core-operations/bigdata/commands/${id}`,
+      READINGS: `/core-operations/bigdata/readings`,
+    },
     // Health & Version
     HEALTH: `/core-operations/health`,
     VERSION: `/core-operations/version`,

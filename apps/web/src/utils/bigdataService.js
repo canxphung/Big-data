@@ -1,0 +1,62 @@
+// src/utils/bigdataService.js
+// API Big Data qua gateway (/api/v1/core-operations/bigdata/*). Hình dạng response theo
+// packages/contracts/openapi/bigdata-api.yaml. Không bịa dữ liệu: lỗi được ném ra cho UI hiển thị.
+import api from './api';
+import { API_ENDPOINTS } from './constants';
+
+const B = API_ENDPOINTS.CORE_OPERATIONS.BIGDATA;
+const READINGS_PAGE_LIMIT = 2000; // tối đa của API
+
+// `signal` (AbortSignal, tùy chọn): hủy request khi trang unmount hoặc đổi zone.
+export const getCatalog = async (signal) => (await api.get(B.CATALOG, { signal })).data;
+export const getZones = async (signal) => (await api.get(B.ZONES, { signal })).data;
+export const getZoneLatest = async (gh, zone, signal) => (await api.get(B.ZONE_LATEST(gh, zone), { signal })).data;
+export const getZonePump = async (gh, zone, signal) => (await api.get(B.ZONE_PUMP(gh, zone), { signal })).data;
+export const getCommand = async (commandId, signal) => (await api.get(B.COMMAND(commandId), { signal })).data;
+
+/**
+ * Điểm đo thô trong [from, to), mới nhất trước. Đọc lần lượt các trang theo next_cursor, dừng khi hết
+ * hoặc đã có maxPoints điểm (truncated = true). API giới hạn khoảng tối đa 7 ngày.
+ */
+export async function getReadings({ gh, zone, sensorType, from, to, maxPoints = 20000, signal }) {
+  const items = [];
+  let cursor = null;
+  let unit = null;
+  let truncated = false;
+  do {
+    const params = { gh, sensor_type: sensorType, from: from.toISOString(), to: to.toISOString(), limit: READINGS_PAGE_LIMIT };
+    if (zone) params.zone = zone;
+    if (cursor) params.cursor = cursor;
+    const { data } = await api.get(B.READINGS, { params, signal });
+    unit = data.unit;
+    items.push(...data.items);
+    cursor = data.next_cursor;
+    if (cursor && items.length >= maxPoints) {
+      truncated = true;
+      break;
+    }
+  } while (cursor);
+  return { unit, items, truncated };
+}
+
+const newIdempotencyKey = () =>
+  (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+/**
+ * Lệnh bơm thủ công (actor = user). Trả { command_id, status: 'pending', ... } (202). Mỗi lần bấm một
+ * Idempotency-Key mới; axios tự thử lại cùng request sẽ không tạo lệnh thứ hai.
+ */
+export async function sendPumpCommand(gh, zone, action, durationS) {
+  const body = action === 'on' ? { duration_s: durationS } : {};
+  const { data } = await api.post(B.PUMP_ACTION(gh, zone, action), body,
+    { headers: { 'Idempotency-Key': newIdempotencyKey() } });
+  return data;
+}
+
+/** Thông điệp lỗi dễ đọc, kể cả 409 của core (detail là object có holder/until). */
+export function errorMessage(error) {
+  const detail = error?.originalError?.detail;
+  if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.message) return detail.message;
+  return error?.message || 'Lỗi không xác định';
+}

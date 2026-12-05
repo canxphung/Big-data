@@ -40,6 +40,10 @@ class ApiClient {
         return response;
       },
       async (error) => {
+        // Request bị hủy chủ động (AbortController khi unmount/đổi zone): không phải lỗi mạng, không log.
+        if (axios.isCancel(error)) {
+          return Promise.reject(error);
+        }
         const originalRequest = error.config;
 
         if (error.response) {

@@ -3,7 +3,7 @@ import React, { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth, AdminGate, PermissionGate } from '../contexts/AuthContext';
 import { PERMISSIONS } from '../utils/constants';
-import { Home, LayoutDashboard, Settings, User, Users, Bot, Lightbulb, Activity, LogOut, FileText } from 'lucide-react';
+import { Home, LayoutDashboard, LayoutGrid, Settings, User, Users, Bot, Lightbulb, Activity, LogOut, FileText } from 'lucide-react';
 
 const Sidebar = () => {
   const { logout, currentUser, loading } = useAuth();
@@ -11,6 +11,7 @@ const Sidebar = () => {
 
   const navItems = [
     { name: 'Trang chủ', icon: Home, path: '/', permission: PERMISSIONS.VIEW_DASHBOARD },
+    { name: 'Giám sát 12 zone', icon: LayoutGrid, path: '/bigdata', permission: PERMISSIONS.VIEW_DASHBOARD },
     { name: 'Thiết bị', icon: LayoutDashboard, path: '/devices', permission: PERMISSIONS.VIEW_DASHBOARD },
     { name: 'Lịch tưới', icon: Activity, path: '/schedule', permission: PERMISSIONS.MANAGE_SCHEDULES },
     { name: 'Báo cáo', icon: FileText, path: '/reports', permission: PERMISSIONS.VIEW_REPORTS },

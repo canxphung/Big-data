@@ -1,0 +1,88 @@
+// src/pages/Zones/zoneFormat.js
+// Màu theo status, định dạng giá trị/thời gian và giảm mẫu cho biểu đồ.
+
+export const STATUS_STYLE = {
+  normal: { chip: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Bình thường' },
+  warning: { chip: 'bg-amber-50 text-amber-700 border-amber-300', dot: 'bg-amber-500', label: 'Cảnh báo' },
+  critical: { chip: 'bg-red-50 text-red-700 border-red-300', dot: 'bg-red-500', label: 'Nguy hiểm' },
+  unknown: { chip: 'bg-gray-50 text-gray-600 border-gray-200', dot: 'bg-gray-400', label: 'Không rõ' },
+};
+
+const SEVERITY = { critical: 3, warning: 2, normal: 1, unknown: 0 };
+
+export const statusStyle = (status) => STATUS_STYLE[status] || STATUS_STYLE.unknown;
+
+/** Trạng thái nặng nhất trong các reading còn mới (bỏ qua reading null hoặc stale). */
+export function worstStatus(readings) {
+  let worst = null;
+  for (const reading of Object.values(readings || {})) {
+    if (!reading || reading.is_stale) continue;
+    if (worst === null || SEVERITY[reading.status] > SEVERITY[worst]) worst = reading.status;
+  }
+  return worst || 'unknown';
+}
+
+const DECIMALS = { temperature: 1, humidity: 0, light: 0, soil_moisture: 1, co2: 0, soil_temperature: 1,
+  soil_ph: 2, soil_ec: 2, water_level: 0, water_flow: 1 };
+
+export function formatValue(sensorType, value) {
+  if (value === null || value === undefined) return '—';
+  return Number(value).toLocaleString('vi-VN', {
+    minimumFractionDigits: DECIMALS[sensorType] ?? 1, maximumFractionDigits: DECIMALS[sensorType] ?? 1,
+  });
+}
+
+export function formatAge(seconds) {
+  if (seconds === null || seconds === undefined) return '';
+  if (seconds < 60) return `${Math.round(seconds)} giây trước`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} phút trước`;
+  return `${Math.round(seconds / 3600)} giờ trước`;
+}
+
+export function timeFormatter(timeZone, withDate = false) {
+  const fmt = new Intl.DateTimeFormat('vi-VN', {
+    timeZone, hour: '2-digit', minute: '2-digit', ...(withDate ? { day: '2-digit', month: '2-digit' } : { second: '2-digit' }),
+  });
+  return (value) => (value ? fmt.format(new Date(value)) : '—');
+}
+
+/**
+ * Chèn điểm rỗng vào chỗ mất dữ liệu (khoảng cách > 10 lần khoảng cách trung vị) để biểu đồ đứt nét ở đó,
+ * thay vì nối thẳng như thể có dữ liệu.
+ */
+function breakGaps(points) {
+  if (points.length < 3) return points;
+  const deltas = points.slice(1).map((p, i) => p.t - points[i].t).sort((a, b) => a - b);
+  const limit = 10 * deltas[Math.floor(deltas.length / 2)];
+  const out = [points[0]];
+  for (let i = 1; i < points.length; i += 1) {
+    if (points[i].t - points[i - 1].t > limit) {
+      out.push({ t: (points[i].t + points[i - 1].t) / 2, avg: null, min: null, max: null });
+    }
+    out.push(points[i]);
+  }
+  return out;
+}
+
+/**
+ * Giảm số điểm cho biểu đồ: chia trục thời gian thành `buckets` khoảng đều, mỗi khoảng lấy trung bình,
+ * min, max. Ít điểm hơn `buckets` thì giữ nguyên. Đầu vào mới nhất trước (như API); đầu ra cũ trước,
+ * có điểm rỗng ở chỗ mất dữ liệu.
+ */
+export function downsample(items, buckets = 600) {
+  const points = items.map((item) => ({ t: Date.parse(item.event_time), v: item.value })).reverse();
+  if (points.length <= buckets) return breakGaps(points.map((p) => ({ t: p.t, avg: p.v, min: p.v, max: p.v })));
+  const start = points[0].t;
+  const width = (points[points.length - 1].t - start) / buckets || 1;
+  const groups = new Map();
+  for (const p of points) {
+    const index = Math.min(buckets - 1, Math.floor((p.t - start) / width));
+    const group = groups.get(index) || { sum: 0, n: 0, min: Infinity, max: -Infinity, t: start + (index + 0.5) * width };
+    group.sum += p.v;
+    group.n += 1;
+    group.min = Math.min(group.min, p.v);
+    group.max = Math.max(group.max, p.v);
+    groups.set(index, group);
+  }
+  return breakGaps([...groups.values()].map((g) => ({ t: g.t, avg: g.sum / g.n, min: g.min, max: g.max })));
+}
