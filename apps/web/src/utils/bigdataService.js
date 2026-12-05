@@ -75,6 +75,16 @@ export async function getAlerts({ gh, status = 'all', severity, from, to, limit 
   return data;
 }
 
+/** Thống kê ngày (batch B1): `days` ngày gần nhất tính cả hôm nay, theo giờ địa phương của nhà kính. */
+export async function getDailyStats({ gh, sensorType, zone, days = 7, signal }) {
+  const params = { gh, sensor_type: sensorType, days };
+  if (zone) params.zone = zone;
+  return (await api.get(B.DAILY_STATS, { params, signal })).data;
+}
+
+/** Metrics pipeline cửa sổ 1 phút; `status` = ok | stale | unavailable. */
+export const getPipelineMetrics = async (signal) => (await api.get(B.PIPELINE_METRICS, { signal })).data;
+
 const newIdempotencyKey = () =>
   (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;

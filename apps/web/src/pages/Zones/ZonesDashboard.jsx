@@ -11,6 +11,8 @@ import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
 import ZoneCard from './ZoneCard';
 import SensorTile from './SensorTile';
+import DailyStatsPanel from './DailyStatsPanel';
+import PipelinePanel from './PipelinePanel';
 import HistoryChart from './HistoryChart';
 import PumpControl from './PumpControl';
 import AlertsPanel from './AlertsPanel';
@@ -227,8 +229,12 @@ const ZonesDashboard = () => {
               </div>
               <ZoneComparisonChart gh={selected.gh} sensorType={sensorType} definition={sensors[sensorType]}
                 timeZone={timeZone} />
+              <DailyStatsPanel gh={selected.gh} zone={selected.zone} sensorType={sensorType}
+                definition={sensors[sensorType]} timeZone={timeZone} />
             </section>
           )}
+
+          <PipelinePanel timeZone={timeZone} />
         </main>
       </div>
     </div>

@@ -73,6 +73,8 @@ export const API_ENDPOINTS = {
       READINGS: `/core-operations/bigdata/readings`,
       AGGREGATES: `/core-operations/bigdata/aggregates`,
       ALERTS: `/core-operations/bigdata/alerts`,
+      DAILY_STATS: `/core-operations/bigdata/daily-stats`,
+      PIPELINE_METRICS: `/core-operations/bigdata/pipeline/metrics`,
     },
     // Health & Version
     HEALTH: `/core-operations/health`,
