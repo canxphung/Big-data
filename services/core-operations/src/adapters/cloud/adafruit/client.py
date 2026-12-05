@@ -652,10 +652,13 @@ class AdafruitIOClient:
         else: logger.error(f"Failed to send '{value_to_send}' to {action_name} actuator: {feed_key}")
         return result
 
-    def turn_actuator_on(self, feed_key: str, auto_create: bool = True, group_key_for_create: Optional[str] = None) -> bool:
+    # duration_s/actor (ActuatorGateway Big Data) không có nghĩa với Adafruit: nhận rồi bỏ qua.
+    def turn_actuator_on(self, feed_key: str, auto_create: bool = True, group_key_for_create: Optional[str] = None,
+                         **_command_options) -> bool:
         return self._control_actuator(feed_key, "1", "ON", auto_create, group_key_for_create)
 
-    def turn_actuator_off(self, feed_key: str, auto_create: bool = True, group_key_for_create: Optional[str] = None) -> bool:
+    def turn_actuator_off(self, feed_key: str, auto_create: bool = True, group_key_for_create: Optional[str] = None,
+                          **_command_options) -> bool:
         return self._control_actuator(feed_key, "0", "OFF", auto_create, group_key_for_create)
 
     def get_actuator_state(self, feed_key: str, auto_create: bool = True, group_key_for_create: Optional[str] = None) -> Optional[bool]:

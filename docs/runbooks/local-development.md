@@ -82,8 +82,10 @@ docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consum
 docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify --duration 60
 docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:latest:temperature
 # Điều khiển bơm qua pipeline (core → Kafka → bridge → MQTT → thiết bị → kết quả về Redis):
-curl -X POST localhost:8001/api/bigdata/zones/gh01/z1/pump/on -H 'Content-Type: application/json' -d '{"duration_s":20}'
+curl -X POST localhost:8001/api/bigdata/zones/gh01/z1/pump/on -H 'Content-Type: application/json' \
+     -H 'Idempotency-Key: demo-1' -d '{"duration_s":20}'     # gửi lại cùng key → 200, cùng lệnh
 curl localhost:8001/api/bigdata/commands/<command_id>   # pending → applied | rejected | expired | failed
+curl localhost:8001/api/bigdata/zones/gh01/z1/pump      # trạng thái bơm + actor đang giữ quyền (user > schedule > auto)
 make test-bigdata
 make test-spark
 ```

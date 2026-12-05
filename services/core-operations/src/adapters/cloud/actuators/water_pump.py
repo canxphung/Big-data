@@ -11,6 +11,14 @@ from typing import List
 
 logger = logging.getLogger(__name__)
 
+# source của bộ điều khiển → actor của pump_command.v1 (ưu tiên user > schedule > auto, ADR-0003).
+# "system" (tắt khi dừng hệ thống) là lệnh an toàn nên đi với quyền cao nhất.
+ACTOR_BY_SOURCE = {"manual": "user", "system": "user", "schedule": "schedule", "auto": "auto"}
+
+
+def actor_for(source: Optional[str]) -> str:
+    return ACTOR_BY_SOURCE.get(source or "manual", "user")
+
 class WaterPumpController:
     """
     Điều khiển máy bơm nước thông qua Adafruit IO.
@@ -81,7 +89,8 @@ class WaterPumpController:
             "last_on_time": None,
             "last_off_time": None,
             "total_runtime_seconds": 0,
-            "total_water_used": 0.0  # Lít
+            "total_water_used": 0.0,  # Lít
+            "source": None  # nguồn của lần bật hiện tại; lần tự dừng dùng lại nguồn này
         }
         
         # Đọc trạng thái hiện tại từ Redis
@@ -296,8 +305,8 @@ class WaterPumpController:
             logger.warning(f"Requested duration exceeded maximum limit, using {duration}s instead")
             
         try:
-            # Gửi lệnh bật máy bơm đến Adafruit
-            result = self.actuator.turn_actuator_on(self.feed_key)
+            # Gửi lệnh bật máy bơm (Adafruit, hoặc Kafka ở Big Data: thiết bị tự tắt sau duration)
+            result = self.actuator.turn_actuator_on(self.feed_key, duration_s=duration, actor=actor_for(source))
             
             if result:
                 # Cập nhật trạng thái
@@ -308,6 +317,7 @@ class WaterPumpController:
                 self._current_state["start_time"] = now
                 self._current_state["scheduled_stop_time"] = scheduled_stop
                 self._current_state["last_on_time"] = now
+                self._current_state["source"] = source
                 
                 # Lưu trạng thái
                 self._save_state()
@@ -322,7 +332,7 @@ class WaterPumpController:
             else:
                 return {
                     "success": False,
-                    "message": "Failed to turn ON water pump through Adafruit IO"
+                    "message": getattr(self.actuator, "last_error", None) or "Failed to turn ON water pump through Adafruit IO"
                 }
                 
         except Exception as e:
@@ -360,8 +370,8 @@ class WaterPumpController:
             }
             
         try:
-            # Gửi lệnh tắt máy bơm đến Adafruit
-            result = self.actuator.turn_actuator_off(self.feed_key)
+            # Gửi lệnh tắt máy bơm
+            result = self.actuator.turn_actuator_off(self.feed_key, actor=actor_for(source))
             
             if result:
                 # Tính toán thời gian chạy
@@ -401,7 +411,7 @@ class WaterPumpController:
             else:
                 return {
                     "success": False,
-                    "message": "Failed to turn OFF water pump through Adafruit IO"
+                    "message": getattr(self.actuator, "last_error", None) or "Failed to turn OFF water pump through Adafruit IO"
                 }
                 
         except Exception as e:
@@ -479,7 +489,9 @@ class WaterPumpController:
             datetime.now(timezone.utc) >= self._current_state["scheduled_stop_time"]
         ):
             # Đến thời điểm tắt máy bơm
-            stop_result = self.turn_off(source="schedule", details={"reason": "scheduled_stop"})
+            # Dừng theo thời lượng của chính lần bật này: dùng lại nguồn của nó (lệnh thủ công không bị hạ quyền).
+            stop_result = self.turn_off(source=self._current_state.get("source") or "schedule",
+                                        details={"reason": "scheduled_stop"})
             
             result["actions_taken"].append({
                 "action": "stop_pump",

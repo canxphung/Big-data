@@ -6,6 +6,8 @@
 - `iot.actuator.state` (`pump_state.v1`) → `gh:{gh}:z:{zone}:actuator:pump:state`. Chỉ ghi bản mới hơn
   theo `(event_time, seq)`, nên bản retained mà broker gửi lại khi bridge subscribe lại không làm lùi.
 - `sweep()`: lệnh `pending` quá `expires_at` + grace mà chưa có kết quả → `failed`, `no_result`.
+- Lệnh không được áp dụng (`rejected`, `expired`, `failed`, `no_result`) trả quyền điều khiển zone nếu quyền
+  vẫn đang thuộc lệnh đó (ADR-0003), để lệnh hỏng không chặn lịch/auto tới hết hạn.
 
 Mọi cập nhật là Lua nguyên tử và xử lý lại cùng record cho cùng kết quả, nên commit offset sau khi ghi
 Redis (at-least-once) là an toàn.
@@ -18,7 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
-from .pump_commands import command_key, iso_utc, utc_now
+from .pump_commands import command_key, control_key, iso_utc, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,11 @@ if current then
 end
 redis.call('HSET', KEYS[1], unpack(ARGV, 3))
 return 1
+"""
+
+RELEASE_IF_OWNER = """
+if redis.call('HGET', KEYS[1], 'command_id') == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0
 """
 
 EXPIRE_PENDING = """
@@ -83,6 +90,7 @@ class ActuatorFeedback:
         self._apply_result = redis.register_script(APPLY_RESULT)
         self._apply_state = redis.register_script(APPLY_STATE)
         self._expire_pending = redis.register_script(EXPIRE_PENDING)
+        self._release_if_owner = redis.register_script(RELEASE_IF_OWNER)
 
     def handle(self, value: Optional[bytes]) -> str:
         """Xử lý một Kafka record (raw_envelope.v1). Trả nhãn kết quả để log/test."""
@@ -112,7 +120,14 @@ class ActuatorFeedback:
             return "invalid_result"
         outcome = int(self._apply_result(keys=[command_key(command_id)],
                                          args=[result, reason or "", iso_utc(self._clock())]))
+        if outcome == 1 and result != "applied":
+            self._release(command_id)
         return {1: f"result_{result}", 0: "result_already_final", -1: "result_unknown_command"}[outcome]
+
+    def _release(self, command_id: str) -> None:
+        greenhouse_id, zone_id = (_text(v) for v in self.redis.hmget(command_key(command_id), "greenhouse_id", "zone_id"))
+        if greenhouse_id and zone_id:
+            self._release_if_owner(keys=[control_key(greenhouse_id, zone_id)], args=[command_id])
 
     def _state(self, greenhouse_id: str, zone_id: str, payload: dict) -> str:
         state, seq, boot_id = payload.get("state"), payload.get("seq"), payload.get("boot_id")
@@ -136,7 +151,9 @@ class ActuatorFeedback:
             status, expires_at = (_text(v) for v in self.redis.hmget(key, "status", "expires_at"))
             expires = _parse_time(expires_at)
             if status == "pending" and expires is not None and expires < deadline:
-                marked += int(self._expire_pending(keys=[_text(key)], args=[iso_utc(now)]))
+                if int(self._expire_pending(keys=[_text(key)], args=[iso_utc(now)])):
+                    marked += 1
+                    self._release(_text(key)[len("cmd:"):])
         if marked:
             logger.warning("%d lệnh bơm quá hạn không có kết quả: failed/no_result", marked)
         return marked

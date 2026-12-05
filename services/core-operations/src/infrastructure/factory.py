@@ -142,6 +142,7 @@ class ServiceFactory:
                 topic=os.getenv("KAFKA_COMMAND_TOPIC", "iot.actuator.commands"),
                 expires_s=int(os.getenv("PUMP_COMMAND_EXPIRES_S", "60")),
                 delivery_timeout_s=timeout,
+                manual_hold_s=int(os.getenv("PUMP_MANUAL_HOLD_S", "900")),
             )
         return self.services['pump_command_service']
 

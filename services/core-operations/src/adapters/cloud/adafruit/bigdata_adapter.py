@@ -35,6 +35,7 @@ class BigDataAdafruitAdapter:
         self.mqtt_running = False
         self.message_handlers: Dict[str, Callable] = {}
         self._command_service_provider = command_service_provider
+        self.last_error: Optional[str] = None  # lý do lệnh gần nhất bị từ chối, cho bộ điều khiển hiển thị
         # Bộ điều khiển bơm cũ không truyền thời lượng; thiết bị tự tắt sau ngần này giây.
         self.default_duration_s = int(os.getenv("PUMP_DEFAULT_DURATION_S", "300"))
 
@@ -105,10 +106,13 @@ class BigDataAdafruitAdapter:
             duration_s = self.default_duration_s
         try:
             result = self._command_service().send(self.greenhouse_id, self.zone_id, action, duration_s, actor)
-        except Exception as exc:  # noqa: BLE001 - Kafka/Redis không sẵn sàng hoặc lệnh sai: báo thất bại thật
-            logger.warning("Không gửi được lệnh bơm %s cho %s/%s: %s", action, self.greenhouse_id, self.zone_id, exc)
+        except Exception as exc:  # noqa: BLE001 - Kafka/Redis lỗi, lệnh sai, zone đang do actor ưu tiên cao hơn giữ
+            self.last_error = f"Lệnh bơm {action} không được gửi: {exc}"
+            logger.warning("Không gửi được lệnh bơm %s cho %s/%s (actor %s): %s", action, self.greenhouse_id,
+                           self.zone_id, actor, exc)
             return False
-        logger.info("Lệnh bơm %s đã vào hàng đợi: %s", action, result["command_id"])
+        self.last_error = None
+        logger.info("Lệnh bơm %s (actor %s) đã vào hàng đợi: %s", action, actor, result["command_id"])
         return True
 
     def publish(self, feed_key: str, value: Any, *args, **kwargs) -> bool:

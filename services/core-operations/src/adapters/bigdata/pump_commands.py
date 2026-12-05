@@ -5,6 +5,13 @@ Luồng (ADR-0002): `send` ghi `cmd:{id}` = pending (TTL 1 ngày) rồi produce 
 `pump_command_result.v1` về qua `iot.actuator.results` và `ActuatorFeedback` cập nhật `cmd:{id}`.
 Trả về thành công chỉ có nghĩa là lệnh đã vào hàng đợi, không phải bơm đã chạy.
 
+Quyền điều khiển (ADR-0003): mỗi zone có một chủ tại một thời điểm, lưu ở `gh:{gh}:z:{zone}:pump:control`
+(tự hết hạn). Ưu tiên `user` > `schedule` > `auto`; lệnh của actor ưu tiên thấp hơn chủ hiện tại bị từ chối.
+Kiểm tra quyền, nhận quyền và tạo `cmd:{id}` nằm trong một Lua script; Kafka lỗi thì hoàn tác cả hai.
+
+Idempotency: với `idempotency_key`, `command_id` = uuid5(zone, key), nên gửi lại cùng key trong 1 ngày nhận lại
+đúng lệnh cũ (không tạo lệnh mới); cùng key mà nội dung khác thì `PumpCommandConflict`.
+
 Producer đặt `message.timeout.ms` bằng thời gian chờ: lệnh Kafka không nhận kịp sẽ bị librdkafka hủy,
 không bị gửi muộn sau khi API đã báo lỗi.
 """
@@ -22,13 +29,67 @@ logger = logging.getLogger(__name__)
 COMMAND_TTL_S = 86400  # redis_keys.json: cmd:{command_id} ttl_seconds
 MAX_DURATION_S = 3600  # pump_command.v1
 ACTIONS = ("on", "off")
-ACTORS = ("user", "schedule", "auto")
+PRIORITY = {"auto": 1, "schedule": 2, "user": 3}  # ADR-0003
+ACTORS = tuple(PRIORITY)
 GREENHOUSE_ID_RE = re.compile(r"^gh[0-9]{2}$")
 ZONE_ID_RE = re.compile(r"^z[0-9]+$")
+IDEMPOTENCY_KEY_RE = re.compile(r"^[\x21-\x7e]{1,128}$")  # ASCII in được, không khoảng trắng
+IDEMPOTENCY_NAMESPACE = uuid.UUID("5b0c3f6e-2d3c-4b8e-9a51-6f1d2c7e8a90")
+
+# KEYS[1] = quyền điều khiển zone, KEYS[2] = cmd:{id}. ARGV: actor, priority, command_id, action, until (ISO),
+# until_ms, release ("1": lệnh trả quyền), rồi các cặp field/value của cmd. Trả {"exists"} | {"held", actor,
+# until, command_id} | {"ok", <các cặp field/value của quyền cũ, để hoàn tác>}.
+ACQUIRE = """
+if redis.call('EXISTS', KEYS[2]) == 1 then return {'exists'} end
+local holder = redis.call('HGET', KEYS[1], 'actor')
+if holder and holder ~= ARGV[1] and tonumber(ARGV[2]) < tonumber(redis.call('HGET', KEYS[1], 'priority') or '0') then
+  return {'held', holder, redis.call('HGET', KEYS[1], 'until') or '', redis.call('HGET', KEYS[1], 'command_id') or ''}
+end
+local previous = redis.call('HGETALL', KEYS[1])
+redis.call('HSET', KEYS[2], unpack(ARGV, 8))
+redis.call('EXPIRE', KEYS[2], 86400)
+redis.call('DEL', KEYS[1])
+if ARGV[7] ~= '1' then
+  redis.call('HSET', KEYS[1], 'actor', ARGV[1], 'priority', ARGV[2], 'command_id', ARGV[3], 'action', ARGV[4],
+             'until', ARGV[5], 'until_ms', ARGV[6])
+  redis.call('PEXPIREAT', KEYS[1], ARGV[6])
+end
+local reply = {'ok'}
+for _, v in ipairs(previous) do table.insert(reply, v) end
+return reply
+"""
+
+# Hoàn tác khi Kafka không nhận lệnh: xóa cmd, trả lại quyền cũ nếu quyền hiện tại vẫn là của lệnh này
+# (hoặc lệnh này đã trả quyền). ARGV[1] = command_id, ARGV[2..] = quyền cũ.
+RESTORE = """
+redis.call('DEL', KEYS[2])
+local current = redis.call('HGET', KEYS[1], 'command_id')
+if current and current ~= ARGV[1] then return 0 end
+redis.call('DEL', KEYS[1])
+if #ARGV > 1 then
+  redis.call('HSET', KEYS[1], unpack(ARGV, 2))
+  local until_ms = redis.call('HGET', KEYS[1], 'until_ms')
+  if until_ms then redis.call('PEXPIREAT', KEYS[1], until_ms) end
+end
+return 1
+"""
 
 
 class PumpCommandError(ValueError):
     """Lệnh không hợp lệ (lỗi của bên gọi, API trả 400)."""
+
+
+class PumpCommandConflict(Exception):
+    """Lệnh hợp lệ nhưng không nhận được (API trả 409): zone đang do actor ưu tiên cao hơn giữ, hoặc
+    Idempotency-Key đã dùng cho lệnh khác."""
+
+    def __init__(self, message: str, holder: Optional[str] = None, until: Optional[str] = None,
+                 command_id: Optional[str] = None):
+        super().__init__(message)
+        self.holder, self.until, self.command_id = holder, until, command_id
+
+    def detail(self) -> Dict[str, Any]:
+        return {"message": str(self), "holder": self.holder, "until": self.until, "command_id": self.command_id}
 
 
 def iso_utc(moment: datetime) -> str:
@@ -41,6 +102,10 @@ def utc_now() -> datetime:
 
 def command_key(command_id: str) -> str:
     return f"cmd:{command_id}"
+
+
+def control_key(greenhouse_id: str, zone_id: str) -> str:
+    return f"gh:{greenhouse_id}:z:{zone_id}:pump:control"
 
 
 def _text(value: Any) -> Any:
@@ -60,18 +125,22 @@ def producer_config(bootstrap: str, delivery_timeout_s: float) -> Dict[str, Any]
 
 class PumpCommandService:
     def __init__(self, redis, producer, topic: str = "iot.actuator.commands", expires_s: int = 60,
-                 delivery_timeout_s: float = 5.0, clock: Callable[[], datetime] = utc_now,
-                 new_id: Callable[[], str] = lambda: str(uuid.uuid4())):
+                 delivery_timeout_s: float = 5.0, manual_hold_s: int = 900,
+                 clock: Callable[[], datetime] = utc_now, new_id: Callable[[], str] = lambda: str(uuid.uuid4())):
         self.redis = redis
         self.producer = producer
         self.topic = topic
         self.expires_s = expires_s
         self.delivery_timeout_s = delivery_timeout_s
+        self.manual_hold_s = manual_hold_s
         self._clock = clock
         self._new_id = new_id
+        self._acquire = redis.register_script(ACQUIRE) if producer is not None else None
+        self._restore = redis.register_script(RESTORE) if producer is not None else None
 
     def send(self, greenhouse_id: str, zone_id: str, action: str, duration_s: Optional[int] = None,
-             actor: str = "user", correlation_id: Optional[str] = None) -> Dict[str, Any]:
+             actor: str = "user", correlation_id: Optional[str] = None,
+             idempotency_key: Optional[str] = None) -> Dict[str, Any]:
         if not (isinstance(greenhouse_id, str) and GREENHOUSE_ID_RE.match(greenhouse_id)):
             raise PumpCommandError("greenhouse_id phải có dạng ghNN")
         if not (isinstance(zone_id, str) and ZONE_ID_RE.match(zone_id)):
@@ -85,9 +154,17 @@ class PumpCommandService:
                 raise PumpCommandError(f"duration_s phải là số nguyên trong [1, {MAX_DURATION_S}]")
         else:
             duration_s = None
+        if idempotency_key is not None:
+            if not isinstance(idempotency_key, str) or not IDEMPOTENCY_KEY_RE.match(idempotency_key):
+                raise PumpCommandError("Idempotency-Key phải là 1–128 ký tự ASCII in được, không khoảng trắng")
+            command_id = str(uuid.uuid5(IDEMPOTENCY_NAMESPACE, f"{greenhouse_id}/{zone_id}/{idempotency_key}"))
+            existing = self.get(command_id)
+            if existing is not None:
+                return self._replay(existing, action, duration_s)
+        else:
+            command_id = self._new_id()
 
         now = self._clock()
-        command_id = self._new_id()
         command = {
             "command_id": command_id,
             "greenhouse_id": greenhouse_id,
@@ -101,23 +178,60 @@ class PumpCommandService:
         if duration_s is not None:
             command["duration_s"] = duration_s
 
-        # Ghi pending trước khi produce: kết quả có thể về trước khi hàm này trả về.
-        key = command_key(command_id)
-        self.redis.hset(key, mapping={
+        # Quyền giữ tới khi lệnh chắc chắn hết tác dụng: ON = hạn nhận lệnh + thời gian tưới; OFF thủ công
+        # giữ thêm manual_hold_s để lịch/auto không bật lại ngay; OFF của lịch/auto trả quyền.
+        if action == "on":
+            until = now + timedelta(seconds=self.expires_s + duration_s)
+        elif actor == "user":
+            until = now + timedelta(seconds=self.manual_hold_s)
+        else:
+            until = None
+        release = until is None
+        until = until or now
+        fields = {
             "command_id": command_id, "greenhouse_id": greenhouse_id, "zone_id": zone_id, "action": action,
             "duration_s": "" if duration_s is None else str(duration_s), "issued_at": command["issued_at"],
             "expires_at": command["expires_at"], "status": "pending", "actor": actor,
             "updated_at": command["issued_at"], "rejection_reason": "",
-        })
-        self.redis.expire(key, COMMAND_TTL_S)
+        }
+        args = [actor, str(PRIORITY[actor]), command_id, action, iso_utc(until), str(int(until.timestamp() * 1000)),
+                "1" if release else "0"]
+        for name, value in fields.items():
+            args += [name, value]
+        # Ghi pending trước khi produce: kết quả có thể về trước khi hàm này trả về.
+        keys = [control_key(greenhouse_id, zone_id), command_key(command_id)]
+        reply = [_text(v) for v in self._acquire(keys=keys, args=args)]
+        if reply[0] == "exists":  # cùng Idempotency-Key gửi đồng thời
+            return self._replay(self.get(command_id), action, duration_s)
+        if reply[0] == "held":
+            raise PumpCommandConflict(f"Zone {greenhouse_id}/{zone_id} đang do '{reply[1]}' điều khiển tới {reply[2]}; "
+                                      f"'{actor}' có ưu tiên thấp hơn", holder=reply[1], until=reply[2],
+                                      command_id=reply[3] or None)
         error = self._produce(f"{greenhouse_id}-{zone_id}", command)
         if error is not None:
-            self.redis.delete(key)  # lệnh không vào hàng đợi: không để lại bản pending giả
+            self._restore(keys=keys, args=[command_id] + reply[1:])  # không để lại lệnh pending hay quyền giả
             raise DependencyUnavailable(f"Kafka không nhận lệnh bơm: {error}")
         logger.info("Lệnh %s %s %s/%s (%s s) đã vào %s", command_id, action, greenhouse_id, zone_id,
                     duration_s, self.topic)
         return {"command_id": command_id, "status": "pending", "issued_at": command["issued_at"],
                 "expires_at": command["expires_at"]}
+
+    @staticmethod
+    def _replay(existing: Dict[str, Any], action: str, duration_s: Optional[int]) -> Dict[str, Any]:
+        if existing["action"] != action or existing["duration_s"] != duration_s:
+            raise PumpCommandConflict("Idempotency-Key đã dùng cho một lệnh khác ở zone này",
+                                      command_id=existing["command_id"])
+        return {"command_id": existing["command_id"], "status": existing["status"], "issued_at": existing["issued_at"],
+                "expires_at": existing["expires_at"], "replayed": True}
+
+    def control(self, greenhouse_id: str, zone_id: str) -> Optional[Dict[str, Any]]:
+        """Chủ hiện tại của zone, hoặc None nếu không ai giữ quyền."""
+        raw = self.redis.hgetall(control_key(greenhouse_id, zone_id)) or {}
+        if not raw:
+            return None
+        fields = {_text(k): _text(v) for k, v in raw.items()}
+        return {"actor": fields.get("actor"), "command_id": fields.get("command_id"), "action": fields.get("action"),
+                "until": fields.get("until")}
 
     def _produce(self, key: str, command: Dict[str, Any]) -> Optional[str]:
         outcome: Dict[str, Any] = {}
