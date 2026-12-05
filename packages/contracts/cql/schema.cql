@@ -1,5 +1,7 @@
--- Cassandra CQL Schema for Greenhouse IoT & Big Data (v1.1.0)
+-- Cassandra CQL Schema for Greenhouse IoT & Big Data (v1.2.0)
 -- Keyspace: iot. Nguồn chuẩn duy nhất; cassandra-init dùng file này (ADR-0002).
+-- File này là trạng thái đích cho keyspace mới. Bảng đã tồn tại không nhận cột mới qua IF NOT EXISTS: cassandra-init
+-- chạy tiếp cql/migrations/*.cql (idempotent, theo thứ tự tên) để đưa keyspace cũ lên cùng trạng thái.
 --
 -- Cảm biến scope greenhouse (water_level) dùng zone_id = '_greenhouse' (catalog
 -- topology.greenhouse_scope_key) ở MỌI bảng, vì zone_id nằm trong khóa và Cassandra không nhận null
@@ -73,7 +75,9 @@ CREATE TABLE IF NOT EXISTS iot.alerts (
 ) WITH CLUSTERING ORDER BY (event_time DESC, alert_id ASC)
   AND default_time_to_live = 2592000;         -- 30 ngày TTL
 
--- 4. Daily Aggregated Statistics (from Batch B1)
+-- 4. Daily Aggregated Statistics (from Batch B1, ADR-0005)
+-- day là ngày theo giờ địa phương topology.timezone (khác các bảng trên: day = ngày UTC dùng làm bucket).
+-- Một dòng mỗi (nhà kính, cảm biến, ngày, zone); chạy lại cùng ngày ghi đè đúng dòng (upsert).
 CREATE TABLE IF NOT EXISTS iot.sensor_daily_stats (
   greenhouse_id text,
   sensor_type text,
@@ -82,14 +86,19 @@ CREATE TABLE IF NOT EXISTS iot.sensor_daily_stats (
   avg_value double,
   min_value double,
   max_value double,
-  p95_value double,
+  p95_value double,                           -- percentile_approx, sai số ≤ 1/10000 thứ hạng
   stddev_value double,
-  count bigint,
-  expected_count bigint,
-  pct_in_range double,
-  completeness double,
+  count bigint,                               -- số bản valid khác nhau (theo message_id)
+  expected_count bigint,                      -- floor(số giây đã tính của ngày / period_s của catalog)
+  pct_in_range double,                        -- status normal / (normal + warning + critical); null nếu không có status
+  completeness double,                        -- min(count / expected_count, 1)
+  first_event timestamp,
+  last_event timestamp,
+  is_partial boolean,                         -- true: ngày chưa kết thúc lúc tính (số tạm)
+  computed_at timestamp,
   PRIMARY KEY ((greenhouse_id, sensor_type), day, zone_id)
-) WITH CLUSTERING ORDER BY (day DESC, zone_id ASC);
+) WITH CLUSTERING ORDER BY (day DESC, zone_id ASC)
+  AND default_time_to_live = 34560000;        -- 400 ngày
 
 -- 5. Soil Moisture Predictions / ML Forecast (from Batch B3)
 CREATE TABLE IF NOT EXISTS iot.soil_moisture_forecast (

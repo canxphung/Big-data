@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Redis Key Patterns, Data Types, and Semantics for Greenhouse IoT & Big Data",
   "keys": [
     {
@@ -96,17 +96,26 @@
     {
       "pattern": "pipeline:metrics:latest",
       "type": "hash",
-      "description": "Metrics giám sát luồng dữ liệu thời gian thực",
+      "description": "Metrics luồng thời gian thực, cửa sổ trượt window_s giây (A03-07). Tốc độ vào và độ trễ lấy từ Q5 (một query đại diện), không cộng các query cùng đọc iot.sensor.raw.",
       "fields": {
-        "ingest_rate_1m": "float msg/s",
-        "processing_rate_1m": "float msg/s",
-        "p95_latency_ms": "float ms",
-        "spark_lag_events": "integer",
-        "total_ingested": "bigint",
+        "updated_at": "ISO-8601 UTC, lúc ghi hash này",
+        "started_at": "ISO-8601 UTC, lúc ứng dụng Spark khởi động; các bộ đếm total_* tính từ đây",
+        "window_s": "integer, độ dài cửa sổ đo (60)",
+        "ingest_rate_1m": "float msg/s: bản ghi Kafka Q5 nhận trong cửa sổ / thời gian cửa sổ",
+        "processing_rate_1m": "float msg/s: bản ghi Q5 xử lý / tổng thời gian chạy batch trong cửa sổ (năng lực; lớn hơn ingest_rate là theo kịp)",
+        "p50_latency_ms": "float ms: Q5 ghi xong Redis − event_time, trung vị trên bản valid trong cửa sổ; rỗng nếu không có mẫu",
+        "p95_latency_ms": "float ms: như trên, phân vị 95",
+        "p95_ingest_latency_ms": "float ms: ingest_time của bridge − event_time, phân vị 95",
+        "latency_samples": "integer, số mẫu độ trễ trong cửa sổ",
+        "spark_lag_events": "integer: lớn nhất trong các query của maxOffsetsBehindLatest ở batch gần nhất",
+        "total_ingested": "bigint, bản ghi Q5 đã đọc từ started_at",
         "total_valid": "bigint",
         "total_invalid": "bigint",
-        "updated_at": "ISO-8601 UTC"
-      }
+        "queries": "JSON array, mỗi query một object: name, batch_id, last_progress_at, input_rows_1m, input_rate_1m, processing_rate, batch_duration_ms, offsets_behind, watermark, state_rows, dropped_late_1m"
+      },
+      "ttl_policy": "Không có TTL: Spark dừng thì key giữ lần ghi cuối; client coi là cũ khi updated_at quá 30 s",
+      "update_rule": "Ghi đè cả hash mỗi 10 s (HSET nhiều field trong một lệnh)",
+      "writer": "Driver Spark streaming (bigdata/spark/streaming/pipeline_metrics.py); Redis lỗi không làm dừng stream"
     }
   ]
 }

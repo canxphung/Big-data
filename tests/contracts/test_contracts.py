@@ -131,6 +131,22 @@ class StorageContractTest(unittest.TestCase):
         self.assertIn('  source text,', cql)
         self.assertIn(f"zone_id = '{CATALOG['topology']['greenhouse_scope_key']}'", cql)
 
+    def test_daily_stats_columns_match_migrations(self):
+        # Keyspace cũ chỉ có cột mới qua migration: mọi cột thêm sau 1.1.0 phải có ADD IF NOT EXISTS tương ứng.
+        import re
+        cql = (ROOT / 'cql' / 'schema.cql').read_text(encoding='utf-8')
+        body = re.search(r"CREATE TABLE IF NOT EXISTS iot\.sensor_daily_stats \((.*?)PRIMARY KEY", cql, re.S).group(1)
+        columns = {line.strip().split()[0] for line in body.splitlines() if line.strip() and not line.strip().startswith('--')}
+        added = {'first_event', 'last_event', 'is_partial', 'computed_at'}
+        self.assertLessEqual(added, columns)
+        migrations = sorted((ROOT / 'cql' / 'migrations').glob('*.cql'))
+        self.assertTrue(migrations)
+        text = '\n'.join(m.read_text(encoding='utf-8') for m in migrations)
+        for column in added:
+            self.assertRegex(text, rf"ADD IF NOT EXISTS \([^)]*\b{column}\b", column)
+        self.assertNotRegex(text, r"(?i)\bDROP\b|\bTRUNCATE\b")
+        self.assertIn('default_time_to_live = 34560000', cql)
+
     def test_single_cql_copy(self):
         # Nguồn chuẩn duy nhất: không giữ bản chép tay ở bigdata/storage (ADR-0002).
         self.assertEqual(list((ROOT.parents[1] / 'bigdata' / 'storage').rglob('*.cql')), [])
@@ -145,6 +161,8 @@ class StorageContractTest(unittest.TestCase):
         by_pattern = {k['pattern']: k for k in redis_keys['keys']}
         self.assertEqual(by_pattern['gh:{gh}:z:{zone}:actuator:pump:state']['fields']['state'], 'on | off')
         self.assertEqual(by_pattern['gh:{gh}:z:{zone}:pump:control']['fields']['actor'], 'user | schedule | auto')
+        self.assertLessEqual({'updated_at', 'window_s', 'ingest_rate_1m', 'p95_latency_ms', 'spark_lag_events', 'queries'},
+                             set(by_pattern['pipeline:metrics:latest']['fields']))
         latest_fields = set(by_pattern['gh:{gh}:z:{zone}:latest:{sensor_type}']['fields'])
         self.assertEqual(latest_fields, set(by_pattern['gh:{gh}:water_level:latest']['fields']))
 

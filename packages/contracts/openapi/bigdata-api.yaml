@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Greenhouse Big Data Operations API
-  version: 1.4.0
+  version: 1.5.0
   description: Unified Big Data REST API exposed by core-operations and proxied via API Gateway.
 servers:
   - url: /api/v1/core-operations
@@ -459,7 +459,14 @@ paths:
 
   /bigdata/daily-stats:
     get:
-      summary: Thống kê ngày (completeness, p95, min, max, avg)
+      summary: Thống kê theo ngày (batch B1) — số mẫu, completeness, min/avg/max/p95, tỷ lệ trong ngưỡng
+      description: >-
+        Từ iot.sensor_daily_stats, do job batch B1 (Spark, bigdata/spark/batch/daily_stats.py) tính từ
+        iot.sensor_readings, dataset "live" (ADR-0005). `day` là ngày theo giờ địa phương của `timezone`
+        (topology.timezone của catalog). Ngày hôm nay là số tạm (`is_partial = true`) được tính lại định kỳ; ngày đã
+        qua được chốt sau nửa đêm. Mỗi zone của nhà kính có dữ liệu trong ngày đều có một dòng, kể cả zone không gửi
+        gì (count = 0); ngày không có dòng nào nghĩa là cả nhà kính không có dữ liệu hôm đó hoặc job chưa chạy.
+        Mới nhất trước, rồi theo zone. Không phân trang (tối đa 90 ngày).
       operationId: getDailyStats
       parameters:
         - name: gh
@@ -472,11 +479,32 @@ paths:
           required: true
           schema:
             type: string
+        - name: zone
+          in: query
+          required: false
+          description: Lọc một zone; bỏ trống thì trả mọi zone. Bị bỏ qua với cảm biến scope greenhouse.
+          schema:
+            type: string
         - name: days
           in: query
+          description: Số ngày gần nhất, tính cả hôm nay. Bị bỏ qua khi có from/to.
           schema:
             type: integer
             default: 7
+            minimum: 1
+            maximum: 90
+        - name: from
+          in: query
+          description: Ngày đầu (giờ địa phương), dùng cùng `to`
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          description: Ngày cuối, tính cả ngày này; from–to tối đa 90 ngày
+          schema:
+            type: string
+            format: date
       responses:
         '200':
           description: Thống kê ngày
@@ -485,14 +513,102 @@ paths:
               schema:
                 type: object
                 properties:
+                  greenhouse_id:
+                    type: string
+                  sensor_type:
+                    type: string
+                  zone_id:
+                    type: string
+                    nullable: true
+                  unit:
+                    type: string
+                  period_s:
+                    type: integer
+                    description: Chu kỳ gửi theo catalog, dùng để tính expected_count
+                  timezone:
+                    type: string
+                    example: Asia/Ho_Chi_Minh
+                  dataset:
+                    type: string
+                    example: live
+                  from_day:
+                    type: string
+                    format: date
+                  to_day:
+                    type: string
+                    format: date
                   stats:
                     type: array
                     items:
                       type: object
+                      properties:
+                        day:
+                          type: string
+                          format: date
+                        zone_id:
+                          type: string
+                          nullable: true
+                          description: null với cảm biến scope greenhouse
+                        count:
+                          type: integer
+                          description: Số bản valid khác nhau (theo message_id)
+                        expected_count:
+                          type: integer
+                          description: floor(số giây đã tính của ngày / period_s); cả ngày với ngày đã qua
+                        completeness:
+                          type: number
+                          nullable: true
+                          description: min(count / expected_count, 1); null khi expected_count = 0
+                        avg:
+                          type: number
+                          nullable: true
+                        min:
+                          type: number
+                          nullable: true
+                        max:
+                          type: number
+                          nullable: true
+                        p95:
+                          type: number
+                          nullable: true
+                        stddev:
+                          type: number
+                          nullable: true
+                        pct_in_range:
+                          type: number
+                          nullable: true
+                          description: >-
+                            Tỷ lệ bản ghi status normal trên số bản có status normal/warning/critical (theo luật catalog,
+                            kể cả giờ hoạt động); null với cảm biến không có luật tĩnh (water_flow)
+                        first_event:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        last_event:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        is_partial:
+                          type: boolean
+                          description: true khi ngày chưa kết thúc lúc tính
+                        computed_at:
+                          type: string
+                          format: date-time
+        '400':
+          description: Tham số sai (sensor_type lạ, days ngoài [1, 90], from/to thiếu một đầu hoặc quá 90 ngày)
+        '503':
+          description: Cassandra không sẵn sàng
 
   /bigdata/pipeline/metrics:
     get:
-      summary: Metrics hiệu năng toàn pipeline
+      summary: Metrics luồng thời gian thực (Spark streaming), cửa sổ 1 phút
+      description: >-
+        Từ Redis pipeline:metrics:latest, do driver Spark streaming ghi mỗi 10 s (A03-07). Tốc độ vào và độ trễ lấy
+        từ Q5, một query đại diện; không cộng các query cùng đọc iot.sensor.raw. Độ trễ đầu-cuối = lúc Q5 ghi xong
+        Redis − event_time (gồm cả thời gian chờ trigger 5 s); độ trễ ingest = ingest_time của bridge − event_time.
+        `status`: ok khi updated_at trong stale_after_s; stale khi cũ hơn (Spark dừng hoặc treo, số liệu là của lần
+        ghi cuối, không phải hiện tại); unavailable khi chưa có key (mọi số liệu null). Bộ đếm total_* tính từ
+        started_at, về 0 khi Spark khởi động lại.
       operationId: getPipelineMetrics
       responses:
         '200':
@@ -502,17 +618,103 @@ paths:
               schema:
                 type: object
                 properties:
-                  ingest_rate_1m:
-                    type: number
-                  processing_rate_1m:
-                    type: number
-                  p95_latency_ms:
-                    type: number
-                  spark_lag_events:
-                    type: integer
+                  status:
+                    type: string
+                    enum: [ok, stale, unavailable]
                   updated_at:
                     type: string
                     format: date-time
+                    nullable: true
+                  age_s:
+                    type: number
+                    nullable: true
+                  stale_after_s:
+                    type: integer
+                    example: 30
+                  window_s:
+                    type: integer
+                    nullable: true
+                    example: 60
+                  started_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  ingest_rate_1m:
+                    type: number
+                    nullable: true
+                    description: msg/s Q5 nhận từ Kafka trong cửa sổ
+                  processing_rate_1m:
+                    type: number
+                    nullable: true
+                    description: msg/s trên thời gian chạy batch của Q5 (năng lực xử lý)
+                  p50_latency_ms:
+                    type: number
+                    nullable: true
+                  p95_latency_ms:
+                    type: number
+                    nullable: true
+                  p95_ingest_latency_ms:
+                    type: number
+                    nullable: true
+                  latency_samples:
+                    type: integer
+                    nullable: true
+                  spark_lag_events:
+                    type: integer
+                    nullable: true
+                    description: Số bản ghi Kafka chưa đọc, lớn nhất trong các query (batch gần nhất)
+                  total_ingested:
+                    type: integer
+                    nullable: true
+                  total_valid:
+                    type: integer
+                    nullable: true
+                  total_invalid:
+                    type: integer
+                    nullable: true
+                  queries:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          example: q5_serving
+                        batch_id:
+                          type: integer
+                        last_progress_at:
+                          type: string
+                          format: date-time
+                        input_rows_1m:
+                          type: integer
+                        input_rate_1m:
+                          type: number
+                        processing_rate:
+                          type: number
+                          nullable: true
+                          description: processedRowsPerSecond của batch gần nhất có dữ liệu
+                        batch_duration_ms:
+                          type: integer
+                          nullable: true
+                        offsets_behind:
+                          type: integer
+                          nullable: true
+                        watermark:
+                          type: string
+                          format: date-time
+                          nullable: true
+                        state_rows:
+                          type: integer
+                          nullable: true
+                        dropped_late_1m:
+                          type: integer
+                          nullable: true
+                          description: Bản ghi bị bỏ vì tới sau watermark trong cửa sổ (query có watermark)
+                  server_time:
+                    type: string
+                    format: date-time
+        '503':
+          description: Redis không sẵn sàng
 
   /bigdata/zones/{gh}/{zone}/pump:
     get:

@@ -1,7 +1,8 @@
 #!/bin/sh
-# Áp dụng packages/contracts/cql/schema.cql, nguồn chuẩn duy nhất (ADR-0002), vào Cassandra.
-# Idempotent: schema dùng IF NOT EXISTS. Lưu ý IF NOT EXISTS không thêm cột mới vào bảng đã có:
-# đổi cột sau này cần migration trong bigdata/storage/cassandra/. Lỗi thì exit != 0 để compose báo rõ.
+# Áp dụng packages/contracts/cql/schema.cql, nguồn chuẩn duy nhất (ADR-0002), vào Cassandra, rồi các migration
+# packages/contracts/cql/migrations/*.cql theo thứ tự tên. Idempotent: schema dùng IF NOT EXISTS, migration dùng
+# ADD IF NOT EXISTS. IF NOT EXISTS không thêm cột mới vào bảng đã có, nên keyspace cũ cần migration để có cùng
+# trạng thái với schema.cql. Lỗi thì exit != 0 để compose báo rõ.
 set -eu
 
 HOST="${CASSANDRA_HOST:-cassandra}"
@@ -19,5 +20,10 @@ until cqlsh "$HOST" "$PORT" -e "SELECT release_version FROM system.local" >/dev/
 done
 
 cqlsh "$HOST" "$PORT" -f /schema/schema.cql
+for migration in /schema/migrations/*.cql; do
+  [ -e "$migration" ] || continue
+  echo "Migration $(basename "$migration")"
+  cqlsh "$HOST" "$PORT" -f "$migration"
+done
 echo "Keyspace iot:"
 cqlsh "$HOST" "$PORT" -e "SELECT table_name FROM system_schema.tables WHERE keyspace_name = 'iot'"
