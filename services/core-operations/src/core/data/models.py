@@ -4,11 +4,14 @@ Models dữ liệu cho các loại cảm biến và môi trường.
 from typing import Dict, Any, Optional, List, Union
 from datetime import datetime, timezone
 from enum import Enum
+from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field, validator
 from config.sensor_catalog import SENSOR_CATALOG
 
 
 CATALOG_BY_TYPE = {item['sensor_type']: item for item in SENSOR_CATALOG['sensors']}
+# Giờ địa phương của nhà kính cho active_hours_local (catalog topology.timezone, ADR-0002).
+GREENHOUSE_TZ = ZoneInfo(SENSOR_CATALOG['topology']['timezone'])
 
 
 def utc_now() -> datetime:
@@ -43,6 +46,38 @@ class SensorStatus(str, Enum):
     WARNING = "warning"     # Cảnh báo (giá trị gần ngưỡng)
     CRITICAL = "critical"   # Nguy hiểm (giá trị vượt ngưỡng)
     UNKNOWN = "unknown"     # Không xác định
+
+
+def catalog_status(sensor_type, value, timestamp=None, reported=None) -> SensorStatus:
+    """Trạng thái theo status_rule của catalog (quy tắc trong packages/contracts/build_catalog.py).
+
+    critical (cận loại trừ) → warning (ngoài khoảng normal, biên tính là normal) → normal. Cảm biến có
+    `active_hours_local` (ánh sáng) ngoài khung giờ địa phương thì nhận `outside_active_hours`.
+    Quy tắc không phải `static` (water_flow cần trạng thái bơm) giữ trạng thái nguồn báo, nếu không có
+    thì `unknown`. Spark Q5 dùng cùng quy tắc, nên core tính lại vẫn ra cùng kết quả.
+    """
+    key = getattr(sensor_type, 'value', sensor_type)
+    rule = CATALOG_BY_TYPE.get(key, {}).get('status_rule', {})
+    if rule.get('type') != 'static':
+        reported = getattr(reported, 'value', reported)
+        return SensorStatus(reported) if reported in {s.value for s in SensorStatus} else SensorStatus.UNKNOWN
+    if value is None:
+        return SensorStatus.UNKNOWN
+    active = rule.get('active_hours_local')
+    if active and timestamp is not None:
+        local = ensure_utc(timestamp).astimezone(GREENHOUSE_TZ).strftime('%H:%M')
+        if not active['start'] <= local < active['end']:
+            return SensorStatus(rule.get('outside_active_hours') or SensorStatus.NORMAL.value)
+    critical_below, critical_above = rule.get('critical_below'), rule.get('critical_above')
+    normal_min, normal_max = rule.get('normal_min'), rule.get('normal_max')
+    if ((critical_below is not None and value < critical_below)
+            or (critical_above is not None and value > critical_above)):
+        return SensorStatus.CRITICAL
+    if ((normal_min is not None and value < normal_min)
+            or (normal_max is not None and value > normal_max)):
+        return SensorStatus.WARNING
+    return SensorStatus.NORMAL
+
 
 class SensorReading(BaseModel):
     """Model cơ bản cho kết quả đọc từ cảm biến."""
@@ -87,25 +122,7 @@ class CatalogSensorReading(SensorReading):
 
     @validator('status', pre=True, always=True)
     def set_catalog_status(cls, status, values):
-        sensor_type = values.get('sensor_type')
-        key = getattr(sensor_type, 'value', sensor_type)
-        rule = CATALOG_BY_TYPE.get(key, {}).get('status_rule', {})
-        if rule.get('type') != 'static':
-            return status if status in set(SensorStatus) else SensorStatus.UNKNOWN
-        value = values.get('value')
-        if value is None:
-            return SensorStatus.UNKNOWN
-        critical_below = rule.get('critical_below')
-        critical_above = rule.get('critical_above')
-        normal_min = rule.get('normal_min')
-        normal_max = rule.get('normal_max')
-        if ((critical_below is not None and value < critical_below)
-                or (critical_above is not None and value > critical_above)):
-            return SensorStatus.CRITICAL
-        if ((normal_min is not None and value < normal_min)
-                or (normal_max is not None and value > normal_max)):
-            return SensorStatus.WARNING
-        return SensorStatus.NORMAL
+        return catalog_status(values.get('sensor_type'), values.get('value'), values.get('timestamp'), status)
 
 class LightReading(SensorReading):
     """Kết quả đọc từ cảm biến ánh sáng."""
@@ -114,18 +131,8 @@ class LightReading(SensorReading):
     
     @validator('status', pre=True, always=True)
     def set_status(cls, status, values):
-        """Tự động tính trạng thái dựa trên giá trị."""
-        if 'value' not in values:
-            return SensorStatus.UNKNOWN
-            
-        value = values['value']
-        if value < 50:  # Ánh sáng quá thấp
-            return SensorStatus.CRITICAL
-        elif value < 200:  # Ánh sáng thấp
-            return SensorStatus.WARNING
-        elif value > 10000:  # Ánh sáng quá cao
-            return SensorStatus.WARNING
-        return SensorStatus.NORMAL
+        """Trạng thái theo catalog (không chép tay ngưỡng ở đây)."""
+        return catalog_status(values.get('sensor_type'), values.get('value'), values.get('timestamp'), status)
 
 class TemperatureReading(SensorReading):
     """Kết quả đọc từ cảm biến nhiệt độ."""
@@ -134,16 +141,8 @@ class TemperatureReading(SensorReading):
     
     @validator('status', pre=True, always=True)
     def set_status(cls, status, values):
-        """Tự động tính trạng thái dựa trên giá trị."""
-        if 'value' not in values:
-            return SensorStatus.UNKNOWN
-            
-        value = values['value']
-        if value < 10 or value > 40:  # Nguy hiểm (kiểm tra trước cảnh báo)
-            return SensorStatus.CRITICAL
-        elif value < 15 or value > 35:  # Cảnh báo
-            return SensorStatus.WARNING
-        return SensorStatus.NORMAL
+        """Trạng thái theo catalog (không chép tay ngưỡng ở đây)."""
+        return catalog_status(values.get('sensor_type'), values.get('value'), values.get('timestamp'), status)
 
 class HumidityReading(SensorReading):
     """Kết quả đọc từ cảm biến độ ẩm không khí."""
@@ -152,16 +151,8 @@ class HumidityReading(SensorReading):
     
     @validator('status', pre=True, always=True)
     def set_status(cls, status, values):
-        """Tự động tính trạng thái dựa trên giá trị."""
-        if 'value' not in values:
-            return SensorStatus.UNKNOWN
-            
-        value = values['value']
-        if value < 30 or value > 90:  # Nguy hiểm (kiểm tra trước cảnh báo)
-            return SensorStatus.CRITICAL
-        elif value < 40 or value > 80:  # Cảnh báo
-            return SensorStatus.WARNING
-        return SensorStatus.NORMAL
+        """Trạng thái theo catalog (không chép tay ngưỡng ở đây)."""
+        return catalog_status(values.get('sensor_type'), values.get('value'), values.get('timestamp'), status)
 
 class SoilMoistureReading(SensorReading):
     """Kết quả đọc từ cảm biến độ ẩm đất."""
@@ -170,16 +161,8 @@ class SoilMoistureReading(SensorReading):
     
     @validator('status', pre=True, always=True)
     def set_status(cls, status, values):
-        """Tự động tính trạng thái dựa trên giá trị."""
-        if 'value' not in values:
-            return SensorStatus.UNKNOWN
-            
-        value = values['value']
-        if value < 20 or value > 90:  # Nguy hiểm (kiểm tra trước cảnh báo)
-            return SensorStatus.CRITICAL
-        elif value < 30 or value > 80:  # Cảnh báo
-            return SensorStatus.WARNING
-        return SensorStatus.NORMAL
+        """Trạng thái theo catalog (không chép tay ngưỡng ở đây)."""
+        return catalog_status(values.get('sensor_type'), values.get('value'), values.get('timestamp'), status)
 
 class EnvironmentSnapshot(BaseModel):
     """
