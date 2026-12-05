@@ -1,10 +1,11 @@
 {
-  "catalog_version": "1.0.0",
+  "catalog_version": "1.1.0",
   "topology": {
     "greenhouses": 3,
     "zones_per_greenhouse": 4,
     "streams": 111,
-    "greenhouse_scope_key": "_greenhouse"
+    "greenhouse_scope_key": "_greenhouse",
+    "timezone": "Asia/Ho_Chi_Minh"
   },
   "sensors": [
     {

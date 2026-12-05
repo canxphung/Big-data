@@ -21,7 +21,7 @@
     "battery": {"type": "integer"},
     "rssi": {"type": "integer"},
     "fw": {"type": "string"},
-    "source": {"type": "string"}
+    "source": {"enum": ["simulator", "replay", "wokwi", "device"], "description": "Nguồn do thiết bị tự khai; thiếu thì hiểu là device. Khác ingest_channel của envelope."}
   },
   "allOf": [
     {"if": {"properties": {"scope": {"const": "greenhouse"}}}, "then": {"properties": {"zone_id": {"type": "null"}}}},

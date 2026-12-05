@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Redis Key Patterns, Data Types, and Semantics for Greenhouse IoT & Big Data",
   "keys": [
     {
@@ -7,37 +7,40 @@
       "type": "hash",
       "description": "Giá trị mới nhất của 9 cảm biến cấp zone",
       "fields": {
-        "event_time": "ISO-8601 UTC timestamp",
+        "event_time": "ISO-8601 UTC, định dạng cố định yyyy-MM-ddTHH:mm:ss.SSSZ (so sánh chuỗi = so sánh thời gian)",
         "value": "float string",
         "unit": "string",
         "status": "normal | warning | critical | unknown",
         "quality": "valid | invalid",
-        "source": "simulator | device",
-        "message_id": "UUID v4",
+        "source": "simulator | replay | wokwi | device (source của payload; thiếu thì device)",
+        "message_id": "string, ổn định qua retry (sensor_event.v1)",
         "seq": "integer",
         "boot_id": "string",
         "served_at": "ISO-8601 UTC timestamp"
       },
-      "ttl_policy": "max(3 * period_s, 15s) computed by client; key itself is persistent in Redis AOF",
-      "update_rule": "Monotonic: only update if new (event_time > current.event_time) or (event_time == current.event_time and seq > current.seq)"
+      "ttl_policy": "Không có TTL; client coi là cũ sau stale_after_s của catalog = max(3 × period_s, 15 s)",
+      "update_rule": "Monotonic, nguyên tử (Lua): chỉ ghi nếu event_time > current.event_time, hoặc bằng nhau và seq > current.seq",
+      "writer": "Spark Q5 (bigdata/spark), chỉ ghi bản ghi quality=valid"
     },
     {
       "pattern": "gh:{gh}:water_level:latest",
       "type": "hash",
       "description": "Giá trị mới nhất của water_level (scope=greenhouse, dùng chung cả nhà kính)",
       "fields": {
-        "event_time": "ISO-8601 UTC timestamp",
+        "event_time": "ISO-8601 UTC, định dạng cố định yyyy-MM-ddTHH:mm:ss.SSSZ (so sánh chuỗi = so sánh thời gian)",
         "value": "float string",
         "unit": "%",
-        "status": "normal | warning | critical",
+        "status": "normal | warning | critical | unknown",
         "quality": "valid | invalid",
-        "source": "simulator | device",
-        "message_id": "UUID v4",
+        "source": "simulator | replay | wokwi | device (source của payload; thiếu thì device)",
+        "message_id": "string, ổn định qua retry (sensor_event.v1)",
         "seq": "integer",
         "boot_id": "string",
         "served_at": "ISO-8601 UTC timestamp"
       },
-      "ttl_policy": "30s stale threshold"
+      "ttl_policy": "Không có TTL; client coi là cũ sau stale_after_s của catalog (30 s)",
+      "writer": "Spark Q5 (bigdata/spark), chỉ ghi bản ghi quality=valid",
+      "update_rule": "Monotonic, nguyên tử (Lua): chỉ ghi nếu event_time > current.event_time, hoặc bằng nhau và seq > current.seq"
     },
     {
       "pattern": "gh:{gh}:active_zones",
@@ -47,10 +50,10 @@
     {
       "pattern": "gh:{gh}:z:{zone}:actuator:pump:state",
       "type": "hash",
-      "description": "Trạng thái thực tế của bơm (retained từ actuator)",
+      "description": "Trạng thái vật lý của bơm do thiết bị xác nhận (pump_state.v1, retained). Kết quả xử lý lệnh nằm ở cmd:{command_id}.",
       "fields": {
-        "state": "on | off | rejected | expired | failed",
-        "command_id": "UUID or null",
+        "state": "on | off",
+        "command_id": "Lệnh gần nhất làm đổi trạng thái, hoặc rỗng khi bộ điều khiển cục bộ tự bật/tắt",
         "event_time": "ISO-8601 UTC timestamp",
         "boot_id": "string",
         "seq": "integer"
@@ -68,10 +71,10 @@
         "duration_s": "integer",
         "issued_at": "ISO-8601 UTC",
         "expires_at": "ISO-8601 UTC",
-        "status": "pending | applied | rejected | expired | failed",
+        "status": "pending | applied | rejected | expired | failed. pending do core ghi khi tạo lệnh; các giá trị khác theo pump_command_result.v1, trừ failed/no_result do core ghi khi quá expires_at mà không nhận được kết quả",
         "actor": "user | schedule | auto",
         "updated_at": "ISO-8601 UTC",
-        "rejection_reason": "string or empty"
+        "rejection_reason": "Mã reason của pump_command_result.v1 khi rejected/failed, hoặc no_result; rỗng khi applied/expired"
       },
       "ttl_seconds": 86400
     },

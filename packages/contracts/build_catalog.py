@@ -35,9 +35,10 @@ for t,l,u,sc,p,vmin,vmax,nmin,nmax,cb,ca,al in S:
         d['status_rule']={'type':'pump_state_cross_rule','pump_off_leak_above':0.5,
                           'pump_on_no_flow_below':0.5,'pump_on_no_flow_after_s':30}
     sensors.append(d)
-cat = {'catalog_version':'1.0.0',
+# timezone (IANA): giờ địa phương của nhà kính, dùng cho active_hours_local của ánh sáng (ADR-0002).
+cat = {'catalog_version':'1.1.0',
        'topology':{'greenhouses':3,'zones_per_greenhouse':4,'streams':111,
-                   'greenhouse_scope_key':'_greenhouse'},
+                   'greenhouse_scope_key':'_greenhouse','timezone':'Asia/Ho_Chi_Minh'},
        'sensors':sensors}
 out = pathlib.Path(__file__).parent/'sensor_catalog.json'
 out.write_text(json.dumps(cat,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')

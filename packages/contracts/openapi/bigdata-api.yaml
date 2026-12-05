@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Greenhouse Big Data Operations API
-  version: 1.0.0
+  version: 1.1.0
   description: Unified Big Data REST API exposed by core-operations and proxied via API Gateway.
 servers:
   - url: /api/v1/core-operations
@@ -110,7 +110,10 @@ paths:
             type: string
         - name: zone
           in: query
-          required: true
+          required: false
+          description: >-
+            Bắt buộc với cảm biến scope zone. Với cảm biến scope greenhouse (water_level) thì bỏ trống;
+            nếu có truyền thì bị bỏ qua. Response trả zone_id = null cho scope greenhouse.
           schema:
             type: string
         - name: sensor_type
@@ -364,6 +367,12 @@ paths:
                   status:
                     type: string
                     enum: [pending, applied, rejected, expired, failed]
+                  reason:
+                    type: string
+                    nullable: true
+                    description: >-
+                      Mã reason của pump_command_result.v1 khi rejected/failed, hoặc no_result khi quá
+                      expires_at mà thiết bị không phản hồi.
                   updated_at:
                     type: string
                     format: date-time

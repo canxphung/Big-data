@@ -45,6 +45,11 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(status('humidity', 85), 'warning')
         self.assertEqual(status('soil_moisture', 95), 'critical')
 
+    def test_timezone_is_iana(self):
+        from zoneinfo import ZoneInfo
+        ZoneInfo(CATALOG['topology']['timezone'])  # ném lỗi nếu không phải tên IANA hợp lệ
+        self.assertEqual(CATALOG['catalog_version'], '1.1.0')
+
     def test_stale_after(self):
         self.assertEqual(BY_TYPE['water_flow']['stale_after_s'], 15)
         self.assertEqual(BY_TYPE['soil_ph']['stale_after_s'], 180)
@@ -74,6 +79,31 @@ class FixtureTest(unittest.TestCase):
             self.assertEqual(not errors, f['expect'] == 'valid', f['id'])
 
 
+class EnvelopeAndPumpFixtureTest(unittest.TestCase):
+    """raw_envelope.v1 (Kafka record) và ba schema bơm: command, state (chỉ on/off), result."""
+
+    def _check(self, schema_name, fixtures, field):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest('jsonschema not installed')
+        schema = json.loads((ROOT / 'schemas' / schema_name).read_text(encoding='utf-8'))
+        validator = jsonschema.Draft202012Validator(schema)
+        for f in fixtures:
+            errors = list(validator.iter_errors(f[field]))
+            self.assertEqual(not errors, f['expect'] == 'valid', f'{schema_name}: {f["id"]}')
+
+    def test_raw_envelope_fixtures(self):
+        fixtures = json.loads((ROOT / 'fixtures' / 'raw_envelopes.json').read_text(encoding='utf-8'))
+        self._check('raw_envelope.v1.schema.json', fixtures, 'envelope')
+
+    def test_pump_message_fixtures(self):
+        messages = json.loads((ROOT / 'fixtures' / 'pump_messages.json').read_text(encoding='utf-8'))
+        self.assertEqual(set(messages), {'pump_command.v1', 'pump_state.v1', 'pump_command_result.v1'})
+        for schema_id, fixtures in messages.items():
+            self._check(f'{schema_id}.schema.json', fixtures, 'event')
+
+
 class StorageContractTest(unittest.TestCase):
     def test_cql_schema_tables(self):
         cql = (ROOT / 'cql' / 'schema.cql').read_text(encoding='utf-8')
@@ -88,6 +118,12 @@ class StorageContractTest(unittest.TestCase):
             self.assertIn(f'CREATE TABLE IF NOT EXISTS iot.{tbl}', cql, f"Missing table {tbl}")
         # Verify message_id is in sensor_readings PRIMARY KEY for idempotent upsert
         self.assertIn('PRIMARY KEY ((greenhouse_id, zone_id, sensor_type, day), event_time, message_id)', cql)
+        self.assertIn('  source text,', cql)
+        self.assertIn(f"zone_id = '{CATALOG['topology']['greenhouse_scope_key']}'", cql)
+
+    def test_single_cql_copy(self):
+        # Nguồn chuẩn duy nhất: không giữ bản chép tay ở bigdata/storage (ADR-0002).
+        self.assertEqual(list((ROOT.parents[1] / 'bigdata' / 'storage').rglob('*.cql')), [])
 
     def test_redis_keys_contract(self):
         redis_keys = json.loads((ROOT / 'redis_keys.json').read_text(encoding='utf-8'))
@@ -96,6 +132,10 @@ class StorageContractTest(unittest.TestCase):
         self.assertIn('gh:{gh}:water_level:latest', patterns)
         self.assertIn('cmd:{command_id}', patterns)
         self.assertIn('pipeline:metrics:latest', patterns)
+        by_pattern = {k['pattern']: k for k in redis_keys['keys']}
+        self.assertEqual(by_pattern['gh:{gh}:z:{zone}:actuator:pump:state']['fields']['state'], 'on | off')
+        latest_fields = set(by_pattern['gh:{gh}:z:{zone}:latest:{sensor_type}']['fields'])
+        self.assertEqual(latest_fields, set(by_pattern['gh:{gh}:water_level:latest']['fields']))
 
     def test_openapi_contract_endpoints(self):
         api_text = (ROOT / 'openapi' / 'bigdata-api.yaml').read_text(encoding='utf-8')

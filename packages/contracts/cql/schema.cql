@@ -1,10 +1,13 @@
--- Cassandra CQL Schema for Greenhouse IoT & Big Data (v1.0.0)
--- Keyspace: iot
+-- Cassandra CQL Schema for Greenhouse IoT & Big Data (v1.1.0)
+-- Keyspace: iot. Nguồn chuẩn duy nhất; cassandra-init dùng file này (ADR-0002).
+--
+-- Cảm biến scope greenhouse (water_level) dùng zone_id = '_greenhouse' (catalog
+-- topology.greenhouse_scope_key) ở MỌI bảng, vì zone_id nằm trong khóa và Cassandra không nhận null
+-- ở khóa. API đổi lại thành zone_id = null khi trả ra ngoài; '_greenhouse' không lộ khỏi lớp lưu trữ.
 CREATE KEYSPACE IF NOT EXISTS iot
   WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};
 
--- 1. Raw Sensor Readings
--- Note: zone_id is '_greenhouse' for greenhouse-scoped sensors (e.g. water_level)
+-- 1. Raw Sensor Readings (Spark Q2, chỉ quality=valid)
 -- Clustering by (event_time DESC, message_id ASC) guarantees idempotent upsert and millisecond collision handling.
 CREATE TABLE IF NOT EXISTS iot.sensor_readings (
   greenhouse_id text,
@@ -21,6 +24,7 @@ CREATE TABLE IF NOT EXISTS iot.sensor_readings (
   quality text,
   seq bigint,
   boot_id text,
+  source text,                                -- simulator | replay | wokwi | device (payload)
   ingest_time timestamp,
   PRIMARY KEY ((greenhouse_id, zone_id, sensor_type, day), event_time, message_id)
 ) WITH CLUSTERING ORDER BY (event_time DESC, message_id ASC)

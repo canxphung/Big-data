@@ -22,6 +22,7 @@ create iot.sensor.deadletter  1 --config retention.ms=$((14 * DAY_MS))
 create iot.alerts             3 --config retention.ms=$((7 * DAY_MS))
 create iot.actuator.commands  3 --config retention.ms=$((1 * DAY_MS))
 create iot.actuator.state     3 --config cleanup.policy=compact
+create iot.actuator.results   3 --config retention.ms=$((7 * DAY_MS))  # pump_command_result.v1 (ADR-0002)
 create iot.irrigation.events  1 --config retention.ms=$((30 * DAY_MS))
 create iot.sim.ground_truth   1 --config retention.ms=$((30 * DAY_MS))
 
