@@ -97,6 +97,16 @@ class EnvelopeAndPumpFixtureTest(unittest.TestCase):
         fixtures = json.loads((ROOT / 'fixtures' / 'raw_envelopes.json').read_text(encoding='utf-8'))
         self._check('raw_envelope.v1.schema.json', fixtures, 'envelope')
 
+    def test_alert_schema_is_valid(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest('jsonschema not installed')
+        schema = json.loads((ROOT / 'schemas' / 'alert.v1.schema.json').read_text(encoding='utf-8'))
+        jsonschema.Draft202012Validator.check_schema(schema)
+        self.assertEqual(set(schema['properties']['rule']['enum']),
+                         {'threshold', 'out_of_range', 'stuck_sensor', 'device_silent', 'pump_no_flow', 'leak'})
+
     def test_pump_message_fixtures(self):
         messages = json.loads((ROOT / 'fixtures' / 'pump_messages.json').read_text(encoding='utf-8'))
         self.assertEqual(set(messages), {'pump_command.v1', 'pump_state.v1', 'pump_command_result.v1'})
