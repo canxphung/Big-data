@@ -39,6 +39,42 @@ export async function getReadings({ gh, zone, sensorType, from, to, maxPoints = 
   return { unit, items, truncated };
 }
 
+/**
+ * Cửa sổ 1 phút đã chốt (Spark Q3) trong [from, to), mới nhất trước; zone bỏ trống = mọi zone. Đọc hết các trang
+ * (trang có thể ít hơn limit khi lọc zone) tới khi hết hoặc đủ maxPoints. API giới hạn khoảng 31 ngày.
+ */
+export async function getAggregates({ gh, sensorType, zone, from, to, maxPoints = 30000, signal }) {
+  const items = [];
+  let cursor = null;
+  let unit = null;
+  let truncated = false;
+  do {
+    const params = { gh, sensor_type: sensorType, from: from.toISOString(), to: to.toISOString(), limit: 2000 };
+    if (zone) params.zone = zone;
+    if (cursor) params.cursor = cursor;
+    const { data } = await api.get(B.AGGREGATES, { params, signal });
+    unit = data.unit;
+    items.push(...data.items);
+    cursor = data.next_cursor;
+    if (cursor && items.length >= maxPoints) {
+      truncated = true;
+      break;
+    }
+  } while (cursor);
+  return { unit, items, truncated };
+}
+
+/** Một trang cảnh báo (Spark Q4) của một nhà kính; trả { alerts, next_cursor }. */
+export async function getAlerts({ gh, status = 'all', severity, from, to, limit = 100, cursor, signal }) {
+  const params = { gh, status, limit };
+  if (severity) params.severity = severity;
+  if (from) params.from = from.toISOString();
+  if (to) params.to = to.toISOString();
+  if (cursor) params.cursor = cursor;
+  const { data } = await api.get(B.ALERTS, { params, signal });
+  return data;
+}
+
 const newIdempotencyKey = () =>
   (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;

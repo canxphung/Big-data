@@ -1,7 +1,7 @@
 // src/pages/Zones/ZoneCard.jsx
 // Thẻ tóm tắt một zone: online/stale, trạng thái nặng nhất và 4 chỉ số chính.
 import React from 'react';
-import { Wifi, WifiOff } from 'lucide-react';
+import { BellRing, Wifi, WifiOff } from 'lucide-react';
 import { formatValue, statusStyle, worstStatus } from './zoneFormat';
 
 const KEY_SENSORS = [
@@ -11,7 +11,7 @@ const KEY_SENSORS = [
   ['light', 'Ánh sáng'],
 ];
 
-const ZoneCard = ({ zone, latest, selected, onSelect }) => {
+const ZoneCard = ({ zone, latest, alerts, selected, onSelect }) => {
   const readings = latest?.readings || {};
   const worst = worstStatus(readings);
   const style = statusStyle(worst);
@@ -49,8 +49,17 @@ const ZoneCard = ({ zone, latest, selected, onSelect }) => {
           );
         })}
       </dl>
-      <div className={`mt-3 text-xs inline-block rounded-full border px-2 py-0.5 ${online ? style.chip : statusStyle('unknown').chip}`}>
-        {online ? style.label : 'Không có dữ liệu mới'}
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <span className={`text-xs inline-block rounded-full border px-2 py-0.5 ${online ? style.chip : statusStyle('unknown').chip}`}>
+          {online ? style.label : 'Không có dữ liệu mới'}
+        </span>
+        {alerts && (
+          <span title={`${alerts.total} cảnh báo đang mở`}
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium
+              ${alerts.critical ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>
+            <BellRing size={12} /> {alerts.total}
+          </span>
+        )}
       </div>
     </button>
   );

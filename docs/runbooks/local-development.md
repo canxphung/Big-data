@@ -86,6 +86,7 @@ docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consum
 docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify --duration 60
 docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:latest:temperature
 # Dashboard: http://localhost:${WEB_PUBLISH_PORT:-5173}/bigdata (đăng nhập; điều khiển bơm cần role admin/manager)
+#   bảng cảnh báo (đang mở / 24 giờ qua), lịch sử 24 giờ–7 ngày và so sánh zone đọc aggregates 1 phút
 # API đọc Big Data (qua gateway: /api/v1/core-operations/bigdata/..., cần token):
 curl localhost:8001/api/bigdata/zones                       # 12 zone, last_seen, is_stale
 curl localhost:8001/api/bigdata/zones/gh02/z3/latest        # 9 cảm biến zone + water_level nhà kính

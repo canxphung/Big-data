@@ -71,6 +71,8 @@ export const API_ENDPOINTS = {
       PUMP_ACTION: (gh, zone, action) => `/core-operations/bigdata/zones/${gh}/${zone}/pump/${action}`,
       COMMAND: (id) => `/core-operations/bigdata/commands/${id}`,
       READINGS: `/core-operations/bigdata/readings`,
+      AGGREGATES: `/core-operations/bigdata/aggregates`,
+      ALERTS: `/core-operations/bigdata/alerts`,
     },
     // Health & Version
     HEALTH: `/core-operations/health`,

@@ -1,17 +1,19 @@
 // src/pages/Zones/HistoryChart.jsx
-// Lịch sử một cảm biến từ Cassandra (/bigdata/readings, Spark Q2): đọc hết các trang, giảm mẫu, vẽ
-// đường trung bình kèm dải min–max và khoảng "bình thường" theo catalog.
+// Lịch sử một cảm biến của zone: 1–6 giờ từ điểm đo thô (/bigdata/readings, Spark Q2), 24 giờ–7 ngày từ cửa sổ 1 phút
+// đã chốt (/bigdata/aggregates, Spark Q3) để không kéo hàng chục nghìn điểm thô về trình duyệt. Vẽ đường trung bình
+// kèm dải min–max và khoảng "bình thường" theo catalog.
 import React, { useCallback, useMemo, useState } from 'react';
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { usePolling } from '../../hooks/usePolling';
-import { errorMessage, getReadings } from '../../utils/bigdataService';
-import { downsample, formatValue, timeFormatter } from './zoneFormat';
+import { errorMessage, getAggregates, getReadings } from '../../utils/bigdataService';
+import { bucketizeAggregates, downsample, formatValue, timeFormatter } from './zoneFormat';
 
 const RANGES = [
-  { key: '1h', label: '1 giờ', ms: 3600e3 },
-  { key: '6h', label: '6 giờ', ms: 6 * 3600e3 },
-  { key: '24h', label: '24 giờ', ms: 24 * 3600e3 },
+  { key: '1h', label: '1 giờ', ms: 3600e3, source: 'raw' },
+  { key: '6h', label: '6 giờ', ms: 6 * 3600e3, source: 'raw' },
+  { key: '24h', label: '24 giờ', ms: 24 * 3600e3, source: 'agg' },
+  { key: '7d', label: '7 ngày', ms: 7 * 24 * 3600e3, source: 'agg' },
 ];
 
 const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
@@ -20,11 +22,17 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
 
   const fetcher = useCallback((signal) => {
     const to = new Date();
-    return getReadings({ gh, zone, sensorType, from: new Date(to.getTime() - range.ms), to, signal });
-  }, [gh, zone, sensorType, range.ms]);
+    const from = new Date(to.getTime() - range.ms);
+    return range.source === 'raw'
+      ? getReadings({ gh, zone, sensorType, from, to, signal })
+      : getAggregates({ gh, zone, sensorType, from, to, signal });
+  }, [gh, zone, sensorType, range.ms, range.source]);
   const { data, error, loading, refresh } = usePolling(fetcher, 60000, [gh, zone, sensorType, rangeKey]);
 
-  const points = useMemo(() => (data && data.items.length ? downsample(data.items) : []), [data]);
+  const points = useMemo(() => {
+    if (!data || !data.items.length) return [];
+    return range.source === 'raw' ? downsample(data.items) : bucketizeAggregates(data.items);
+  }, [data, range.source]);
   const formatTick = useMemo(() => timeFormatter(timeZone, range.ms > 6 * 3600e3), [timeZone, range.ms]);
   const formatFull = useMemo(() => timeFormatter(timeZone), [timeZone]);
   const rule = definition?.status_rule?.type === 'static' ? definition.status_rule : null;
@@ -36,7 +44,8 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
         <h3 className="font-semibold text-gray-700">
           Lịch sử: {definition?.label || sensorType}
           <span className="ml-2 text-xs font-normal text-gray-400">
-            {data ? `${data.items.length.toLocaleString('vi-VN')} điểm${data.truncated ? ' (đã cắt bớt)' : ''}` : ''}
+            {data ? `${data.items.length.toLocaleString('vi-VN')} ${range.source === 'raw' ? 'điểm' : 'cửa sổ 1 phút'}`
+              + (data.truncated ? ' (đã cắt bớt)' : '') : ''}
           </span>
         </h3>
         <div className="flex items-center gap-1">
@@ -91,12 +100,11 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
           </ResponsiveContainer>
         )}
       </div>
-      {rule && (
-        <p className="mt-2 text-[11px] text-gray-400">
-          Vùng xanh: khoảng bình thường theo catalog ({rule.normal_min ?? '−∞'} – {rule.normal_max ?? '+∞'} {definition.unit}).
-          {data && error ? ` Lần tải gần nhất lỗi: ${errorMessage(error)}` : ''}
-        </p>
-      )}
+      <p className="mt-2 text-[11px] text-gray-400">
+        {range.source === 'raw' ? 'Nguồn: điểm đo thô.' : 'Nguồn: tổng hợp 1 phút đã chốt (trễ khoảng 3 phút).'}
+        {rule ? ` Vùng xanh: khoảng bình thường theo catalog (${rule.normal_min ?? '−∞'} – ${rule.normal_max ?? '+∞'} ${definition.unit}).` : ''}
+        {data && error ? ` Lần tải gần nhất lỗi: ${errorMessage(error)}` : ''}
+      </p>
     </div>
   );
 };

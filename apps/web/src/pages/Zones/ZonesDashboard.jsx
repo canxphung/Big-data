@@ -1,20 +1,24 @@
 // src/pages/Zones/ZonesDashboard.jsx
 // Trang /bigdata — giám sát 12 zone từ pipeline Big Data: lưới zone (Redis, Spark Q5) cập nhật mỗi 5 giây, chi tiết zone
-// đang chọn (10 cảm biến, bơm, lịch sử từ Cassandra/Spark Q2). Danh sách zone lấy từ API, không ghi cứng.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Droplets, LayoutGrid, RefreshCw } from 'lucide-react';
+// đang chọn (10 cảm biến, bơm, lịch sử thô/aggregate, so sánh zone), bảng cảnh báo (Spark Q4) cập nhật mỗi 15 giây.
+// Danh sách zone lấy từ API, không ghi cứng.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, BellRing, Droplets, LayoutGrid, RefreshCw } from 'lucide-react';
 import Sidebar from '../../components/Sidebar';
 import Header from '../../components/Header';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePolling } from '../../hooks/usePolling';
-import { errorMessage, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
+import { errorMessage, getAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
 import ZoneCard from './ZoneCard';
 import SensorTile from './SensorTile';
 import HistoryChart from './HistoryChart';
 import PumpControl from './PumpControl';
+import AlertsPanel from './AlertsPanel';
+import ZoneComparisonChart from './ZoneComparisonChart';
 import { formatValue, statusStyle, timeFormatter } from './zoneFormat';
 
 const REFRESH_MS = 5000; // bằng trigger của Spark Q5
+const ALERTS_REFRESH_MS = 15000;
 
 async function fetchOverview(signal) {
   const zonesResponse = await getZones(signal);
@@ -30,6 +34,14 @@ async function fetchOverview(signal) {
   return { zones: zonesResponse, latest, failed };
 }
 
+/** Cảnh báo đang mở (bắt đầu trong 7 ngày qua) của mọi nhà kính, mới nhất trước. */
+async function fetchActiveAlerts(greenhouseIds, signal) {
+  const pages = await Promise.all(greenhouseIds.map((gh) =>
+    getAlerts({ gh, status: 'active', limit: 500, signal }).then((page) => ({ gh, page }))));
+  return pages.flatMap(({ gh, page }) => page.alerts.map((a) => ({ ...a, greenhouse_id: gh })))
+    .sort((a, b) => (a.started_at < b.started_at ? 1 : -1));
+}
+
 const ZonesDashboard = () => {
   const { hasRole } = useAuth();
   const canControl = hasRole('admin') || hasRole('manager');
@@ -42,6 +54,28 @@ const ZonesDashboard = () => {
   const sensors = useMemo(
     () => Object.fromEntries((catalog?.sensors || []).map((s) => [s.sensor_type, s])), [catalog]);
   const greenhouses = useMemo(() => data?.zones?.greenhouses || [], [data]);
+  const greenhouseIds = useMemo(() => greenhouses.map((g) => g.greenhouse_id), [greenhouses]);
+  const ghKey = greenhouseIds.join(',');
+  const fetchAlerts = useCallback(
+    (signal) => (greenhouseIds.length ? fetchActiveAlerts(greenhouseIds, signal) : Promise.resolve([])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ghKey]);
+  const { data: activeAlerts, error: alertsError } = usePolling(fetchAlerts, ALERTS_REFRESH_MS, [ghKey]);
+  const alertCounts = useMemo(() => {
+    const counts = {};
+    for (const a of activeAlerts || []) {
+      const key = a.zone_id ? `${a.greenhouse_id}/${a.zone_id}` : a.greenhouse_id;
+      counts[key] = counts[key] || { total: 0, critical: 0 };
+      counts[key].total += 1;
+      if (a.severity === 'critical') counts[key].critical += 1;
+    }
+    return counts;
+  }, [activeAlerts]);
+  const detailRef = useRef(null);
+  const selectZone = useCallback((gh, zone) => {
+    setSelected({ gh, zone });
+    detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
 
   useEffect(() => {
     if (!selected && greenhouses.length && greenhouses[0].zones.length) {
@@ -108,7 +142,9 @@ const ZonesDashboard = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
                 ['Zone trực tuyến', `${summary.online}/${summary.total}`, summary.online === summary.total ? 'text-emerald-600' : 'text-amber-600'],
-                ['Nhà kính', greenhouses.length, 'text-gray-800'],
+                ['Cảnh báo đang mở', activeAlerts ? activeAlerts.length : '…',
+                  activeAlerts?.some((a) => a.severity === 'critical') ? 'text-red-600'
+                    : activeAlerts?.length ? 'text-amber-600' : 'text-gray-800'],
                 ['Cảm biến cảnh báo', summary.warning, summary.warning ? 'text-amber-600' : 'text-gray-800'],
                 ['Cảm biến nguy hiểm', summary.critical, summary.critical ? 'text-red-600' : 'text-gray-800'],
               ].map(([label, value, tone]) => (
@@ -118,6 +154,11 @@ const ZonesDashboard = () => {
                 </div>
               ))}
             </div>
+          )}
+
+          {data && greenhouses.length > 0 && (
+            <AlertsPanel activeAlerts={activeAlerts} activeError={alertsError} greenhouseIds={greenhouseIds}
+              sensors={sensors} timeZone={timeZone} onSelectZone={selectZone} />
           )}
 
           {loading && !data ? (
@@ -135,7 +176,15 @@ const ZonesDashboard = () => {
               return (
                 <section key={g.greenhouse_id}>
                   <div className="flex items-center justify-between mb-2">
-                    <h2 className="text-lg font-semibold text-gray-700">Nhà kính {g.greenhouse_id}</h2>
+                    <h2 className="text-lg font-semibold text-gray-700 flex items-center gap-2">
+                      Nhà kính {g.greenhouse_id}
+                      {alertCounts[g.greenhouse_id] && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-normal text-amber-700"
+                          title="Cảnh báo cấp nhà kính (bồn nước) đang mở">
+                          <BellRing size={12} /> {alertCounts[g.greenhouse_id].total}
+                        </span>
+                      )}
+                    </h2>
                     {tank && (
                       <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs
                         ${tank.is_stale ? statusStyle('unknown').chip : statusStyle(tank.status).chip}`}>
@@ -146,6 +195,7 @@ const ZonesDashboard = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                     {g.zones.map((z) => (
                       <ZoneCard key={z.zone_id} zone={z} latest={data.latest[`${g.greenhouse_id}/${z.zone_id}`]}
+                        alerts={alertCounts[`${g.greenhouse_id}/${z.zone_id}`]}
                         selected={selected?.gh === g.greenhouse_id && selected?.zone === z.zone_id}
                         onSelect={() => setSelected({ gh: g.greenhouse_id, zone: z.zone_id })} />
                     ))}
@@ -156,7 +206,7 @@ const ZonesDashboard = () => {
           )}
 
           {selected && data && (
-            <section className="space-y-3">
+            <section className="space-y-3 scroll-mt-4" ref={detailRef}>
               <h2 className="text-lg font-semibold text-gray-700">
                 Chi tiết {selected.gh} / {selected.zone}
                 <span className="ml-2 text-xs font-normal text-gray-400">bấm vào một cảm biến để xem lịch sử</span>
@@ -175,6 +225,8 @@ const ZonesDashboard = () => {
                 </div>
                 <PumpControl gh={selected.gh} zone={selected.zone} canControl={canControl} timeZone={timeZone} />
               </div>
+              <ZoneComparisonChart gh={selected.gh} sensorType={sensorType} definition={sensors[sensorType]}
+                timeZone={timeZone} />
             </section>
           )}
         </main>

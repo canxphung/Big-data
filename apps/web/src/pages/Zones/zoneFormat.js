@@ -50,7 +50,7 @@ export function timeFormatter(timeZone, withDate = false) {
  * Chèn điểm rỗng vào chỗ mất dữ liệu (khoảng cách > 10 lần khoảng cách trung vị) để biểu đồ đứt nét ở đó,
  * thay vì nối thẳng như thể có dữ liệu.
  */
-function breakGaps(points) {
+export function breakGaps(points) {
   if (points.length < 3) return points;
   const deltas = points.slice(1).map((p, i) => p.t - points[i].t).sort((a, b) => a - b);
   const limit = 10 * deltas[Math.floor(deltas.length / 2)];
@@ -86,3 +86,34 @@ export function downsample(items, buckets = 600) {
   }
   return breakGaps([...groups.values()].map((g) => ({ t: g.t, avg: g.sum / g.n, min: g.min, max: g.max })));
 }
+
+/**
+ * Cửa sổ 1 phút từ /aggregates (mới nhất trước) → điểm biểu đồ (cũ trước). Nhiều hơn `buckets` cửa sổ thì gộp theo
+ * khoảng thời gian đều: trung bình có trọng số theo count, min của min, max của max. Có điểm rỗng ở chỗ mất dữ liệu.
+ */
+export function bucketizeAggregates(items, buckets = 600) {
+  const points = items.map((w) => ({ t: Date.parse(w.window_start) + 30000, avg: w.avg, min: w.min, max: w.max,
+    n: w.count || 1 })).reverse();
+  if (points.length <= buckets) return breakGaps(points.map(({ t, avg, min, max }) => ({ t, avg, min, max })));
+  const start = points[0].t;
+  const width = (points[points.length - 1].t - start) / buckets || 1;
+  const groups = new Map();
+  for (const p of points) {
+    const index = Math.min(buckets - 1, Math.floor((p.t - start) / width));
+    const g = groups.get(index) || { sum: 0, n: 0, min: Infinity, max: -Infinity, t: start + (index + 0.5) * width };
+    g.sum += p.avg * p.n;
+    g.n += p.n;
+    g.min = Math.min(g.min, p.min);
+    g.max = Math.max(g.max, p.max);
+    groups.set(index, g);
+  }
+  return breakGaps([...groups.values()].map((g) => ({ t: g.t, avg: g.sum / g.n, min: g.min, max: g.max })));
+}
+
+export const RULE_LABEL = {
+  threshold: 'Vượt ngưỡng', out_of_range: 'Ngoài khoảng hợp lệ', stuck_sensor: 'Cảm biến đứng giá trị',
+  device_silent: 'Mất tín hiệu', pump_no_flow: 'Bơm chạy không có nước', leak: 'Nghi rò rỉ',
+};
+
+// Màu phân biệt từng zone trên biểu đồ so sánh (đủ tương phản trên nền trắng).
+export const ZONE_COLORS = ['#4f46e5', '#0891b2', '#d97706', '#db2777', '#16a34a', '#7c3aed', '#dc2626', '#475569'];
