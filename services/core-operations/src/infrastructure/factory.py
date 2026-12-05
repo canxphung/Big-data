@@ -9,6 +9,7 @@ from .database import RedisClient, FirebaseClient
 from .database.redis_document_store import RedisDocumentStore
 from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.actuator_feedback import ActuatorFeedback, FeedbackRunner
+from src.adapters.bigdata.cassandra_daily_stats import CassandraDailyStatsRepository
 from src.adapters.bigdata.cassandra_history import CassandraAggregatesRepository, CassandraAlertsRepository
 from src.adapters.bigdata.cassandra_readings import CassandraReadingsRepository
 from src.adapters.bigdata.pump_commands import PumpCommandService, producer_config
@@ -229,6 +230,15 @@ class ServiceFactory:
                 greenhouse_scope_key=SENSOR_CATALOG['topology']['greenhouse_scope_key'],
                 keyspace=os.getenv("CASSANDRA_KEYSPACE", "iot"))
         return self.services['alerts_repository']
+
+    def create_daily_stats_repository(self) -> CassandraDailyStatsRepository:
+        """Thống kê ngày (batch B1). Session Cassandra tạo lúc truy vấn đầu tiên."""
+        if 'daily_stats_repository' not in self.services:
+            self.services['daily_stats_repository'] = CassandraDailyStatsRepository(
+                self.create_cassandra_session, self._greenhouse_scope_sensors(),
+                greenhouse_scope_key=SENSOR_CATALOG['topology']['greenhouse_scope_key'],
+                keyspace=os.getenv("CASSANDRA_KEYSPACE", "iot"))
+        return self.services['daily_stats_repository']
 
     def create_time_series_repository(self) -> TimeSeriesRepository:
         if 'time_series_repository' not in self.services:

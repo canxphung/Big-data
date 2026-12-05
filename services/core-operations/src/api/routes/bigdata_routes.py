@@ -1,23 +1,28 @@
 """API Big Data (packages/contracts/openapi/bigdata-api.yaml, ADR-0002, ADR-0003).
 
 Đọc: catalog, danh sách zone (Redis), giá trị mới nhất mỗi zone (Redis, Spark Q5), lịch sử (Cassandra,
-Spark Q2). Điều khiển bơm:
+Spark Q2), aggregate 1 phút (Q3), cảnh báo (Q4), thống kê ngày (batch B1, ADR-0005), metrics pipeline (Redis,
+driver Spark). Điều khiển bơm:
 
 POST trả 202 khi lệnh đã vào hàng đợi Kafka; trạng thái thật (`applied`, `rejected`, `expired`,
 `failed`) xem ở GET /commands/{command_id}, cập nhật theo phản hồi của thiết bị. Lệnh qua API là
 thao tác thủ công (`actor = user`, ưu tiên cao nhất). `Idempotency-Key` cho phép gửi lại an toàn.
 Qua gateway, POST cần role trong CORE_WRITE_ROLES.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from redis import RedisError
 
 from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.actuator_feedback import pump_state_key
+from src.adapters.bigdata.cassandra_daily_stats import MAX_DAYS
 from src.adapters.bigdata.cassandra_readings import MAX_PAGE_LIMIT
+from src.adapters.bigdata.pipeline_metrics_reader import read_pipeline_metrics
 from src.adapters.bigdata.pump_commands import (GREENHOUSE_ID_RE, MAX_DURATION_S, ZONE_ID_RE, PumpCommandConflict,
                                                 PumpCommandError)
 from src.adapters.bigdata.redis_latest_repository import latest_key
@@ -30,6 +35,7 @@ SENSORS = {s["sensor_type"]: s for s in SENSOR_CATALOG["sensors"]}
 ZONE_SENSORS = [name for name, s in SENSORS.items() if s["scope"] == "zone"]
 # Zone coi là stale khi không cảm biến nào gửi trong ngưỡng nhỏ nhất của catalog (cảm biến nhanh nhất).
 ZONE_STALE_AFTER_S = min(SENSORS[name]["stale_after_s"] for name in ZONE_SENSORS)
+LOCAL_TZ = SENSOR_CATALOG["topology"]["timezone"]
 
 
 def _iso(moment: Optional[datetime]) -> Optional[str]:
@@ -173,6 +179,45 @@ def alerts(gh: str, start: Optional[datetime] = Query(None, alias="from"), end: 
     except DependencyUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {"greenhouse_id": gh, "from": _iso(start), "to": _iso(end), "alerts": items, "next_cursor": next_cursor}
+
+
+@router.get("/daily-stats")
+def daily_stats(gh: str, sensor_type: str, zone: Optional[str] = None, days: int = Query(7, ge=1, le=MAX_DAYS),
+                from_day: Optional[date] = Query(None, alias="from"), to_day: Optional[date] = Query(None, alias="to")):
+    """Thống kê ngày (batch B1) theo ngày địa phương: `days` ngày gần nhất tính cả hôm nay, hoặc [from, to]."""
+    _check_ids(gh, zone)
+    definition = SENSORS.get(sensor_type)
+    if definition is None:
+        raise HTTPException(status_code=400, detail=f"sensor_type phải là một trong {', '.join(SENSORS)}")
+    if (from_day is None) != (to_day is None):
+        raise HTTPException(status_code=400, detail="from và to phải đi cùng nhau")
+    if from_day is None:
+        to_day = datetime.now(ZoneInfo(LOCAL_TZ)).date()
+        from_day = to_day - timedelta(days=days - 1)
+    greenhouse_scope = definition["scope"] == "greenhouse"
+    try:
+        stats = get_service_factory().create_daily_stats_repository().query(
+            gh, sensor_type, from_day, to_day, None if greenhouse_scope else zone)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except DependencyUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"greenhouse_id": gh, "sensor_type": sensor_type, "zone_id": None if greenhouse_scope else zone,
+            "unit": definition["unit"], "period_s": definition["period_s"], "timezone": LOCAL_TZ, "dataset": "live",
+            "from_day": from_day.isoformat(), "to_day": to_day.isoformat(), "stats": stats}
+
+
+@router.get("/pipeline/metrics")
+def pipeline_metrics():
+    """Metrics cửa sổ 1 phút do driver Spark ghi vào Redis; `status` stale khi lần ghi cuối quá 30 s."""
+    try:
+        redis = get_service_factory().create_redis_client().redis
+        now = datetime.now(timezone.utc)
+        body = read_pipeline_metrics(redis, now)
+    except (DependencyUnavailable, RedisError) as exc:
+        raise HTTPException(status_code=503, detail=f"Redis không sẵn sàng: {exc}")
+    body["server_time"] = _iso(now)
+    return body
 
 
 DEFAULT_DURATION_S = 60  # OpenAPI: duration_s default 60
