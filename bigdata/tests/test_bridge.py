@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "bigdata" / "ingestion"))
 from mqtt_bridge import envelope as env  # noqa: E402
 from mqtt_bridge.acks import AckTracker  # noqa: E402
 from mqtt_bridge.config import BridgeConfig, from_env, load_greenhouse_scope_key  # noqa: E402
+from mqtt_bridge.downlink import DownlinkBridge, command_topic  # noqa: E402
 from mqtt_bridge.metrics import Metrics, render_prometheus  # noqa: E402
 from mqtt_bridge.uplink import UplinkBridge  # noqa: E402
 
@@ -300,6 +301,115 @@ class UplinkBridgeTest(unittest.TestCase):
         self.assertIn("bridge_pending_messages 1", text)
 
 
+class FakeMessage:
+    def __init__(self, value, offset):
+        self._value, self._offset = value, offset
+
+    def value(self):
+        return self._value
+
+    def error(self):
+        return None
+
+    def topic(self):
+        return "iot.actuator.commands"
+
+    def partition(self):
+        return 0
+
+    def offset(self):
+        return self._offset
+
+
+class FakeConsumer:
+    def __init__(self, values):
+        self.queue = [FakeMessage(v, i) for i, v in enumerate(values)]
+        self.committed = []
+
+    def poll(self, _timeout):
+        return self.queue.pop(0) if self.queue else None
+
+    def commit(self, message, asynchronous):
+        self.committed.append(message.offset())
+
+
+class FakeInfo:
+    def __init__(self):
+        self.done = False
+
+    def is_published(self):
+        return self.done
+
+
+def pump_command(**over):
+    cmd = {"command_id": "c-1", "greenhouse_id": "gh01", "zone_id": "z1", "action": "on", "duration_s": 60,
+           "issued_at": "2026-12-03T01:00:00Z", "expires_at": "2026-12-03T01:05:00Z", "actor": "user",
+           "correlation_id": "corr"}
+    cmd.update(over)
+    return json.dumps(cmd).encode()
+
+
+class DownlinkTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        self.connected = True
+        self.sent = []
+
+    def make(self, values):
+        self.consumer = FakeConsumer(values)
+
+        def publish(topic, payload):
+            info = FakeInfo()
+            self.sent.append((topic, payload, info))
+            return info
+
+        self.downlink = DownlinkBridge(self.consumer, publish, lambda: self.connected, monotonic=lambda: self.now)
+        return self.downlink
+
+    def test_command_topic_rejects_bad_ids(self):
+        self.assertEqual(command_topic(pump_command()), "greenhouse/gh01/z1/cmd/pump")
+        for bad in (pump_command(zone_id="+"), pump_command(greenhouse_id="gh01/z1/#"), pump_command(zone_id=None),
+                    pump_command(command_id=""), b"[1]", b"{not json", None):
+            self.assertIsNone(command_topic(bad), bad)
+
+    def test_commits_only_after_puback(self):
+        d = self.make([pump_command(), pump_command(command_id="c-2")])
+        d.step()
+        d.step()
+        self.assertEqual([(t, json.loads(p)["command_id"]) for t, p, _ in self.sent], [("greenhouse/gh01/z1/cmd/pump", "c-1")])
+        self.assertEqual(self.consumer.committed, [])  # chưa có PUBACK
+        d.step()
+        self.assertEqual(len(self.sent), 1)  # lệnh sau chờ lệnh trước: giữ thứ tự
+        self.sent[0][2].done = True
+        d.step()
+        self.assertEqual((self.consumer.committed, d.forwarded), ([0], 1))
+        d.step()
+        d.step()
+        self.assertEqual(json.loads(self.sent[1][1])["command_id"], "c-2")
+
+    def test_waits_while_mqtt_disconnected_and_republishes_without_puback(self):
+        d = self.make([pump_command()])
+        self.connected = False
+        d.step()
+        d.step()
+        self.assertEqual(self.sent, [])
+        self.connected = True
+        d.step()
+        self.now = 20.0  # quá republish_after_s mà chưa PUBACK
+        d.step()
+        d.step()
+        self.assertEqual((len(self.sent), d.republished, self.consumer.committed), (2, 1, []))
+        self.sent[1][2].done = True
+        d.step()
+        self.assertEqual(self.consumer.committed, [0])
+
+    def test_invalid_command_is_skipped_and_committed(self):
+        d = self.make([b"{broken", pump_command(zone_id="#")])
+        d.step()
+        d.step()
+        self.assertEqual((self.sent, self.consumer.committed, d.invalid), ([], [0, 1], 2))
+
+
 class ConfigTest(unittest.TestCase):
     def test_producer_never_drops_and_is_idempotent(self):
         conf = BridgeConfig(greenhouse_scope_key=SCOPE_KEY).producer_config()
@@ -325,6 +435,15 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual((off.subscriptions, off.kafka_topic_for(STATE_TOPIC)), (["greenhouse/+/+/sensor/+"], "iot.sensor.raw"))
         shared = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_SHARE_GROUP": "b"})
         self.assertTrue(all(f.startswith("$share/b/") for f in shared.subscriptions))
+
+    def test_downlink_consumer_never_auto_commits(self):
+        cfg = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "KAFKA_SASL_MECHANISM": "PLAIN",
+                        "KAFKA_SASL_PASSWORD": "pw"})
+        conf = cfg.consumer_config()
+        self.assertEqual((conf["enable.auto.commit"], conf["auto.offset.reset"], conf["group.id"]),
+                         (False, "latest", "bridge-downlink"))
+        self.assertEqual(conf["sasl.password"], "pw")
+        self.assertFalse(from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_DOWNLINK": "0"}).downlink)
 
     def test_ingest_channel_is_validated(self):
         self.assertEqual(from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH)}).ingest_channel, "mqtt")

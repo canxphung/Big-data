@@ -54,6 +54,10 @@ class BridgeConfig:
     actuator_result_topic: str = "greenhouse/+/+/actuator/pump/result"
     kafka_state_topic: str = "iot.actuator.state"
     kafka_result_topic: str = "iot.actuator.results"
+    # Downlink lệnh bơm Kafka → MQTT; tắt bằng BRIDGE_DOWNLINK=false.
+    downlink: bool = True
+    kafka_command_topic: str = "iot.actuator.commands"
+    downlink_group: str = "bridge-downlink"
     kafka_security_protocol: str = ""
     kafka_sasl_mechanism: str = ""
     kafka_sasl_username: str = ""
@@ -86,6 +90,20 @@ class BridgeConfig:
         if self.actuator_uplink:
             topics += [self.kafka_state_topic, self.kafka_result_topic]
         return topics
+
+    def consumer_config(self) -> Dict[str, object]:
+        """Consumer downlink: tự commit sau PUBACK; group mới bắt đầu từ lệnh mới nhất, không phát lại lệnh cũ."""
+        conf: Dict[str, object] = {
+            "bootstrap.servers": self.kafka_bootstrap,
+            "group.id": self.downlink_group,
+            "client.id": f"{self.client_id}-downlink",
+            "enable.auto.commit": False,
+            "auto.offset.reset": "latest",
+        }
+        for key in ("security.protocol", "sasl.mechanism", "sasl.username", "sasl.password"):
+            if key in self.producer_config():
+                conf[key] = self.producer_config()[key]
+        return conf
 
     def kafka_topic_for(self, mqtt_topic: str) -> str:
         if self.actuator_uplink and mqtt_topic.endswith("/actuator/pump/state"):
@@ -151,6 +169,9 @@ def from_env(env: Mapping[str, str] = os.environ) -> BridgeConfig:
         actuator_uplink=_bool(env.get("BRIDGE_ACTUATOR_UPLINK"), True),
         kafka_state_topic=get("BRIDGE_KAFKA_STATE_TOPIC", "iot.actuator.state"),
         kafka_result_topic=get("BRIDGE_KAFKA_RESULT_TOPIC", "iot.actuator.results"),
+        downlink=_bool(env.get("BRIDGE_DOWNLINK"), True),
+        kafka_command_topic=get("BRIDGE_KAFKA_COMMAND_TOPIC", "iot.actuator.commands"),
+        downlink_group=get("BRIDGE_DOWNLINK_GROUP", "bridge-downlink"),
         kafka_security_protocol=get("KAFKA_SECURITY_PROTOCOL"),
         kafka_sasl_mechanism=get("KAFKA_SASL_MECHANISM"),
         kafka_sasl_username=get("KAFKA_SASL_USERNAME"),

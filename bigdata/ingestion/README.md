@@ -40,6 +40,8 @@ phục hồi được. Trong cả hai trường hợp nó không ACK tin nào ch
 | `BRIDGE_KAFKA_TOPIC` | `iot.sensor.raw` | Topic đích của bản tin cảm biến |
 | `BRIDGE_ACTUATOR_UPLINK` | `true` | Subscribe thêm `greenhouse/+/+/actuator/pump/{state,result}` (QoS 1) |
 | `BRIDGE_KAFKA_STATE_TOPIC`, `BRIDGE_KAFKA_RESULT_TOPIC` | `iot.actuator.state`, `iot.actuator.results` | Topic đích của state/result |
+| `BRIDGE_DOWNLINK` | `true` | Chuyển lệnh bơm Kafka → MQTT |
+| `BRIDGE_KAFKA_COMMAND_TOPIC`, `BRIDGE_DOWNLINK_GROUP` | `iot.actuator.commands`, `bridge-downlink` | Nguồn lệnh và consumer group |
 | `KAFKA_SECURITY_PROTOCOL` / `KAFKA_SASL_*` | trống | Cho Kafka cloud (`SASL_SSL`, `PLAIN`, user, password) |
 | `BRIDGE_SOURCE` | `mqtt` | Giá trị `ingest_channel` trong envelope (`mqtt`, `replay`, `backfill`) |
 | `BRIDGE_MAX_PAYLOAD_BYTES` | `65536` | Lớn hơn thì chỉ giữ 1 KiB đầu + sha256 |
@@ -92,6 +94,20 @@ topic/partition/offset. Hàm `mqtt_bridge.envelope.decode_payload` trả lại �
 
 Lý do dùng chuỗi `payload` thay vì nhúng object JSON: giữ nguyên từng byte (thứ tự key, khoảng
 trắng, `41.30`), và JSON hỏng vẫn đi được cùng một đường.
+
+## Downlink lệnh bơm
+
+Core ghi `pump_command.v1` nguyên văn (không envelope) vào `iot.actuator.commands`, key `{gh}-{zone}`.
+Bridge publish lên `greenhouse/{gh}/{zone}/cmd/pump` (QoS 1, không retained) và **chỉ commit offset
+sau khi broker PUBACK**. Không có PUBACK sau 15 giây thì gửi lại; crash giữa PUBACK và commit cũng
+gây gửi lại. Thiết bị chống trùng theo `command_id`, nên gửi lại không làm bơm chạy hai lần.
+Lệnh xử lý tuần tự, nên thứ tự lệnh trong một zone được giữ. Group mới bắt đầu từ `latest`, không
+phát lại lệnh cũ.
+
+Lệnh không dựng được topic (không phải JSON, thiếu `command_id`, ID sai mẫu `ghNN`/`zN`, hay chứa `+`,
+`#`, `/`) bị bỏ qua và đếm ở `bridge_downlink_commands_invalid`. Lệnh đã hết hạn vẫn được chuyển, để
+thiết bị trả `expired` thay vì core phải chờ tới `no_result`. Metrics:
+`bridge_downlink_commands_{forwarded,invalid,republished,pending}`.
 
 ## Bảo đảm giao nhận
 
@@ -160,7 +176,6 @@ make test-bigdata   # không cần broker, paho hay confluent-kafka
 
 ## Chưa làm
 
-- Downlink `iot.actuator.commands` → MQTT `cmd/pump` (A02-05).
 - Đo throughput dài hạn ở profile medium/load (A02-06). Mới đo burst: 50.000 tin QoS 1 được giao
   vào Kafka trong 6,3 giây (~7.900 msg/s, một tiến trình bridge, WSL2), bên gửi là điểm nghẽn.
 - Báo cáo crash đầy đủ gồm cả downlink (A02-07).

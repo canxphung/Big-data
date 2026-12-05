@@ -1,4 +1,4 @@
-"""Chạy bridge uplink MQTT → Kafka.
+"""Chạy bridge MQTT ↔ Kafka: uplink (cảm biến, trạng thái bơm, kết quả lệnh) và downlink lệnh bơm.
 
     python -m mqtt_bridge            # cấu hình qua biến môi trường (xem README)
 
@@ -13,6 +13,7 @@ import threading
 import time
 
 from .config import from_env
+from .downlink import DownlinkBridge
 from .metrics import render_prometheus, start_http_server
 from .uplink import UplinkBridge
 
@@ -29,7 +30,7 @@ def main() -> int:
              config.kafka_bootstrap, config.kafka_topics, config.receive_maximum, config.ingest_channel)
 
     # Import muộn để unit test không cần các thư viện này.
-    from confluent_kafka import KafkaException, Producer
+    from confluent_kafka import Consumer, KafkaException, Producer
 
     from .mqtt_client import create_client
 
@@ -51,13 +52,26 @@ def main() -> int:
     except KafkaException as exc:
         log.warning("Chưa kết nối được Kafka (%s); vẫn chạy: tin được giữ, chưa ACK cho tới khi Kafka lên", exc)
 
-    if config.metrics_port:
-        start_http_server(config.metrics_port,
-                          lambda: render_prometheus(bridge.metrics.snapshot(), bridge.gauges()),
-                          bridge.health)
-
     client = create_client(config, bridge)
     bridge.attach(client.ack)
+
+    downlink = None
+    if config.downlink:
+        consumer = Consumer({**config.consumer_config(), "logger": logging.getLogger("librdkafka.downlink")})
+        consumer.subscribe([config.kafka_command_topic])
+        downlink = DownlinkBridge(consumer, lambda topic, payload: client.publish(topic, payload, qos=1, retain=False),
+                                  lambda: bool(bridge.metrics.snapshot()["mqtt_connected"]))
+        log.info("downlink: Kafka '%s' (group %s) → MQTT greenhouse/{gh}/{zone}/cmd/pump",
+                 config.kafka_command_topic, config.downlink_group)
+
+    def gauges():
+        return {**bridge.gauges(), **(downlink.gauges() if downlink else {})}
+
+    if config.metrics_port:
+        start_http_server(config.metrics_port,
+                          lambda: render_prometheus(bridge.metrics.snapshot(), gauges()),
+                          bridge.health)
+
     client.loop_start()
 
     stop = threading.Event()
@@ -68,9 +82,13 @@ def main() -> int:
     last_stats = time.monotonic()
     while not stop.is_set() and bridge.fatal is None:
         bridge.pump(0.1)
+        if downlink is not None:
+            downlink.step()
         now = time.monotonic()
         if now - last_stats >= config.stats_interval_s:
             line, previous = bridge.stats_line(previous, now - last_stats)
+            if downlink is not None:
+                line += " downlink=" + ",".join(f"{k[18:]}:{v}" for k, v in downlink.gauges().items())
             log.info("%s", line)
             last_stats = now
 
@@ -82,6 +100,8 @@ def main() -> int:
         return 1
 
     remaining = bridge.drain(DRAIN_TIMEOUT_S)
+    if downlink is not None:
+        downlink.consumer.close()  # lệnh chưa PUBACK chưa được commit: lần sau gửi lại
     client.disconnect()
     client.loop_stop()
     line, _ = bridge.stats_line(previous, time.monotonic() - last_stats)
