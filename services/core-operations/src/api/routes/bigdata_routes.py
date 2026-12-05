@@ -1,22 +1,137 @@
-"""API Big Data cho điều khiển bơm (packages/contracts/openapi/bigdata-api.yaml, ADR-0002, ADR-0003).
+"""API Big Data (packages/contracts/openapi/bigdata-api.yaml, ADR-0002, ADR-0003).
+
+Đọc: catalog, danh sách zone (Redis), giá trị mới nhất mỗi zone (Redis, Spark Q5), lịch sử (Cassandra,
+Spark Q2). Điều khiển bơm:
 
 POST trả 202 khi lệnh đã vào hàng đợi Kafka; trạng thái thật (`applied`, `rejected`, `expired`,
 `failed`) xem ở GET /commands/{command_id}, cập nhật theo phản hồi của thiết bị. Lệnh qua API là
 thao tác thủ công (`actor = user`, ưu tiên cao nhất). `Idempotency-Key` cho phép gửi lại an toàn.
 Qua gateway, POST cần role trong CORE_WRITE_ROLES.
 """
+from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Body, Header, HTTPException
+from fastapi import APIRouter, Body, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.actuator_feedback import pump_state_key
-from src.adapters.bigdata.pump_commands import MAX_DURATION_S, PumpCommandConflict, PumpCommandError
+from src.adapters.bigdata.cassandra_readings import MAX_PAGE_LIMIT
+from src.adapters.bigdata.pump_commands import (GREENHOUSE_ID_RE, MAX_DURATION_S, ZONE_ID_RE, PumpCommandConflict,
+                                                PumpCommandError)
+from src.adapters.bigdata.redis_latest_repository import latest_key
 from src.core.ports import DependencyUnavailable
 from src.infrastructure import get_service_factory
 
 router = APIRouter()
+
+SENSORS = {s["sensor_type"]: s for s in SENSOR_CATALOG["sensors"]}
+ZONE_SENSORS = [name for name, s in SENSORS.items() if s["scope"] == "zone"]
+# Zone coi là stale khi không cảm biến nào gửi trong ngưỡng nhỏ nhất của catalog (cảm biến nhanh nhất).
+ZONE_STALE_AFTER_S = min(SENSORS[name]["stale_after_s"] for name in ZONE_SENSORS)
+
+
+def _iso(moment: Optional[datetime]) -> Optional[str]:
+    if moment is None:
+        return None
+    return moment.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _check_ids(gh: str, zone: Optional[str]) -> None:
+    if not GREENHOUSE_ID_RE.match(gh):
+        raise HTTPException(status_code=400, detail="gh phải có dạng ghNN")
+    if zone is not None and not ZONE_ID_RE.match(zone):
+        raise HTTPException(status_code=400, detail="zone phải có dạng zN")
+
+
+def _zone_order(zone_id: str):
+    return (0, int(zone_id[1:])) if zone_id[1:].isdigit() else (1, zone_id)
+
+
+@router.get("/catalog")
+def catalog():
+    return SENSOR_CATALOG
+
+
+@router.get("/zones")
+def zones():
+    """Nhà kính và zone đã gửi dữ liệu (Redis `gh:{gh}:active_zones`), kèm lần cuối thấy và cờ stale."""
+    try:
+        redis = get_service_factory().create_redis_client().redis
+        now = datetime.now(timezone.utc)
+        greenhouses = []
+        for key in sorted(redis.scan_iter(match="gh:*:active_zones")):
+            gh = key.split(":")[1]
+            zone_ids = sorted(redis.smembers(key), key=_zone_order)
+            pipe = redis.pipeline(transaction=False)
+            for zone_id in zone_ids:
+                for sensor in ZONE_SENSORS:
+                    pipe.hget(latest_key(gh, zone_id, sensor), "event_time")
+            stamps = pipe.execute()
+            zone_list = []
+            for i, zone_id in enumerate(zone_ids):
+                seen = [s for s in stamps[i * len(ZONE_SENSORS):(i + 1) * len(ZONE_SENSORS)] if s]
+                last_seen = max(seen) if seen else None  # định dạng cố định: so sánh chuỗi = so sánh thời gian
+                age = (now - datetime.fromisoformat(last_seen.replace("Z", "+00:00"))).total_seconds() if last_seen else None
+                zone_list.append({"zone_id": zone_id, "last_seen": last_seen,
+                                  "is_stale": age is None or age > ZONE_STALE_AFTER_S})
+            greenhouses.append({"greenhouse_id": gh, "zones": zone_list})
+    except DependencyUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"greenhouses": greenhouses, "stale_after_s": ZONE_STALE_AFTER_S, "server_time": _iso(now)}
+
+
+@router.get("/zones/{gh}/{zone}/latest")
+def zone_latest(gh: str, zone: str):
+    """Giá trị mới nhất của 9 cảm biến zone và water_level của nhà kính (scope gốc được giữ)."""
+    _check_ids(gh, zone)
+    try:
+        repo = get_service_factory().create_time_series_repository()
+        now = datetime.now(timezone.utc)
+        readings = {}
+        for sensor, definition in SENSORS.items():
+            point = repo.get_latest(gh, zone, sensor)
+            if point is None:
+                readings[sensor] = None
+                continue
+            age = (now - point.event_time).total_seconds()
+            readings[sensor] = {
+                "value": point.value, "unit": point.unit, "status": point.status, "quality": point.quality,
+                "scope": definition["scope"], "event_time": _iso(point.event_time), "served_at": _iso(point.served_at),
+                "source": point.source, "age_s": round(age, 3), "is_stale": age > definition["stale_after_s"],
+            }
+    except DependencyUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"greenhouse_id": gh, "zone_id": zone, "readings": readings, "server_time": _iso(now)}
+
+
+@router.get("/readings")
+def readings(gh: str, sensor_type: str, start: datetime = Query(..., alias="from"), end: datetime = Query(..., alias="to"),
+             zone: Optional[str] = None, limit: int = Query(500, ge=1, le=MAX_PAGE_LIMIT), cursor: Optional[str] = None):
+    """Điểm đo thô từ Cassandra trong [from, to), mới nhất trước, phân trang bằng cursor (tối đa 7 ngày)."""
+    _check_ids(gh, zone)
+    definition = SENSORS.get(sensor_type)
+    if definition is None:
+        raise HTTPException(status_code=400, detail=f"sensor_type phải là một trong {', '.join(SENSORS)}")
+    greenhouse_scope = definition["scope"] == "greenhouse"
+    try:
+        page = get_service_factory().create_time_series_repository().query_readings(
+            gh, None if greenhouse_scope else zone, sensor_type, start, end, limit, cursor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except DependencyUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {
+        "greenhouse_id": gh,
+        "zone_id": None if greenhouse_scope else zone,
+        "sensor_type": sensor_type,
+        "unit": definition["unit"],
+        "items": [{"event_time": _iso(p.event_time), "value": p.value, "status": p.status, "quality": p.quality,
+                   "source": p.source, "message_id": p.message_id} for p in page.points],
+        "next_cursor": page.next_cursor,
+    }
+
 
 DEFAULT_DURATION_S = 60  # OpenAPI: duration_s default 60
 

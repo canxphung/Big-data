@@ -1,7 +1,8 @@
-"""TimeSeriesRepository đọc giá trị *mới nhất* từ Redis theo packages/contracts/redis_keys.json.
+"""TimeSeriesRepository: giá trị *mới nhất* từ Redis theo packages/contracts/redis_keys.json, lịch sử
+qua repository Cassandra được truyền vào (``readings``).
 
-Lịch sử/range (Cassandra) thuộc A04-06; ở đây ``query_readings`` kiểm tra tham số
-rồi báo ``DependencyUnavailable`` thay vì trả dữ liệu rỗng như thể không có điểm đo.
+Không có repository lịch sử thì ``query_readings`` kiểm tra tham số rồi báo ``DependencyUnavailable``,
+thay vì trả dữ liệu rỗng như thể không có điểm đo.
 """
 import logging
 from datetime import datetime, timezone
@@ -48,8 +49,9 @@ def parse_utc(value: Optional[str]) -> Optional[datetime]:
 class RedisLatestRepository:
     """Đọc latest hash; ``redis_provider`` trả client Redis thô (inject được trong test)."""
 
-    def __init__(self, redis_provider: Callable[[], Any]):
+    def __init__(self, redis_provider: Callable[[], Any], readings=None):
         self._redis_provider = redis_provider
+        self._readings = readings  # CassandraReadingsRepository hoặc None
 
     def _hash(self, key: str) -> Dict[str, Any]:
         raw = self._redis_provider().hgetall(key) or {}
@@ -92,5 +94,7 @@ class RedisLatestRepository:
             raise ValueError("end phải sau start")
         if not 1 <= limit <= MAX_PAGE_LIMIT:
             raise ValueError(f"limit phải trong [1, {MAX_PAGE_LIMIT}]")
+        if self._readings is not None:
+            return self._readings.query_readings(greenhouse_id, zone_id, sensor_type, start, end, limit, cursor)
         latest_key(greenhouse_id, zone_id, sensor_type)  # kiểm tra scope/zone
-        raise DependencyUnavailable("Truy vấn lịch sử cần Cassandra repository (A04-06), chưa triển khai")
+        raise DependencyUnavailable("Truy vấn lịch sử cần Cassandra (CASSANDRA_HOST)")

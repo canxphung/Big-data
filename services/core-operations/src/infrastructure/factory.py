@@ -7,7 +7,9 @@ from typing import Any, Dict
 from .config.config_loader import ConfigLoader
 from .database import RedisClient, FirebaseClient
 from .database.redis_document_store import RedisDocumentStore
+from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.actuator_feedback import ActuatorFeedback, FeedbackRunner
+from src.adapters.bigdata.cassandra_readings import CassandraReadingsRepository
 from src.adapters.bigdata.pump_commands import PumpCommandService, producer_config
 from src.adapters.bigdata.redis_latest_repository import RedisLatestRepository
 from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter
@@ -183,12 +185,41 @@ class ServiceFactory:
             runner.stop()
             runner.join(timeout=5)
 
+    def create_cassandra_session(self):
+        """Session Cassandra cho đọc lịch sử. Lỗi kết nối không được cache: request sau thử lại."""
+        if 'cassandra_session' not in self.services:
+            host = os.getenv("CASSANDRA_HOST", "")
+            if self.data_source != "bigdata" or not host:
+                raise DependencyUnavailable("Lịch sử cần DATA_SOURCE=bigdata và CASSANDRA_HOST")
+            from cassandra.cluster import Cluster  # import muộn: legacy/test không cần driver này
+            from cassandra.policies import RoundRobinPolicy
+            from cassandra.query import dict_factory
+
+            try:
+                cluster = Cluster([host], port=int(os.getenv("CASSANDRA_PORT", "9042")), connect_timeout=5,
+                                  control_connection_timeout=5, load_balancing_policy=RoundRobinPolicy())
+                session = cluster.connect()
+            except Exception as exc:  # noqa: BLE001 - NoHostAvailable, DNS...
+                raise DependencyUnavailable(f"Không kết nối được Cassandra {host}: {exc}") from exc
+            session.row_factory = dict_factory
+            session.default_timeout = 10
+            self.services['cassandra_session'] = session
+            logger.info("Đã kết nối Cassandra %s", host)
+        return self.services['cassandra_session']
+
     def create_time_series_repository(self) -> TimeSeriesRepository:
         if 'time_series_repository' not in self.services:
             if self.data_source != "bigdata":
                 raise DependencyUnavailable("TimeSeriesRepository chỉ có ở DATA_SOURCE=bigdata")
+            readings = CassandraReadingsRepository(
+                self.create_cassandra_session,
+                greenhouse_scope_sensors=[s['sensor_type'] for s in SENSOR_CATALOG['sensors']
+                                          if s['scope'] == 'greenhouse'],
+                greenhouse_scope_key=SENSOR_CATALOG['topology']['greenhouse_scope_key'],
+                keyspace=os.getenv("CASSANDRA_KEYSPACE", "iot"),
+            )
             self.services['time_series_repository'] = RedisLatestRepository(
-                lambda: self.create_redis_client().redis)
+                lambda: self.create_redis_client().redis, readings=readings)
         return self.services['time_series_repository']
 
     # --- Tên cũ (deprecated): giữ cho caller chưa chuyển sang ports ----------------

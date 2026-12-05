@@ -62,8 +62,9 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
 ## Pipeline Big Data (đang xây dựng, R1)
 
 Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest và
-Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày). **Chưa có HDFS** (Q1 bronze) và API đọc
-lịch sử; core mới đọc một zone (`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID`, mặc định `gh01/z1`).
+Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày), đọc qua `/api/bigdata/*` cho cả 12 zone.
+**Chưa có HDFS** (Q1 bronze), aggregates/alerts (Q3/Q4). Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
+(`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID`, mặc định `gh01/z1`).
 
 | Service | Địa chỉ | Ghi chú |
 | --- | --- | --- |
@@ -83,6 +84,11 @@ docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-topics.sh --bo
 docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic iot.sensor.raw --max-messages 3
 docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify --duration 60
 docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:latest:temperature
+# API đọc Big Data (qua gateway: /api/v1/core-operations/bigdata/..., cần token):
+curl localhost:8001/api/bigdata/zones                       # 12 zone, last_seen, is_stale
+curl localhost:8001/api/bigdata/zones/gh02/z3/latest        # 9 cảm biến zone + water_level nhà kính
+curl "localhost:8001/api/bigdata/readings?gh=gh01&zone=z1&sensor_type=temperature&from=2026-12-05T00:00:00Z&to=2026-12-05T06:00:00Z&limit=500"
+#   trang sau: thêm &cursor=<next_cursor>, giữ nguyên các tham số khác; khoảng tối đa 7 ngày
 # Điều khiển bơm qua pipeline (core → Kafka → bridge → MQTT → thiết bị → kết quả về Redis):
 curl -X POST localhost:8001/api/bigdata/zones/gh01/z1/pump/on -H 'Content-Type: application/json' \
      -H 'Idempotency-Key: demo-1' -d '{"duration_s":20}'     # gửi lại cùng key → 200, cùng lệnh
