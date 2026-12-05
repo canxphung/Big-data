@@ -2,6 +2,11 @@
 
 Oct 29, 2026 · @Phung Xuong Can
 
+> **Nguồn chuẩn.** Định nghĩa chính xác (catalog, schema JSON, Redis key, CQL, OpenAPI) nằm ở
+> [packages/contracts](../../packages/contracts/); khi tài liệu này lệch, contract đúng. Quyết định sau
+> bản gốc: [ADR-0001](../adr/0001-layout-and-contracts.md), [ADR-0002](../adr/0002-contract-v1.1.md).
+> Layout thư mục hiện tại: [PROJECT_UPGRADE_PLAN.md](../PROJECT_UPGRADE_PLAN.md) mục 4.
+
 ## 1. Tổng quan
 
 Hệ thống nhà kính chuyển từ poll Adafruit IO 3 phút/lần sang pipeline dữ liệu luồng: thiết bị (giả lập) → MQTT → Kafka → Spark → HDFS + Cassandra, với 10 loại cảm biến. Toàn bộ hệ thống chạy được cả tự host lẫn trên cloud chỉ bằng đổi cấu hình.
@@ -190,7 +195,7 @@ Mọi lỗi được chèn đều ghi vào topic `iot.sim.ground_truth`. Đây l
 
 ## 5. Thu nhận dữ liệu
 
-Thiết bị gửi MQTT QoS 1 theo cây topic phân cấp. Bridge chuyển nguyên bản ghi sang Kafka `iot.sensor.raw` với key = `device_id`, nên mọi bản ghi của một thiết bị luôn vào cùng partition và giữ đúng thứ tự.
+Thiết bị gửi MQTT QoS 1 theo cây topic phân cấp. Bridge bọc nguyên bản tin trong envelope `raw_envelope.v1` rồi ghi Kafka `iot.sensor.raw` với key = `device_id`, nên mọi bản ghi của một thiết bị luôn vào cùng partition và giữ đúng thứ tự.
 
 ### Cây topic MQTT
 
@@ -198,67 +203,39 @@ Thiết bị gửi MQTT QoS 1 theo cây topic phân cấp. Bridge chuyển nguy�
 | --- | --- | --- | --- |
 | Lên: cảm biến | `greenhouse/{gh}/{zone}/sensor/{sensor_type}` | 1 bản ghi theo schema bên dưới | QoS 1 |
 | Lên: trạng thái thiết bị | `greenhouse/{gh}/{zone}/status` | `online` / `offline` | Last Will, retained |
-| Lên: trạng thái bơm | `greenhouse/{gh}/{zone}/actuator/pump/state` | `{"state":"on","command_id":"…","ts":"…"}` | Retained |
-| Xuống: lệnh bơm | `greenhouse/{gh}/{zone}/cmd/pump` | `{"command_id":"…","action":"on","duration_s":300}` | QoS 1 |
+| Lên: trạng thái bơm | `greenhouse/{gh}/{zone}/actuator/pump/state` | `pump_state.v1`, chỉ `on`/`off` | Retained |
+| Lên: kết quả lệnh | `greenhouse/{gh}/{zone}/actuator/pump/result` | `pump_command_result.v1` | QoS 1, không retained |
+| Xuống: lệnh bơm | `greenhouse/{gh}/{zone}/cmd/pump` | `pump_command.v1` | QoS 1, không retained |
 
-Bridge subscribe bằng shared subscription `$share/bridge/greenhouse/+/+/sensor/+`, nên có thể chạy nhiều bản bridge song song khi cần scale.
+`water_level` (scope nhà kính) dùng `_greenhouse` ở vị trí zone; cách biểu diễn ở từng lớp xem ADR-0002 mục 6.
+Bridge dùng một subscriber bền vững `greenhouse/+/+/sensor/+`; shared subscription chỉ bật sau khi kiểm chứng broker giữ tin khi mọi bridge cùng offline (kế hoạch mục 5.4).
 
 ### Schema bản ghi cảm biến (phiên bản 1)
 
-```json
-{
-  "schema_version": 1,
-  "message_id": "7b0c2f3e-4d1a-4f5e-9a2b-1c3d4e5f6a7b",
-  "device_id": "gh01-z2-soil_moisture",
-  "greenhouse_id": "gh01",
-  "zone_id": "z2",
-  "sensor_type": "soil_moisture",
-  "value": 41.3,
-  "unit": "%",
-  "event_time": "2026-10-29T08:00:05.120Z",
-  "seq": 18342,
-  "battery": 87,
-  "rssi": -67,
-  "fw": "1.2.0",
-  "ingest_time": "2026-10-29T08:00:05.410Z",
-  "source": "simulator"
-}
-```
+Định nghĩa: [`sensor_event.v1`](../../packages/contracts/schemas/sensor_event.v1.schema.json), fixture ở `packages/contracts/fixtures/sensor_events.json`.
 
-| Trường | Kiểu | Bắt buộc | Ý nghĩa |
-| --- | --- | --- | --- |
-| schema\_version | int | Có | Phiên bản schema, hiện = 1 |
-| message\_id | string (UUID) | Có | Khóa loại trùng |
-| device\_id | string | Có | `{gh}-{zone}-{sensor_type}` |
-| greenhouse\_id, zone\_id | string | Có | Vị trí thiết bị |
-| sensor\_type | string | Có | 1 trong 10 giá trị ở mục 3 |
-| value | double | Có | Giá trị đo |
-| unit | string | Có | Phải khớp đơn vị trong catalog |
-| event\_time | string ISO-8601 UTC | Có | Thời điểm đo, do thiết bị gắn |
-| seq | long | Có | Số thứ tự tăng dần mỗi thiết bị, dùng phát hiện mất gói |
-| battery | int (%) | Không | Mức pin |
-| rssi | int (dBm) | Không | Cường độ sóng |
-| fw | string | Không | Phiên bản firmware |
-| ingest\_time | string ISO-8601 UTC | Bridge thêm | Thời điểm bridge nhận, dùng đo độ trễ |
-| source | string | Bridge thêm | `simulator`, `replay`, `wokwi` hoặc `adafruit` |
+- Bắt buộc: `schema_version`, `message_id` (ổn định qua retry, khóa loại trùng), `device_id` (`{gh}-{zone}-{sensor_type}`, scope nhà kính là `{gh}-{sensor_type}`), `greenhouse_id`, `zone_id` (null khi scope nhà kính), `scope`, `sensor_type`, `value`, `unit` (khớp catalog), `event_time` (ISO-8601 có timezone), `seq` (tăng dần trong `(device_id, boot_id)`), `boot_id`.
+- Tùy chọn: `dataset_id`, `battery`, `rssi`, `fw`, `source` (`simulator | replay | wokwi | device`).
+- `ingest_time` không nằm trong payload: bridge ghi vào envelope, không tin giá trị do thiết bị gửi.
 
 ### MQTT ↔ Kafka bridge
 
-- **Uplink:** nhận MQTT, thêm `ingest_time` và `source`, ghi Kafka với key = `device_id`. Bridge không validate, không giữ trạng thái; việc kiểm tra dồn cho Spark.
-- **Producer:** thư viện `confluent-kafka`, `acks=all`, `enable.idempotence=true`, `linger.ms=20`, `compression.type=zstd` để gom lô và tăng throughput.
-- **Downlink:** đọc `iot.actuator.commands` rồi publish xuống MQTT `cmd/pump`; trạng thái bơm từ MQTT được đẩy vào Kafka `iot.actuator.state`.
-- **Ngữ nghĩa giao nhận:** at-least-once từ thiết bị tới Kafka (QoS 1 + retry), nên có thể trùng; Spark loại trùng theo `message_id`. Bridge dùng persistent session (`clean_session=false`) để khởi động lại không mất tin còn trong hàng đợi broker.
-- **Backfill và replay** ghi thẳng vào Kafka, cùng schema.
+- **Uplink:** nhận MQTT, bọc nguyên byte payload trong [`raw_envelope.v1`](../../packages/contracts/schemas/raw_envelope.v1.schema.json) (thêm `ingest_time`, `ingest_channel`, topic, thông tin parse tối thiểu), ghi Kafka với key = `device_id`; payload hỏng thì key suy từ topic. Bridge không validate nghiệp vụ; Spark làm việc đó.
+- **Producer:** `confluent-kafka`, `acks=all`, `enable.idempotence=true`, `linger.ms=20`, `compression.type=zstd`, `message.timeout.ms=0`.
+- **Ngữ nghĩa giao nhận:** at-least-once. MQTT v5 session bền (`clean_start=False` + session expiry), manual ACK: PUBACK chỉ gửi sau khi Kafka xác nhận (ADR-0002). Có thể trùng; Spark loại trùng theo `message_id`. Chi tiết và giới hạn: [bigdata/ingestion/README.md](../../bigdata/ingestion/README.md).
+- **Downlink:** đọc `iot.actuator.commands` rồi publish MQTT `cmd/pump`; `…/pump/state` → `iot.actuator.state`, `…/pump/result` → `iot.actuator.results`.
+- **Backfill và replay** ghi thẳng vào Kafka với cùng envelope, `ingest_channel = replay | backfill`.
 
 ### Kafka topics
 
 | Topic | Partitions | Key | Retention | Ghi bởi → Đọc bởi | Nội dung |
 | --- | --- | --- | --- | --- | --- |
-| iot.sensor.raw | 6 | device\_id | 7 ngày | bridge, backfill, replay → Spark | Bản ghi cảm biến |
+| iot.sensor.raw | 6 | device\_id | 7 ngày | bridge, backfill, replay → Spark | Envelope `raw_envelope.v1` chứa bản ghi cảm biến |
 | iot.sensor.deadletter | 1 | — | 14 ngày | Spark → người vận hành | Bản ghi lỗi kèm `error_reason` |
 | iot.alerts | 3 | greenhouse\_id | 7 ngày | Spark → data\_processor | Cảnh báo |
 | iot.actuator.commands | 3 | `{gh}-{zone}` | 1 ngày | data\_processor → bridge | Lệnh bơm |
-| iot.actuator.state | 3 | `{gh}-{zone}` | compacted | bridge → Spark, data\_processor | Trạng thái bơm mới nhất mỗi zone |
+| iot.actuator.state | 3 | `{gh}-{zone}` | compacted | bridge → Spark, data\_processor | Trạng thái bơm mới nhất mỗi zone (`on`/`off`) |
+| iot.actuator.results | 3 | `{gh}-{zone}` | 7 ngày | bridge → data\_processor | Kết quả xử lý lệnh (`pump_command_result.v1`) |
 | iot.irrigation.events | 1 | `{gh}-{zone}` | 30 ngày | data\_processor → Spark | Sự kiện tưới: bắt đầu, kết thúc, lượng nước |
 | iot.sim.ground\_truth | 1 | device\_id | 30 ngày | simulator → Spark batch | Nhãn các lỗi đã chèn |
 
@@ -307,7 +284,7 @@ agg_1m = (clean.groupBy(F.window("event_time", "1 minute"),
 | Q2 Raw time-series | Clean | Không gộp | append, 5 s, `foreachBatch` | Cassandra `sensor_readings` (TTL 30 ngày) |
 | Q3 Aggregate 1 phút | Clean | Cửa sổ tumbling 1 phút theo gh, zone, sensor: avg, min, max, stddev, count | update, 5 s, `foreachBatch` | Cassandra `sensor_agg_1m` (upsert theo khóa, cửa sổ tự chốt khi qua watermark) |
 | Q4 Alerts | Clean + aggregate + `iot.actuator.state` | Rule ở bảng dưới, chỉ phát khi trạng thái đổi | append, 5 s | Kafka `iot.alerts` + Cassandra `alerts` |
-| Q5 Serving | Clean | Bản ghi mới nhất mỗi (gh, zone, sensor) trong batch, dùng `max_by` theo `event_time` | update, 5 s, `foreachBatch` | Redis hash `iot:latest:{gh}:{zone}` |
+| Q5 Serving | Clean | Bản ghi mới nhất mỗi (gh, zone, sensor) trong batch, dùng `max_by` theo `(event_time, seq)`; Lua chỉ ghi khi mới hơn | update, 5 s, `foreachBatch` | Redis hash `gh:{gh}:z:{zone}:latest:{sensor_type}` (đã chạy, [bigdata/spark](../../bigdata/spark/README.md)) |
 | Q6 Archive events | `iot.irrigation.events`, `iot.sim.ground_truth` | Parse, không gộp | append, 60 s | HDFS `/iot/bronze/irrigation_events`, `/iot/bronze/ground_truth` |
 
 Speed layer không tính lại bản ghi trễ quá watermark. Batch job B0 (mục 8) đọc toàn bộ bronze và tính lại chính xác, đây là điểm bù trừ giữa hai layer của kiến trúc Lambda.
@@ -384,48 +361,11 @@ Dữ liệu nằm ở 3 kho, chia theo tần suất truy cập. Redis giữ giá
 
 Thiết kế theo truy vấn (query-first): mỗi bảng phục vụ một kiểu câu hỏi và chấp nhận lặp dữ liệu. Partition key luôn kèm `day` để mỗi partition không phình vô hạn theo thời gian.
 
-```sql
-CREATE KEYSPACE IF NOT EXISTS iot
-  WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};
+Định nghĩa: [packages/contracts/cql/schema.cql](../../packages/contracts/cql/schema.cql), gồm 5 bảng: `sensor_readings`, `sensor_agg_1m`, `alerts`, `sensor_daily_stats`, `soil_moisture_forecast`. Điểm chính:
 
-CREATE TABLE IF NOT EXISTS iot.sensor_readings (
-  greenhouse_id text, zone_id text, sensor_type text, day date,
-  event_time timestamp, device_id text,
-  value double, unit text, status text, message_id text,
-  PRIMARY KEY ((greenhouse_id, zone_id, sensor_type, day), event_time, device_id)
-) WITH CLUSTERING ORDER BY (event_time DESC, device_id ASC)
-  AND default_time_to_live = 2592000          -- 30 ngày
-  AND compaction = {'class': 'TimeWindowCompactionStrategy',
-                    'compaction_window_unit': 'DAYS', 'compaction_window_size': 1};
-
-CREATE TABLE IF NOT EXISTS iot.sensor_agg_1m (
-  greenhouse_id text, sensor_type text, day date, window_start timestamp, zone_id text,
-  avg_value double, min_value double, max_value double, stddev_value double, count bigint,
-  PRIMARY KEY ((greenhouse_id, sensor_type, day), window_start, zone_id)
-) WITH CLUSTERING ORDER BY (window_start DESC, zone_id ASC)
-  AND default_time_to_live = 7776000;         -- 90 ngày
-
-CREATE TABLE IF NOT EXISTS iot.alerts (
-  greenhouse_id text, day date, event_time timestamp, alert_id text,
-  zone_id text, device_id text, sensor_type text, rule text, severity text,
-  value double, threshold double, message text,
-  PRIMARY KEY ((greenhouse_id, day), event_time, alert_id)
-) WITH CLUSTERING ORDER BY (event_time DESC, alert_id ASC);
-
-CREATE TABLE IF NOT EXISTS iot.sensor_daily_stats (
-  greenhouse_id text, sensor_type text, day date, zone_id text,
-  avg_value double, min_value double, max_value double, p95_value double,
-  stddev_value double, count bigint, pct_in_range double, completeness double,
-  PRIMARY KEY ((greenhouse_id, sensor_type), day, zone_id)
-) WITH CLUSTERING ORDER BY (day DESC, zone_id ASC);
-
-CREATE TABLE IF NOT EXISTS iot.soil_moisture_forecast (
-  greenhouse_id text, zone_id text, forecast_time timestamp,
-  target_time timestamp, predicted double, model_version text,
-  PRIMARY KEY ((greenhouse_id, zone_id), forecast_time)
-) WITH CLUSTERING ORDER BY (forecast_time DESC)
-  AND default_time_to_live = 604800;          -- 7 ngày
-```
+- `sensor_readings`: partition `(greenhouse_id, zone_id, sensor_type, day)`, clustering `(event_time DESC, message_id)`. Có `message_id` trong khóa nên ghi lại cùng bản tin cho cùng kết quả, và hai sự kiện cùng millisecond không đè nhau. TTL 30 ngày, TimeWindowCompactionStrategy theo ngày.
+- `sensor_agg_1m`: partition `(greenhouse_id, sensor_type, day)`, clustering `(window_start, zone_id)`, TTL 90 ngày.
+- Cảm biến scope nhà kính dùng `zone_id = '_greenhouse'` ở mọi bảng (ADR-0002).
 
 | Câu hỏi của dashboard | Bảng | Điều kiện truy vấn |
 | --- | --- | --- |
@@ -441,15 +381,18 @@ CREATE TABLE IF NOT EXISTS iot.soil_moisture_forecast (
 
 ### Redis (serving layer)
 
-| Khóa | Kiểu | Nội dung | Ghi bởi | TTL |
-| --- | --- | --- | --- | --- |
-| `iot:latest:{gh}:{zone}` | hash | field = sensor\_type, value = JSON `{value, unit, status, event_time}` | Q5 | 10 phút |
-| `iot:zones` | set | Danh sách `{gh}:{zone}` đang gửi dữ liệu | Q5 | — |
-| `iot:pipeline:metrics` | hash | msg/s vào, msg/s xử lý, thời gian batch, độ trễ p95 | StreamingQueryListener | 5 phút |
-| `iot:actuator:{gh}:{zone}:pump` | string | Trạng thái bơm mới nhất | bridge | — |
-| `sensor:{type}:latest`, `pump:state` | string | Khóa cũ của `data_processor` | data\_processor | Giữ nguyên |
+Định nghĩa: [packages/contracts/redis_keys.json](../../packages/contracts/redis_keys.json).
 
-TTL 10 phút trên `iot:latest` giúp dashboard tự thấy dữ liệu cũ khi pipeline dừng, thay vì hiển thị số đứng yên.
+| Khóa | Kiểu | Nội dung | Ghi bởi |
+| --- | --- | --- | --- |
+| `gh:{gh}:z:{zone}:latest:{sensor_type}` | hash | `event_time`, `value`, `unit`, `status`, `quality`, `source`, `message_id`, `seq`, `boot_id`, `served_at` | Q5 |
+| `gh:{gh}:water_level:latest` | hash | Như trên, scope nhà kính | Q5 |
+| `gh:{gh}:active_zones` | set | Zone đã gửi dữ liệu | Q5 |
+| `gh:{gh}:z:{zone}:actuator:pump:state` | hash | Trạng thái bơm `on`/`off` do thiết bị xác nhận | consumer `iot.actuator.state` |
+| `cmd:{command_id}` | hash | Vòng đời lệnh `pending → applied/rejected/expired/failed`, TTL 1 ngày | data\_processor |
+| `pipeline:metrics:latest` | hash | Tốc độ vào/xử lý, độ trễ p95, lag | StreamingQueryListener |
+
+Key latest không có TTL. Mỗi cảm biến có độ mới riêng (`stale_after_s = max(3 × period_s, 15 s)` trong catalog), nên client tự đánh dấu dữ liệu cũ khi pipeline dừng thay vì hiển thị số đứng yên; TTL chung cho cả hash không phân biệt được cảm biến 2 s với cảm biến 60 s.
 
 ## 8. Phân tích batch và Machine Learning
 
@@ -502,7 +445,7 @@ Web app cũ giữ nguyên giao diện và API. `data_processor` có thêm chế 
 
 | Chức năng | `adafruit` (mặc định, như cũ) | `bigdata` | File thay đổi |
 | --- | --- | --- | --- |
-| Đọc cảm biến | `AdafruitIOClient` gọi HTTP | `StreamGatewayClient` đọc `iot:latest:{gh}:{zone}` trong Redis cho zone chính (`PRIMARY_GREENHOUSE`, `PRIMARY_ZONE`), trả về cùng dạng dict như Adafruit | `src/adapters/stream/gateway_client.py` (mới), `src/infrastructure/factory.py` |
+| Đọc cảm biến | `AdafruitIOClient` gọi HTTP | `BigDataAdafruitAdapter` dùng `RedisLatestRepository` đọc `gh:{gh}:z:{zone}:latest:{sensor_type}` cho zone chính (`PRIMARY_GREENHOUSE_ID`, `PRIMARY_ZONE_ID`), trả về cùng dạng dict như Adafruit | `src/adapters/bigdata/redis_latest_repository.py`, `src/adapters/cloud/adafruit/bigdata_adapter.py`, `src/infrastructure/factory.py` |
 | Điều khiển bơm | Publish feed Adafruit | Publish Kafka `iot.actuator.commands`; trạng thái đọc từ Redis `iot:actuator:*` | Cùng adapter trên |
 | Config, lịch tưới, lịch sử quyết định | `FirebaseClient` | `RedisDocumentStore`, cùng interface `set/get/update/push/delete` | `src/infrastructure/database/redis_document_store.py` (mới) |
 | Lưu cảm biến dài hạn | Firebase `sensor_data` | Bỏ qua, vì Spark đã lưu HDFS + Cassandra | `base_collector.py` |
@@ -525,8 +468,8 @@ Gateway chuyển nguyên prefix (`/api/v1/core-operations/x` → `/api/x` của 
 
 | Method | Path trên `data_processor` | Nguồn | Trả về |
 | --- | --- | --- | --- |
-| GET | `/api/bigdata/zones` | Redis `iot:zones` | Danh sách nhà kính và zone đang gửi dữ liệu |
-| GET | `/api/bigdata/zones/{gh}/{zone}/latest` | Redis `iot:latest` | 10 giá trị mới nhất kèm status |
+| GET | `/api/bigdata/zones` | Redis `gh:{gh}:active_zones` | Danh sách nhà kính và zone đang gửi dữ liệu |
+| GET | `/api/bigdata/zones/{gh}/{zone}/latest` | Redis `gh:{gh}:z:{zone}:latest:*` + `gh:{gh}:water_level:latest` | 10 giá trị mới nhất kèm status; `water_level` giữ scope nhà kính |
 | GET | `/api/bigdata/readings?gh=&zone=&sensor_type=&day=` | Cassandra `sensor_readings` | Chuỗi thời gian thô |
 | GET | `/api/bigdata/aggregates?gh=&sensor_type=&from=&to=` | Cassandra `sensor_agg_1m` | Trung bình/min/max từng phút theo zone |
 | GET | `/api/bigdata/alerts?gh=&day=&severity=` | Cassandra `alerts` | Danh sách cảnh báo |
@@ -673,7 +616,7 @@ def cassandra_conf() -> dict:
 1. Chép `env/cloud.env.example` thành `env/cloud.env` rồi điền credentials.
 2. Chuẩn bị tài nguyên cloud:
    - Topic Kafka: `scripts/create_topics.sh --env env/cloud.env`, cùng script với local.
-   - Bảng Cassandra: chạy `cassandra/schema.cql`. Với Astra, tạo keyspace `iot` trên giao diện rồi bỏ lệnh `CREATE KEYSPACE`.
+   - Bảng Cassandra: chạy `packages/contracts/cql/schema.cql`. Với Astra, tạo keyspace `iot` trên giao diện rồi bỏ lệnh `CREATE KEYSPACE`.
    - Bucket cho data lake.
 3. Kiểm tra kết nối: `python scripts/check_connectivity.py --env env/cloud.env`, thử từng thành phần và báo lỗi rõ ràng.
 4. Khởi động phần còn chạy tại chỗ: `docker compose --env-file env/cloud.env up -d`.
@@ -687,6 +630,9 @@ Quay về self-host chỉ cần chạy lại với `--env-file env/local.env`.
 **Chi phí:** phần lớn dịch vụ trên có free tier hoặc credit dùng thử, nhưng điều khoản thay đổi thường xuyên. Kiểm tra trang giá trước khi dùng, đặt cảnh báo ngân sách, chạy load test trên cloud trong thời gian ngắn và tắt tài nguyên sau demo.
 
 ## 11. Cấu trúc thư mục và cấu hình
+
+> Mục này giữ layout của bản thiết kế gốc. Layout đang dùng nằm ở [PROJECT_UPGRADE_PLAN.md](../PROJECT_UPGRADE_PLAN.md) mục 4
+> (ví dụ catalog ở `packages/contracts/`, CQL ở `packages/contracts/cql/schema.cql`, một `compose.yaml` ở root).
 
 Toàn bộ phần Big Data nằm trong thư mục mới `bigdata/` và khởi động bằng một file Compose riêng. Trong các service cũ, chỉ `data_processor` và `Frontend` bị sửa.
 
@@ -746,7 +692,7 @@ Công việc chia 8 giai đoạn, mỗi giai đoạn chỉ xong khi chạy thậ
 | --- | --- | --- | --- | --- |
 | P1 Ingestion | Compose (mqtt, kafka, kafka-ui), `sensor_catalog.json`, simulator realtime, bridge uplink/downlink, tạo topic | Kafka UI thấy đủ 10 sensor\_type × 12 zone trong `iot.sensor.raw`; khoảng 17 msg/s; tắt bridge 1 phút rồi bật lại không mất bản ghi (đối chiếu `seq`) | — | Chưa bắt đầu |
 | P2 Storage | HDFS, Cassandra, Redis, `schema.cql`, hdfs-init | `hdfs dfs -ls /iot` có đủ thư mục; `DESCRIBE KEYSPACE iot` có đủ 5 bảng | — | Chưa bắt đầu |
-| P3 Streaming | `stream_processor.py` với Q1–Q6, rule cảnh báo, listener chỉ số | Bronze tăng theo partition; `sensor_agg_1m` có dữ liệu ≤ 1 phút sau khi cửa sổ đóng; chèn `pump_fault` thì có cảnh báo trong ≤ 1 phút; Redis `iot:latest` cập nhật ≤ 10 s; dừng rồi chạy lại không mất, không trùng bản ghi trong Cassandra | P1, P2 | Chưa bắt đầu |
+| P3 Streaming | `stream_processor.py` với Q1–Q6, rule cảnh báo, listener chỉ số | Bronze tăng theo partition; `sensor_agg_1m` có dữ liệu ≤ 1 phút sau khi cửa sổ đóng; chèn `pump_fault` thì có cảnh báo trong ≤ 1 phút; Redis latest (`gh:…:latest:…`) cập nhật ≤ 10 s; dừng rồi chạy lại không mất, không trùng bản ghi trong Cassandra | P1, P2 | Chưa bắt đầu |
 | P4 Batch & ML | Backfill 30 ngày, job B0–B3, `run_batch.sh` | `sensor_daily_stats` có 30 ngày; có ma trận tương quan 10 × 10; GBT có RMSE thấp hơn baseline; có precision/recall so với ground truth | P3 | Chưa bắt đầu |
 | P5 data\_processor | Chế độ bigdata, 6 cảm biến mới, `/api/bigdata/*`, sửa lỗi ngưỡng | Khởi động với `DATA_SOURCE=bigdata` không cần Adafruit/Firebase; `/api/sensors/snapshot` trả đủ 10 cảm biến; bật bơm qua API thì `water_flow` > 0 và `soil_moisture` tăng; unit test ngưỡng pass | P3 | Chưa bắt đầu |
 | P6 Frontend | `sensorTypes.js`, trang Big Data, `VITE_API_BASE_URL` | `npm run build` và `npm run lint` pass; trang hiển thị đủ 10 cảm biến, biểu đồ, cảnh báo, chỉ số pipeline | P5 | Chưa bắt đầu |

@@ -1,10 +1,11 @@
 # Đề xuất contract v1.1 — gửi A00
 
 - Ngày: 2026-12-05. Base: `bf33da2` + workspace (bridge `bigdata/ingestion` chưa commit).
-- Trạng thái: **chờ A00 duyệt**. Chưa sửa file nào trong `packages/contracts/**`, `docs/adr/**`.
-- Đã làm theo đề xuất ở phía code (2026-12-05, output vẫn hợp lệ với contract hiện tại): bridge ghi `ingest_channel` (mục 2);
-  simulator gửi `pump_command_result` và chỉ còn `on`/`off` trên topic state (mục 3); Spark Q5 đọc envelope theo mục 1.
-- Bản nháp trong thư mục này: 3 schema, 2 file fixture, `check_drafts.py`. Kiểm tra lại: [mục Kiểm tra](#kiểm-tra).
+- Trạng thái: **đã duyệt toàn bộ (A00, 2026-12-05)**, ghi thành [ADR-0002](../../../adr/0002-contract-v1.1.md). Câu hỏi
+  mở chốt theo đề xuất: sửa thẳng `pump_state.v1`; lệnh không có phản hồi ghi `failed` / `no_result`; đổi tên thành
+  `ingest_channel`.
+- Bản nháp đã chuyển vào `packages/contracts` (schema, `fixtures/raw_envelopes.json`, `fixtures/pump_messages.json`) và
+  được `tests/contracts` kiểm. Tài liệu này giữ lại làm hồ sơ lý do; định nghĩa đúng là bản trong contract.
 
 Mục 1–3 chặn việc tiếp theo: A03 (Spark Q1/Q2/Q5 đọc `iot.sensor.raw`), A02-05 (downlink, trạng thái bơm), A04-07 (command/ACK ở core). Mục 4–7 là dọn lệch, làm cùng lúc cho rẻ.
 
@@ -25,7 +26,7 @@ Mục 1–3 chặn việc tiếp theo: A03 (Spark Q1/Q2/Q5 đọc `iot.sensor.ra
 **Hiện trạng.** `iot.sensor.raw` đã có hơn 25.000 record dạng envelope do bridge ghi (đề xuất của A02 trong [bigdata/ingestion/README.md](../../../../bigdata/ingestion/README.md)). `packages/contracts` không có schema, fixture hay test cho nó, trong khi Q1/Q2/Q5 đều phải parse record này. ADR-0001 vẫn ghi "ACK MQTT↔Kafka chưa chốt", còn task board đã ghi A02-04 DONE kèm bằng chứng.
 
 **Đề xuất.**
-- Thêm [raw_envelope.v1.schema.json](raw_envelope.v1.schema.json) vào `packages/contracts/schemas/` và [raw_envelopes.json](raw_envelopes.json) vào `packages/contracts/fixtures/`. File fixture có 20 mục: 10 valid sinh bằng chính `build_envelope` của bridge (gồm `water_level`, JSON hỏng, NaN, không phải UTF-8, payload quá lớn, topic lạ), 10 invalid.
+- Thêm [raw_envelope.v1.schema.json](../../../../packages/contracts/schemas/raw_envelope.v1.schema.json) vào `packages/contracts/schemas/` và [raw_envelopes.json](../../../../packages/contracts/fixtures/raw_envelopes.json) vào `packages/contracts/fixtures/`. File fixture có 20 mục: 10 valid sinh bằng chính `build_envelope` của bridge (gồm `water_level`, JSON hỏng, NaN, không phải UTF-8, payload quá lớn, topic lạ), 10 invalid.
 - Các quy tắc schema không diễn đạt được, ghi vào ADR:
   - Kafka record key = trường `key`.
   - Spark parse `payload` bằng `from_json` khi `payload_encoding = "text"` và `parse_error = null`. Mọi record khác vẫn vào bronze, kèm `error_reason = parse_error`.
@@ -84,8 +85,8 @@ Bảng Cassandra `sensor_readings` không có cột `source`, nên lịch sử k
 - Lý do từ chối chỉ nằm trong log của simulator, dưới dạng câu tiếng Việt. Redis `cmd:{id}.rejection_reason` không có nguồn dữ liệu.
 
 **Đề xuất.**
-- `pump_state.v1`: `state` chỉ còn `on | off`. Xem bản nháp [pump_state.v1.schema.json](pump_state.v1.schema.json).
-- Schema mới `pump_command_result.v1` ([bản nháp](pump_command_result.v1.schema.json)):
+- `pump_state.v1`: `state` chỉ còn `on | off`. Xem [pump_state.v1.schema.json](../../../../packages/contracts/schemas/pump_state.v1.schema.json).
+- Schema mới `pump_command_result.v1` ([schema](../../../../packages/contracts/schemas/pump_command_result.v1.schema.json)):
   - MQTT `greenhouse/{gh}/{zone}/actuator/pump/result`, QoS 1, không retained.
   - Mỗi `command_id` có đúng một kết quả `applied | rejected | expired | failed`. Nhận lại cùng `command_id` thì gửi lại kết quả cũ, không chạy lại lệnh.
   - `reason` bắt buộc khi `rejected`/`failed`, là mã cố định: `missing_field`, `local_controller`, `scope_mismatch`, `invalid_action`, `invalid_timestamp`, `invalid_duration`, `actuator_fault`. Mã từ chối khớp với các nhánh kiểm tra trong `_command_problem` của simulator.
@@ -195,9 +196,7 @@ class EnvelopeAndPumpFixtureTest(unittest.TestCase):
 
 ## Kiểm tra
 
-```bash
-python3 docs/agents/proposals/contract-v1.1/check_drafts.py            # fixtures + bridge
-python3 docs/agents/proposals/contract-v1.1/check_drafts.py dump.jsonl # thêm dữ liệu Kafka thật
-```
+Sau khi duyệt, `check_drafts.py` được thay bằng test trong repo: `make test-contracts` (fixture theo schema),
+`make test-bigdata` (output của bridge và simulator theo schema).
 
-Kết quả ngày 2026-12-05: `raw_envelopes.json` 20/20 đúng kỳ vọng; `pump_state.v1` 4/4; `pump_command_result.v1` 10/10; `build_envelope` hiện tại 6/6 hợp lệ; 3.000 record Kafka thật có 0 envelope sai, 0 payload sai. Mỗi fixture invalid đều bị loại đúng vì lý do nó được viết ra để thử (thiếu field, sai timezone, thiếu sha256, v.v.).
+Kết quả lúc đề xuất (2026-12-05): `raw_envelopes.json` 20/20 đúng kỳ vọng; `pump_state.v1` 4/4; `pump_command_result.v1` 10/10; `build_envelope` hiện tại 6/6 hợp lệ; 3.000 record Kafka thật có 0 envelope sai, 0 payload sai. Mỗi fixture invalid đều bị loại đúng vì lý do nó được viết ra để thử (thiếu field, sai timezone, thiếu sha256, v.v.).
