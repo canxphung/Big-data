@@ -9,6 +9,7 @@ from .database import RedisClient, FirebaseClient
 from .database.redis_document_store import RedisDocumentStore
 from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.actuator_feedback import ActuatorFeedback, FeedbackRunner
+from src.adapters.bigdata.cassandra_history import CassandraAggregatesRepository, CassandraAlertsRepository
 from src.adapters.bigdata.cassandra_readings import CassandraReadingsRepository
 from src.adapters.bigdata.pump_commands import PumpCommandService, producer_config
 from src.adapters.bigdata.redis_latest_repository import RedisLatestRepository
@@ -206,6 +207,28 @@ class ServiceFactory:
             self.services['cassandra_session'] = session
             logger.info("Đã kết nối Cassandra %s", host)
         return self.services['cassandra_session']
+
+    @staticmethod
+    def _greenhouse_scope_sensors():
+        return [s['sensor_type'] for s in SENSOR_CATALOG['sensors'] if s['scope'] == 'greenhouse']
+
+    def create_aggregates_repository(self) -> CassandraAggregatesRepository:
+        """Aggregate 1 phút (Spark Q3). Session Cassandra tạo lúc truy vấn đầu tiên."""
+        if 'aggregates_repository' not in self.services:
+            self.services['aggregates_repository'] = CassandraAggregatesRepository(
+                self.create_cassandra_session, self._greenhouse_scope_sensors(),
+                greenhouse_scope_key=SENSOR_CATALOG['topology']['greenhouse_scope_key'],
+                keyspace=os.getenv("CASSANDRA_KEYSPACE", "iot"))
+        return self.services['aggregates_repository']
+
+    def create_alerts_repository(self) -> CassandraAlertsRepository:
+        """Cảnh báo (Spark Q4). Session Cassandra tạo lúc truy vấn đầu tiên."""
+        if 'alerts_repository' not in self.services:
+            self.services['alerts_repository'] = CassandraAlertsRepository(
+                self.create_cassandra_session,
+                greenhouse_scope_key=SENSOR_CATALOG['topology']['greenhouse_scope_key'],
+                keyspace=os.getenv("CASSANDRA_KEYSPACE", "iot"))
+        return self.services['alerts_repository']
 
     def create_time_series_repository(self) -> TimeSeriesRepository:
         if 'time_series_repository' not in self.services:

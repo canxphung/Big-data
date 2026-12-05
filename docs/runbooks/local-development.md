@@ -63,8 +63,8 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
 
 Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest và
 Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày), đọc qua `/api/bigdata/*` cho cả 12 zone;
-Q3 → `iot.sensor_agg_1m` (cửa sổ 1 phút đã chốt), Q4 → `iot.alerts` (Kafka + Cassandra). **Chưa có HDFS** (Q1
-bronze) và API cho aggregates/alerts. Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
+Q3 → `iot.sensor_agg_1m` (cửa sổ 1 phút đã chốt), Q4 → `iot.alerts` (Kafka + Cassandra), đọc qua
+`/api/bigdata/aggregates` và `/api/bigdata/alerts`. **Chưa có HDFS** (Q1 bronze). Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
 (`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID`, mặc định `gh01/z1`).
 
 | Service | Địa chỉ | Ghi chú |
@@ -91,6 +91,9 @@ curl localhost:8001/api/bigdata/zones                       # 12 zone, last_seen
 curl localhost:8001/api/bigdata/zones/gh02/z3/latest        # 9 cảm biến zone + water_level nhà kính
 curl "localhost:8001/api/bigdata/readings?gh=gh01&zone=z1&sensor_type=temperature&from=2026-12-05T00:00:00Z&to=2026-12-05T06:00:00Z&limit=500"
 #   trang sau: thêm &cursor=<next_cursor>, giữ nguyên các tham số khác; khoảng tối đa 7 ngày
+curl "localhost:8001/api/bigdata/aggregates?gh=gh01&sensor_type=humidity&zone=z2&from=2026-12-05T00:00:00Z&to=2026-12-05T06:00:00Z"
+#   cửa sổ 1 phút đã chốt (Q3, trễ ~3 phút), tối đa 31 ngày
+curl "localhost:8001/api/bigdata/alerts?gh=gh01&status=active"   # mặc định 7 ngày gần nhất; lọc severity/rule/status
 # Điều khiển bơm qua pipeline (core → Kafka → bridge → MQTT → thiết bị → kết quả về Redis):
 curl -X POST localhost:8001/api/bigdata/zones/gh01/z1/pump/on -H 'Content-Type: application/json' \
      -H 'Idempotency-Key: demo-1' -d '{"duration_s":20}'     # gửi lại cùng key → 200, cùng lệnh

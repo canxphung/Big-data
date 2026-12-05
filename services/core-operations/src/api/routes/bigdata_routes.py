@@ -8,7 +8,7 @@ POST trả 202 khi lệnh đã vào hàng đợi Kafka; trạng thái thật (`a
 thao tác thủ công (`actor = user`, ưu tiên cao nhất). `Idempotency-Key` cho phép gửi lại an toàn.
 Qua gateway, POST cần role trong CORE_WRITE_ROLES.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query
@@ -131,6 +131,48 @@ def readings(gh: str, sensor_type: str, start: datetime = Query(..., alias="from
                    "source": p.source, "message_id": p.message_id} for p in page.points],
         "next_cursor": page.next_cursor,
     }
+
+
+@router.get("/aggregates")
+def aggregates(gh: str, sensor_type: str, start: datetime = Query(..., alias="from"),
+               end: datetime = Query(..., alias="to"), zone: Optional[str] = None,
+               limit: int = Query(500, ge=1, le=2000), cursor: Optional[str] = None):
+    """Cửa sổ 1 phút đã chốt (Spark Q3) có window_start trong [from, to), mới nhất trước, tối đa 31 ngày."""
+    _check_ids(gh, zone)
+    definition = SENSORS.get(sensor_type)
+    if definition is None:
+        raise HTTPException(status_code=400, detail=f"sensor_type phải là một trong {', '.join(SENSORS)}")
+    greenhouse_scope = definition["scope"] == "greenhouse"
+    try:
+        items, next_cursor = get_service_factory().create_aggregates_repository().query(
+            gh, sensor_type, start, end, None if greenhouse_scope else zone, limit, cursor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except DependencyUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"greenhouse_id": gh, "sensor_type": sensor_type, "zone_id": None if greenhouse_scope else zone,
+            "unit": definition["unit"], "window_s": 60, "final_only": True, "items": items, "next_cursor": next_cursor}
+
+
+@router.get("/alerts")
+def alerts(gh: str, start: Optional[datetime] = Query(None, alias="from"), end: Optional[datetime] = Query(None, alias="to"),
+           severity: Optional[str] = None, rule: Optional[str] = None, status: str = "all",
+           limit: int = Query(100, ge=1, le=2000), cursor: Optional[str] = None):
+    """Cảnh báo (Spark Q4) bắt đầu trong [from, to), mới nhất trước. Mặc định 7 ngày gần nhất, tối đa 31 ngày.
+    Khoảng thời gian áp dụng cho lúc bắt đầu episode: cảnh báo còn mở nhưng bắt đầu trước `from` không có trong kết quả.
+    severity: warning|critical; rule: threshold|out_of_range|stuck_sensor|device_silent|pump_no_flow|leak;
+    status: all|active|resolved. Kiểm ở repository, giá trị sai → 400."""
+    _check_ids(gh, None)
+    end = end or datetime.now(timezone.utc)
+    start = start or end - timedelta(days=7)
+    try:
+        items, next_cursor = get_service_factory().create_alerts_repository().query(
+            gh, start, end, severity, rule, status, limit, cursor)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except DependencyUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"greenhouse_id": gh, "from": _iso(start), "to": _iso(end), "alerts": items, "next_cursor": next_cursor}
 
 
 DEFAULT_DURATION_S = 60  # OpenAPI: duration_s default 60
