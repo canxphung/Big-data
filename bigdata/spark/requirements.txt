@@ -1,1 +1,5 @@
 redis==6.4.0
+# applyInPandasWithState (Q4) cần pandas + pyarrow; giữ numpy 1.x cho tương thích Spark 3.5.
+numpy==1.26.4
+pandas==2.1.4
+pyarrow==14.0.2

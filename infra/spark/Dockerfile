@@ -31,5 +31,6 @@ ENV PYTHONPATH=/opt/app:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-sr
 
 USER spark
 WORKDIR /opt/app
-CMD ["/opt/spark/bin/spark-submit", "--master", "local[2]", "--driver-memory", "1g", \
+# 4 query (Q2, Q3, Q4, Q5) trong một ứng dụng: 4 luồng xử lý; Q4 chạy thêm Python worker cho pandas.
+CMD ["/opt/spark/bin/spark-submit", "--master", "local[4]", "--driver-memory", "1536m", \
      "/opt/app/streaming/stream_processor.py"]

@@ -1,8 +1,8 @@
-"""Spark Structured Streaming: Kafka `iot.sensor.raw` → Q5 serving (Redis latest) và Q2 raw (Cassandra).
+"""Spark Structured Streaming: Kafka `iot.sensor.raw` → Q5 serving (Redis), Q2 raw, Q3 aggregate, Q4 alerts.
 
-    spark-submit --master local[2] streaming/stream_processor.py
+    spark-submit --master 'local[4]' streaming/stream_processor.py
 
-Hai query độc lập trong cùng một ứng dụng, mỗi query có checkpoint và offset riêng:
+Các query độc lập trong cùng một ứng dụng, mỗi query có checkpoint và offset riêng:
 
 - **Q5** (mỗi 5 s): parse, kiểm tra theo catalog, lấy bản valid mới nhất mỗi (gh, zone, sensor) bằng
   `max_by`, ghi Redis bằng Lua có điều kiện. Lần chạy đầu bắt đầu từ `latest`.
@@ -10,8 +10,14 @@ Hai query độc lập trong cùng một ứng dụng, mỗi query có checkpoin
   Connector. Khóa có `message_id` nên batch chạy lại chỉ ghi đè đúng dòng cũ. Lần chạy đầu bắt đầu từ
   `earliest` để lấy lại lịch sử còn trong retention của Kafka. Offset đã hết retention thì query dừng
   (`failOnDataLoss`), không im lặng bỏ lịch sử.
+- **Q3** (append): bản valid → watermark 2 phút → `dropDuplicatesWithinWatermark(message_id)` → cửa sổ 1 phút →
+  `iot.sensor_agg_1m` với `is_final = true`. Chỉ ghi cửa sổ đã chốt (độ trễ ≈ 1 phút + watermark); bản ghi trễ hơn
+  watermark bị bỏ và được log mỗi phút (numRowsDroppedByWatermark). Bắt đầu từ `earliest`.
+- **Q4**: bản ghi (cả invalid) + trạng thái bơm (`iot.actuator.state`, từ `earliest` để có trạng thái hiện tại) →
+  `applyInPandasWithState` theo thiết bị (luật trong `alert_rules.py`) → Kafka `iot.alerts` (alert.v1) và
+  Cassandra `iot.alerts`. Bản ghi cảm biến bắt đầu từ `latest`: cảnh báo là thời gian thực, không phát lại quá khứ.
 
-Một query lỗi thì cả tiến trình thoát mã ≠ 0; container khởi động lại và cả hai đọc tiếp từ checkpoint.
+Một query lỗi thì cả tiến trình thoát mã ≠ 0; container khởi động lại và các query đọc tiếp từ checkpoint.
 """
 import logging
 import os
@@ -26,7 +32,9 @@ if __package__ in (None, ""):  # chạy bằng spark-submit đường dẫn file
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from common.catalog import catalog_path, load_catalog  # noqa: E402
-from common.transforms import cassandra_rows, catalog_frame, latest_per_key, parse_readings  # noqa: E402
+from common.transforms import (ALERT_EVENT_FIELDS, agg_rows, aggregate_1m, alert_inputs_from_readings,  # noqa: E402
+                               alert_rows, cassandra_rows, catalog_frame, latest_per_key, parse_pump_states,
+                               parse_readings)
 from streaming.redis_latest import RedisLatestWriter  # noqa: E402
 
 log = logging.getLogger("stream_processor")
@@ -61,6 +69,13 @@ class Config:
     cassandra_port: int = 9042
     cassandra_keyspace: str = "iot"
     cassandra_table: str = "sensor_readings"
+    q3_enabled: bool = True
+    q3_starting_offsets: str = "earliest"
+    q3_watermark: str = "2 minutes"
+    q4_enabled: bool = True
+    q4_starting_offsets: str = "latest"
+    kafka_state_topic: str = "iot.actuator.state"
+    kafka_alerts_topic: str = "iot.alerts"
 
 
 def config_from_env(catalog: dict, env: Mapping[str, str] = os.environ) -> Config:
@@ -73,7 +88,10 @@ def config_from_env(catalog: dict, env: Mapping[str, str] = os.environ) -> Confi
 
     starting = get("Q5_STARTING_OFFSETS", "latest")
     q2_starting = get("Q2_STARTING_OFFSETS", "earliest")
-    for name, value in (("Q5_STARTING_OFFSETS", starting), ("Q2_STARTING_OFFSETS", q2_starting)):
+    q3_starting = get("Q3_STARTING_OFFSETS", "earliest")
+    q4_starting = get("Q4_STARTING_OFFSETS", "latest")
+    for name, value in (("Q5_STARTING_OFFSETS", starting), ("Q2_STARTING_OFFSETS", q2_starting),
+                        ("Q3_STARTING_OFFSETS", q3_starting), ("Q4_STARTING_OFFSETS", q4_starting)):
         if value not in OFFSET_CHOICES:
             raise ValueError(f"{name} phải là latest hoặc earliest")
     return Config(
@@ -105,6 +123,13 @@ def config_from_env(catalog: dict, env: Mapping[str, str] = os.environ) -> Confi
         cassandra_port=int(get("CASSANDRA_PORT", "9042")),
         cassandra_keyspace=get("CASSANDRA_KEYSPACE", "iot"),
         cassandra_table=get("CASSANDRA_READINGS_TABLE", "sensor_readings"),
+        q3_enabled=flag("Q3_ENABLED", "true"),
+        q3_starting_offsets=q3_starting,
+        q3_watermark=get("Q3_WATERMARK", "2 minutes"),
+        q4_enabled=flag("Q4_ENABLED", "true"),
+        q4_starting_offsets=q4_starting,
+        kafka_state_topic=get("KAFKA_STATE_TOPIC", "iot.actuator.state"),
+        kafka_alerts_topic=get("KAFKA_ALERTS_TOPIC", "iot.alerts"),
     )
 
 
@@ -122,10 +147,11 @@ def build_spark(cfg: Config):
     return spark
 
 
-def kafka_stream(spark, cfg: Config, starting_offsets: str, max_offsets: int, fail_on_data_loss: bool):
+def kafka_stream(spark, cfg: Config, starting_offsets: str, max_offsets: int, fail_on_data_loss: bool,
+                 topic: str = None):
     return (spark.readStream.format("kafka")
             .option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
-            .option("subscribe", cfg.kafka_topic)
+            .option("subscribe", topic or cfg.kafka_topic)
             .option("startingOffsets", starting_offsets)
             .option("maxOffsetsPerTrigger", str(max_offsets))
             .option("failOnDataLoss", str(fail_on_data_loss).lower())
@@ -187,12 +213,103 @@ def start_q2(spark, cfg: Config, catalog):
             .start())
 
 
+def write_cassandra(df, cfg: Config, table: str) -> None:
+    (df.write.format("org.apache.spark.sql.cassandra")
+     .options(keyspace=cfg.cassandra_keyspace, table=table)
+     .mode("append")
+     .save())
+
+
+def start_q3(spark, cfg: Config, catalog):
+    def process(batch_df, batch_id: int) -> None:
+        started = time.monotonic()
+        rows = agg_rows(batch_df).persist()
+        try:
+            count = rows.count()
+            if count:
+                write_cassandra(rows, cfg, "sensor_agg_1m")
+        finally:
+            rows.unpersist()
+        if count:
+            log.info("q3 batch %d: %d cửa sổ 1 phút đã chốt → %s.sensor_agg_1m, %.0f ms", batch_id, count,
+                     cfg.cassandra_keyspace, (time.monotonic() - started) * 1000)
+
+    raw = kafka_stream(spark, cfg, cfg.q3_starting_offsets, cfg.q2_max_offsets_per_trigger, cfg.q2_fail_on_data_loss)
+    readings = parse_readings(raw, catalog, cfg.greenhouse_tz, cfg.max_future_s)
+    aggregates = aggregate_1m(readings, cfg.greenhouse_scope_key, cfg.q3_watermark)
+    return (aggregates.writeStream.queryName("q3_agg_1m")
+            .outputMode("append")
+            .foreachBatch(process)
+            .option("checkpointLocation", os.path.join(cfg.checkpoint_dir, "q3_agg_1m"))
+            .trigger(processingTime=cfg.trigger_interval)
+            .start())
+
+
+def start_q4(spark, cfg: Config, catalog, catalog_doc: dict):
+    from pyspark.sql import functions as F
+    from pyspark.sql.streaming.state import GroupStateTimeout
+
+    from common.schemas import ALERT_EVENT_SCHEMA, ALERT_STATE_SCHEMA
+    from streaming.alert_stream import make_alert_function
+
+    definitions = {s["sensor_type"]: s for s in catalog_doc["sensors"]}
+
+    def process(batch_df, batch_id: int) -> None:
+        started = time.monotonic()
+        events = batch_df.persist()
+        try:
+            counts = {(r["rule"], r["transition"]): r["count"]
+                      for r in events.groupBy("rule", "transition").count().collect()}
+            if counts:
+                payload = F.to_json(F.struct(*ALERT_EVENT_FIELDS), {"ignoreNullFields": "false"})
+                (events.select(F.col("greenhouse_id").alias("key"), payload.alias("value"))
+                 .write.format("kafka")
+                 .option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
+                 .option("topic", cfg.kafka_alerts_topic)
+                 .save())
+                write_cassandra(alert_rows(events, cfg.greenhouse_scope_key), cfg, "alerts")
+        finally:
+            events.unpersist()
+        if counts:
+            log.info("q4 batch %d: %d sự kiện cảnh báo %s → %s + %s.alerts, %.0f ms", batch_id, sum(counts.values()),
+                     {f"{rule}/{transition}": n for (rule, transition), n in sorted(counts.items())},
+                     cfg.kafka_alerts_topic, cfg.cassandra_keyspace, (time.monotonic() - started) * 1000)
+
+    readings = parse_readings(kafka_stream(spark, cfg, cfg.q4_starting_offsets, cfg.max_offsets_per_trigger, False),
+                              catalog, cfg.greenhouse_tz, cfg.max_future_s)
+    pumps = parse_pump_states(kafka_stream(spark, cfg, "earliest", cfg.max_offsets_per_trigger, False,
+                                           topic=cfg.kafka_state_topic))
+    inputs = alert_inputs_from_readings(readings).unionByName(pumps)
+    events = (inputs.groupBy("greenhouse_id", "zone_id", "sensor_type")
+              .applyInPandasWithState(make_alert_function(definitions), ALERT_EVENT_SCHEMA, ALERT_STATE_SCHEMA,
+                                      "append", GroupStateTimeout.ProcessingTimeTimeout))
+    return (events.writeStream.queryName("q4_alerts")
+            .outputMode("append")
+            .foreachBatch(process)
+            .option("checkpointLocation", os.path.join(cfg.checkpoint_dir, "q4_alerts"))
+            .trigger(processingTime=cfg.trigger_interval)
+            .start())
+
+
+def log_progress(queries) -> None:
+    """Watermark và số bản ghi bị bỏ vì tới sau watermark (late metrics của Q3)."""
+    for query in queries:
+        progress = query.lastProgress
+        if not progress or not progress.get("stateOperators"):
+            continue
+        dropped = sum(op.get("numRowsDroppedByWatermark", 0) for op in progress["stateOperators"])
+        state_rows = sum(op.get("numRowsTotal", 0) for op in progress["stateOperators"])
+        watermark = progress.get("eventTime", {}).get("watermark")
+        log.info("tiến độ %s: watermark %s, state %d dòng, bỏ vì trễ (batch gần nhất) %d, %.1f record/s",
+                 query.name, watermark or "-", state_rows, dropped, progress.get("processedRowsPerSecond") or 0)
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     catalog_doc = load_catalog()
     cfg = config_from_env(catalog_doc)
-    if not (cfg.q5_enabled or cfg.q2_enabled):
-        raise ValueError("Q5_ENABLED và Q2_ENABLED đều tắt: không có query nào để chạy")
+    if not (cfg.q5_enabled or cfg.q2_enabled or cfg.q3_enabled or cfg.q4_enabled):
+        raise ValueError("Q2/Q3/Q4/Q5 đều tắt: không có query nào để chạy")
     spark = build_spark(cfg)
     catalog = catalog_frame(spark, catalog_doc).cache()
     log.info("Kafka %s '%s', catalog %s v%s, tz %s, checkpoint %s", cfg.kafka_bootstrap, cfg.kafka_topic,
@@ -212,6 +329,14 @@ def main() -> int:
         log.info("Q2 (%s, tối đa %d record/batch, failOnDataLoss=%s) → Cassandra %s:%d %s.%s",
                  cfg.q2_starting_offsets, cfg.q2_max_offsets_per_trigger, cfg.q2_fail_on_data_loss,
                  cfg.cassandra_host, cfg.cassandra_port, cfg.cassandra_keyspace, cfg.cassandra_table)
+    if cfg.q3_enabled:
+        queries.append(start_q3(spark, cfg, catalog))
+        log.info("Q3 (%s, watermark %s) → Cassandra %s.sensor_agg_1m (chỉ cửa sổ đã chốt)", cfg.q3_starting_offsets,
+                 cfg.q3_watermark, cfg.cassandra_keyspace)
+    if cfg.q4_enabled:
+        queries.append(start_q4(spark, cfg, catalog, catalog_doc))
+        log.info("Q4 (cảm biến %s, trạng thái bơm earliest) → Kafka %s + Cassandra %s.alerts", cfg.q4_starting_offsets,
+                 cfg.kafka_alerts_topic, cfg.cassandra_keyspace)
 
     stopping = []
 
@@ -225,10 +350,14 @@ def main() -> int:
     signal.signal(signal.SIGINT, on_signal)
 
     heartbeat = pathlib.Path(cfg.heartbeat_file)
+    last_progress_log = time.monotonic()
     # awaitAnyTermination ném StreamingQueryException khi một query lỗi: tiến trình thoát mã ≠ 0.
     while not spark.streams.awaitAnyTermination(10):
         if all(query.isActive for query in queries):
             heartbeat.touch()
+        if time.monotonic() - last_progress_log >= 60:
+            last_progress_log = time.monotonic()
+            log_progress(queries)
     for query in queries:  # một query dừng (không lỗi): dừng nốt phần còn lại rồi thoát
         query.stop()
     spark.stop()

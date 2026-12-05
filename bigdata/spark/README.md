@@ -6,6 +6,10 @@
   `RedisLatestRepository`, nên `/api/sensors/snapshot` có số liệu thật.
 - **Q2 raw**: mọi bản ghi hợp lệ vào Cassandra `iot.sensor_readings` (lịch sử 30 ngày, nguồn cho API
   readings và batch).
+- **Q3 aggregate**: cửa sổ 1 phút đã chốt vào `iot.sensor_agg_1m` (mỗi `message_id` đếm một lần).
+- **Q4 alerts**: luật cảnh báo theo thiết bị → Kafka `iot.alerts` (alert.v1) và Cassandra `iot.alerts`.
+
+Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md).
 Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-design.md) mục 6.
 
 | Thư mục | Nội dung |
@@ -16,6 +20,8 @@ Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-de
 | `streaming/redis_latest.py` | Ghi Redis theo `redis_keys.json` bằng Lua có điều kiện (không cần Spark) |
 | `streaming/stream_processor.py` | Entrypoint `spark-submit`, query `q5_serving` và `q2_raw_cassandra` |
 | `streaming/verify_q2.py` | Đối chiếu Kafka ↔ Cassandra: bản valid nào thiếu, `message_id` nào có nhiều dòng |
+| `streaming/alert_rules.py` | Luật cảnh báo Q4 theo thiết bị, Python thuần (test không cần Spark) |
+| `streaming/alert_stream.py` | Bọc luật cho `applyInPandasWithState` (state JSON, timeout processing-time) |
 | [infra/spark](../../infra/spark/) | Image `spark:3.5.7-python3` + connector Kafka (sha256 ghim trong `connectors.txt`) |
 
 ## Chạy
@@ -69,6 +75,45 @@ docker compose --profile pipeline run --rm --no-deps spark_streaming \
 từ Kafka lần nữa (giả lập replay) chỉ làm bảng tăng đúng bằng dữ liệu mới đến trong lúc chạy; đối
 chiếu lại vẫn thiếu 0, trùng 0. Restart container: Q2 đọc tiếp từ checkpoint (batch 27 → 28).
 
+## Q3: `iot.sensor_agg_1m`
+
+Bản valid → watermark 2 phút → `dropDuplicatesWithinWatermark(message_id)` → cửa sổ tumbling 1 phút (append mode)
+→ avg/min/max/stddev/count, `is_final = true`.
+
+- **Chỉ ghi cửa sổ đã chốt.** Độ trễ khoảng 1 phút + watermark; phút đang chạy xem ở raw/latest.
+- **Bản ghi trễ hơn watermark** bị bỏ ở speed layer. Mỗi phút log một dòng `tiến độ q3_agg_1m: watermark …, bỏ vì trễ …`.
+- **Lần chạy đầu** đọc từ `earliest`.
+- **Đã đo:** 11 cửa sổ mẫu (thời gian thực, gần đây, hôm trước) khớp raw Q2 về count, avg, min, max.
+
+## Q4: cảnh báo
+
+Bản ghi cảm biến (cả invalid, từ `latest`) được union với trạng thái bơm (`iot.actuator.state`, từ `earliest`), rồi chạy `applyInPandasWithState` theo thiết bị.
+
+| Rule | Điều kiện | Mức |
+| --- | --- | --- |
+| threshold | status warning/critical theo catalog, giữ ≥ 3 bản ghi liên tiếp mới đổi mức | theo status |
+| out_of_range | bản ghi ngoài valid_range; phục hồi khi có bản hợp lệ | warning |
+| stuck_sensor | ≥ 10 bản ghi trong 10 phút không đổi, nằm trong (valid_min, valid_max) | warning |
+| device_silent | không có bản ghi trong `stale_after_s` (timeout processing-time, chạy cả khi không có dữ liệu) | warning |
+| pump_no_flow | bơm ON ≥ 30 s, trung bình water_flow < 0,5 L/min | critical |
+| leak | bơm OFF ≥ 30 s, trung bình water_flow > 0,5 L/min | warning |
+
+- **Mỗi episode một `alert_id`** = hash(thiết bị, rule, lúc bắt đầu). Kafka nhận từng transition (`opened`, `changed`, `resolved`); Cassandra giữ trạng thái mới nhất của episode.
+- **Trạng thái bơm** lấy theo event_time của từng bản ghi lưu lượng.
+
+```bash
+docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic iot.alerts --from-beginning --max-messages 5
+docker compose --profile pipeline exec cassandra cqlsh -e \
+  "SELECT event_time, rule, severity, resolved, message FROM iot.alerts WHERE greenhouse_id='gh01' AND day='2026-12-05'"
+```
+
+**Đã đo trên stack thật:**
+- Dừng simulator 45 giây: mở 75 `device_silent`; bật lại: đóng hết.
+- Bơm báo ON mà không có nước: `pump_no_flow` critical sau 54 giây theo đồng hồ thật.
+- 12 cảnh báo độ ẩm khớp schema `alert.v1`.
+- `leak` mới được unit test (simulator chưa chèn lỗi rò, A02-03).
+
 ## Bảo đảm
 
 - Checkpoint offset Kafka ở volume `spark_checkpoints` (`/checkpoints/q5_serving`,
@@ -100,7 +145,10 @@ chiếu lại vẫn thiếu 0, trùng 0. Restart container: Q2 đọc tiếp t�
 | `CASSANDRA_HOST`/`PORT`, `CASSANDRA_KEYSPACE`, `CASSANDRA_READINGS_TABLE` | `cassandra`/`9042`, `iot`, `sensor_readings` | Đích của Q2 |
 | `Q2_STARTING_OFFSETS` | `earliest` | Lần chạy đầu của Q2 |
 | `Q2_MAX_OFFSETS_PER_TRIGGER` | `50000` | Kích thước batch tối đa khi đọc bù |
-| `Q2_FAIL_ON_DATA_LOSS` | `true` | Dừng khi offset đã hết retention |
+| `Q2_FAIL_ON_DATA_LOSS` | `true` | Dừng khi offset đã hết retention (Q3 dùng chung) |
+| `Q3_ENABLED`, `Q3_STARTING_OFFSETS`, `Q3_WATERMARK` | `true`, `earliest`, `2 minutes` | Q3 aggregate |
+| `Q4_ENABLED`, `Q4_STARTING_OFFSETS` | `true`, `latest` | Q4 alerts (trạng thái bơm luôn từ earliest) |
+| `KAFKA_STATE_TOPIC`, `KAFKA_ALERTS_TOPIC` | `iot.actuator.state`, `iot.alerts` | Topic của Q4 |
 
 ## Test
 
@@ -115,8 +163,8 @@ docker rm -f redis-test
 
 ## Chưa làm
 
-- Q1 bronze (HDFS, chờ A01), Q3 aggregate 1 phút (cần dedup theo `message_id` trước khi đếm), Q4 alert,
-  Q6 archive. Q1 dùng lại `parse_readings` và giữ cả bản invalid kèm `error_reason`.
-- Status `water_flow` theo trạng thái bơm: chờ bridge forward `iot.actuator.state`.
+- Q1 bronze (HDFS, chờ A01), Q6 archive. Q1 dùng lại `parse_readings` và giữ cả bản invalid kèm `error_reason`.
+- Aggregate tạm thời cho phút đang chạy (xem ADR-0004 vì sao chưa có).
+- Status `water_flow` ở Q5 vẫn `unknown`; luật bơm của Q4 đã dùng trạng thái bơm.
 - Metrics pipeline vào `pipeline:metrics:latest` (A03-07).
-- Chạy Spark cluster (master/worker) thay cho `local[2]` trong một container.
+- Chạy Spark cluster (master/worker) thay cho `local[4]` trong một container: 4 query đã dùng khoảng 4 s trong nhịp 5 s.

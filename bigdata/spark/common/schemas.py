@@ -59,3 +59,33 @@ CATALOG_SCHEMA = StructType([
     StructField("active_end", StringType()),
     StructField("outside_active_status", StringType()),
 ])
+
+PUMP_STATE_SCHEMA = StructType([
+    StructField("command_id", StringType()),
+    StructField("state", StringType()),
+    StructField("event_time", StringType()),
+    StructField("boot_id", StringType()),
+    StructField("seq", LongType()),
+])
+
+# Sự kiện cảnh báo (alert.v1) ra từ applyInPandasWithState của Q4.
+ALERT_EVENT_SCHEMA = StructType([
+    StructField("schema_version", IntegerType()),
+    StructField("alert_id", StringType()),
+    StructField("transition", StringType()),
+    StructField("greenhouse_id", StringType()),
+    StructField("zone_id", StringType()),
+    StructField("device_id", StringType()),
+    StructField("sensor_type", StringType()),
+    StructField("rule", StringType()),
+    StructField("severity", StringType()),
+    StructField("value", DoubleType()),
+    StructField("threshold", DoubleType()),
+    StructField("message", StringType()),
+    StructField("started_at", StringType()),
+    StructField("event_time", StringType()),
+    StructField("resolved", BooleanType()),
+    StructField("resolved_at", StringType()),
+])
+
+ALERT_STATE_SCHEMA = StructType([StructField("json", StringType())])

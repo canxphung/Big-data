@@ -37,6 +37,13 @@ def event(**over):
     return {k: v for k, v in e.items() if v is not ...}  # `...` = bỏ hẳn field
 
 
+def cql_columns(table):
+    import re
+    cql = (ROOT / "packages/contracts/cql/schema.cql").read_text(encoding="utf-8")
+    body = re.search(rf"CREATE TABLE IF NOT EXISTS iot\.{table} \((.*?)PRIMARY KEY", cql, re.S).group(1)
+    return tuple(line.strip().split()[0] for line in body.splitlines() if line.strip() and not line.strip().startswith("--"))
+
+
 def kafka_value(payload, topic="greenhouse/gh01/z1/sensor/temperature") -> str:
     raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
     env = build_envelope(topic, raw, qos=1, retain=False, dup=False, ingest_time=datetime.now(timezone.utc),
@@ -176,6 +183,105 @@ class SparkTransformTest(unittest.TestCase):
         self.assertEqual(temp["event_time"].isoformat(), "2026-11-05T23:59:59.500000")  # UTC (session tz)
         self.assertEqual((tank["zone_id"], tank["scope"], tank["status"]), ("_greenhouse", "greenhouse", "normal"))
         self.assertIsNotNone(temp["ingest_time"])
+
+    def test_aggregate_1m_counts_each_message_once(self):
+        from common.transforms import SENSOR_AGG_1M_COLUMNS, agg_rows, aggregate_1m, parse_readings
+
+        self.assertEqual(SENSOR_AGG_1M_COLUMNS, cql_columns("sensor_agg_1m"))
+        dup = event(event_time="2026-11-05T10:00:10Z", value=20.0)
+        values = [kafka_value(dup), kafka_value(dup),  # at-least-once: bản trùng không được đếm hai lần
+                  kafka_value(event(event_time="2026-11-05T10:00:40Z", value=24.0)),
+                  kafka_value(event(event_time="2026-11-05T10:01:05Z", value=30.0)),
+                  kafka_value(event(event_time="2026-11-05T10:00:50Z", value=500.0)),  # invalid
+                  kafka_value(event(sensor_type="water_level", unit="%", scope="greenhouse", zone_id=None,
+                                    device_id="gh01-water_level", event_time="2026-11-05T10:00:30Z", value=70.0),
+                              "greenhouse/gh01/_greenhouse/sensor/water_level")]
+        df = self.spark.createDataFrame([(v,) for v in values], "value string")
+        rows = {(r["zone_id"], r["sensor_type"], r["window_start"].isoformat()): r.asDict()
+                for r in agg_rows(aggregate_1m(parse_readings(df, self.catalog, TZ), "_greenhouse")).collect()}
+        first = rows[("z1", "temperature", "2026-11-05T10:00:00")]
+        self.assertEqual((first["count"], first["avg_value"], first["min_value"], first["max_value"]), (2, 22.0, 20.0, 24.0))
+        self.assertEqual((first["window_end"].isoformat(), str(first["day"]), first["is_final"]),
+                         ("2026-11-05T10:01:00", "2026-11-05", True))
+        self.assertAlmostEqual(first["stddev_value"], 2.8284271, places=5)
+        second = rows[("z1", "temperature", "2026-11-05T10:01:00")]
+        self.assertEqual((second["count"], second["stddev_value"]), (1, None))  # một mẫu: không có độ lệch chuẩn
+        self.assertEqual(rows[("_greenhouse", "water_level", "2026-11-05T10:00:00")]["count"], 1)
+        self.assertEqual(tuple(first), SENSOR_AGG_1M_COLUMNS)
+
+    def test_parse_pump_states_keeps_only_on_off(self):
+        from common.transforms import ALERT_INPUT_COLUMNS, parse_pump_states
+
+        topic = "greenhouse/gh02/z3/actuator/pump/state"
+        state = lambda s, t: {"command_id": None, "state": s, "event_time": t, "boot_id": "b", "seq": 1}
+        values = [kafka_value(state("on", "2026-11-05T10:00:00.250Z"), topic),
+                  kafka_value(state("rejected", "2026-11-05T10:00:01Z"), topic),
+                  kafka_value(state("off", "2026-11-05T10:00:02"), topic),  # thiếu timezone
+                  kafka_value(b"{broken", topic),
+                  kafka_value(state("off", "2026-11-05T10:00:03Z"))]  # topic cảm biến, không phải actuator
+        df = self.spark.createDataFrame([(v,) for v in values], "value string")
+        rows = [r.asDict() for r in parse_pump_states(df).collect()]
+        self.assertEqual([(r["greenhouse_id"], r["zone_id"], r["sensor_type"], r["kind"], r["pump_state"], r["ts"])
+                          for r in rows],
+                         [("gh02", "z3", "water_flow", "pump", "on",
+                           int(datetime(2026, 11, 5, 10, 0, 0, 250000, tzinfo=timezone.utc).timestamp() * 1000))])
+        self.assertEqual(tuple(rows[0]), ALERT_INPUT_COLUMNS)
+
+    def test_alert_rows_keep_last_transition_per_alert(self):
+        from common.schemas import ALERT_EVENT_SCHEMA
+        from common.transforms import ALERT_EVENT_FIELDS, ALERTS_COLUMNS, alert_rows
+
+        self.assertEqual(ALERTS_COLUMNS, cql_columns("alerts"))
+        base = dict(schema_version=1, alert_id="a" * 24, greenhouse_id="gh01", zone_id=None, device_id="gh01-water_level",
+                    sensor_type="water_level", rule="threshold", severity="warning", value=20.0, threshold=30.0,
+                    message="m", started_at="2026-11-05T10:00:00.000Z")
+        events = [dict(base, transition="opened", event_time="2026-11-05T10:00:00.000Z", resolved=False, resolved_at=None),
+                  dict(base, transition="resolved", event_time="2026-11-05T10:03:00.000Z", resolved=True,
+                       resolved_at="2026-11-05T10:03:00.000Z")]
+        df = self.spark.createDataFrame([tuple(e[f] for f in ALERT_EVENT_FIELDS) for e in events], ALERT_EVENT_SCHEMA)
+        rows = [r.asDict() for r in alert_rows(df, "_greenhouse").collect()]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["resolved"], row["zone_id"], str(row["day"]), row["event_time"].isoformat()),
+                         (True, "_greenhouse", "2026-11-05", "2026-11-05T10:00:00"))
+        self.assertEqual(row["resolved_at"].isoformat(), "2026-11-05T10:03:00")
+        self.assertEqual(tuple(row), ALERTS_COLUMNS)
+
+    def test_alert_function_round_trips_state_and_sets_timeout(self):
+        import pandas as pd
+        from common.transforms import ALERT_EVENT_FIELDS, ALERT_INPUT_COLUMNS
+        from streaming.alert_stream import make_alert_function
+
+        class FakeState:
+            def __init__(self):
+                self.value, self.timeout, self.hasTimedOut = None, None, False
+
+            @property
+            def exists(self):
+                return self.value is not None
+
+            @property
+            def get(self):
+                return self.value
+
+            def update(self, value):
+                self.value = value
+
+            def setTimeoutDuration(self, ms):
+                self.timeout = ms
+
+        handle = make_alert_function({s["sensor_type"]: s for s in CATALOG["sensors"]})
+        state = FakeState()
+        rows = [("gh01", "z1", "temperature", "reading", 1762336800000 + i * 5000, 41.0, "critical", "valid", None, None)
+                for i in range(3)]
+        out = list(handle(("gh01", "z1", "temperature"), iter([pd.DataFrame(rows, columns=list(ALERT_INPUT_COLUMNS))]), state))
+        self.assertEqual(len(out), 1)
+        self.assertEqual(list(out[0].columns), list(ALERT_EVENT_FIELDS))
+        self.assertEqual((out[0].iloc[0]["rule"], out[0].iloc[0]["severity"]), ("threshold", "critical"))
+        self.assertEqual(state.timeout, 15000)  # stale_after_s của temperature
+        state.hasTimedOut = True
+        silent = list(handle(("gh01", "z1", "temperature"), iter([]), state))
+        self.assertEqual(silent[0].iloc[0]["rule"], "device_silent")
 
     def test_requires_utc_session(self):
         from common.transforms import parse_readings

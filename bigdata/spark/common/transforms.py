@@ -27,6 +27,19 @@ ERROR_REASONS = ("invalid_envelope", "invalid_json", "not_object", "invalid_utf8
 SENSOR_READINGS_COLUMNS = ("greenhouse_id", "zone_id", "sensor_type", "day", "event_time", "message_id", "device_id",
                            "scope", "value", "unit", "status", "quality", "seq", "boot_id", "source", "ingest_time")
 
+# Cột của iot.sensor_agg_1m, đúng thứ tự trong packages/contracts/cql/schema.cql (Q3).
+SENSOR_AGG_1M_COLUMNS = ("greenhouse_id", "sensor_type", "day", "window_start", "zone_id", "window_end", "avg_value",
+                         "min_value", "max_value", "stddev_value", "count", "is_final")
+
+# Cột của iot.alerts, đúng thứ tự trong packages/contracts/cql/schema.cql (Q4).
+ALERTS_COLUMNS = ("greenhouse_id", "day", "event_time", "alert_id", "zone_id", "device_id", "sensor_type", "rule",
+                  "severity", "value", "threshold", "message", "resolved", "resolved_at")
+
+# Trường của sự kiện cảnh báo (packages/contracts/schemas/alert.v1.schema.json), thứ tự cố định.
+ALERT_EVENT_FIELDS = ("schema_version", "alert_id", "transition", "greenhouse_id", "zone_id", "device_id", "sensor_type",
+                      "rule", "severity", "value", "threshold", "message", "started_at", "event_time", "resolved",
+                      "resolved_at")
+
 # Cột của bản ghi latest ghi ra serving layer.
 LATEST_FIELDS = ("greenhouse_id", "zone_id", "scope", "sensor_type", "value", "unit", "event_time", "seq",
                  "boot_id", "source", "message_id", "status", "quality")
@@ -142,3 +155,83 @@ def cassandra_rows(readings: DataFrame, greenhouse_scope_key: str) -> DataFrame:
                     "message_id", "device_id", "scope", "value", "unit", "status", "quality", "seq", "boot_id",
                     "source",
                     F.to_timestamp("ingest_time").alias("ingest_time")))
+
+
+# --- Q3: gộp cửa sổ 1 phút --------------------------------------------------------------------
+
+def aggregate_1m(readings: DataFrame, greenhouse_scope_key: str, watermark: str = "2 minutes") -> DataFrame:
+    """Bản valid → cửa sổ tumbling 1 phút theo event-time, mỗi `message_id` đếm một lần.
+
+    Streaming (append): watermark rồi `dropDuplicatesWithinWatermark`, hai phép stateful nối nhau được Spark 3.5
+    hỗ trợ ở append mode (không ở update mode). Cửa sổ chỉ được phát khi đã chốt: watermark = event_time lớn nhất
+    đã thấy − `watermark`, nên độ trễ ≈ 1 phút + watermark. Bản ghi tới sau watermark bị bỏ ở speed layer (Spark
+    đếm vào numRowsDroppedByWatermark), batch job tính lại từ lịch sử. DataFrame tĩnh (batch job, test) không hỗ
+    trợ dropDuplicatesWithinWatermark nên dùng dropDuplicates: cùng ngữ nghĩa "mỗi message_id một lần".
+    """
+    valid = readings.filter(F.col("quality") == "valid")
+    if valid.isStreaming:
+        valid = valid.withWatermark("event_ts", watermark).dropDuplicatesWithinWatermark(["message_id"])
+    else:
+        valid = valid.dropDuplicates(["message_id"])
+    return (valid.groupBy(F.window("event_ts", "1 minute").alias("w"), F.col("greenhouse_id"),
+                          F.coalesce(F.col("zone_id"), F.lit(greenhouse_scope_key)).alias("zone_id"), F.col("sensor_type"))
+            .agg(F.avg("value").alias("avg_value"), F.min("value").alias("min_value"),
+                 F.max("value").alias("max_value"), F.stddev_samp("value").alias("stddev_value"),
+                 F.count(F.lit(1)).alias("count")))
+
+
+def agg_rows(aggregates: DataFrame) -> DataFrame:
+    """Kết quả `aggregate_1m` → dòng của `iot.sensor_agg_1m`. Chỉ cửa sổ đã chốt nên `is_final = true`."""
+    return aggregates.select(
+        "greenhouse_id", "sensor_type", F.to_date(F.col("w.start")).alias("day"),
+        F.col("w.start").alias("window_start"), "zone_id", F.col("w.end").alias("window_end"),
+        "avg_value", "min_value", "max_value", "stddev_value", "count", F.lit(True).alias("is_final"))
+
+
+# --- Q4: đầu vào bộ luật cảnh báo --------------------------------------------------------------
+
+ALERT_INPUT_COLUMNS = ("greenhouse_id", "zone_id", "sensor_type", "kind", "ts", "value", "status", "quality",
+                       "error_reason", "pump_state")
+
+
+def alert_inputs_from_readings(readings: DataFrame) -> DataFrame:
+    """Mọi bản ghi (cả invalid) có đủ thiết bị và thời điểm → đầu vào luật cảnh báo, ts là epoch ms."""
+    return (readings.filter(F.col("greenhouse_id").isNotNull() & F.col("sensor_type").isNotNull()
+                            & F.col("event_ts").isNotNull())
+            .select("greenhouse_id", "zone_id", "sensor_type", F.lit("reading").alias("kind"),
+                    F.unix_millis("event_ts").alias("ts"), "value", "status", "quality", "error_reason",
+                    F.lit(None).cast("string").alias("pump_state")))
+
+
+def parse_pump_states(raw: DataFrame) -> DataFrame:
+    """Kafka `iot.actuator.state` (raw_envelope.v1 + pump_state.v1) → đầu vào luật bơm của thiết bị water_flow
+    cùng zone. Bản tin hỏng, sai topic hay state khác on/off bị bỏ."""
+    from .schemas import ENVELOPE_SCHEMA, PUMP_STATE_SCHEMA
+
+    _require_utc(raw)
+    topic_re = r"^greenhouse/(gh[0-9]{2})/(z[0-9]+)/actuator/pump/state$"
+    env = raw.select(F.from_json(F.col("value").cast("string"), ENVELOPE_SCHEMA).alias("e"))
+    p = F.from_json(F.col("e.payload"), PUMP_STATE_SCHEMA)
+    df = env.select(F.regexp_extract("e.mqtt_topic", topic_re, 1).alias("greenhouse_id"),
+                    F.regexp_extract("e.mqtt_topic", topic_re, 2).alias("zone_id"),
+                    F.when(F.col("e.parse_error").isNull() & (F.col("e.payload_encoding") == "text"), p).alias("p"))
+    return (df.filter((F.col("greenhouse_id") != "") & F.col("p.state").isin("on", "off")
+                      & F.col("p.event_time").rlike(TZ_SUFFIX) & F.to_timestamp("p.event_time").isNotNull())
+            .select("greenhouse_id", "zone_id", F.lit("water_flow").alias("sensor_type"), F.lit("pump").alias("kind"),
+                    F.unix_millis(F.to_timestamp("p.event_time")).alias("ts"), F.lit(None).cast("double").alias("value"),
+                    F.lit(None).cast("string").alias("status"), F.lit(None).cast("string").alias("quality"),
+                    F.lit(None).cast("string").alias("error_reason"), F.col("p.state").alias("pump_state")))
+
+
+def alert_rows(events: DataFrame, greenhouse_scope_key: str) -> DataFrame:
+    """Sự kiện cảnh báo → dòng `iot.alerts`, một dòng mỗi alert_id: transition cuối trong batch thắng (opened rồi
+    resolved trong cùng batch ghi ra resolved). Khóa theo started_at nên các transition sau ghi đè đúng dòng."""
+    rank = F.when(F.col("transition") == "opened", 0).when(F.col("transition") == "changed", 1).otherwise(2)
+    last = (events.withColumn("_order", F.struct(F.to_timestamp("event_time"), rank))
+            .groupBy("alert_id").agg(F.max_by(F.struct(*ALERT_EVENT_FIELDS), F.col("_order")).alias("a"))
+            .select("a.*"))
+    started = F.to_timestamp("started_at")
+    return last.select("greenhouse_id", F.to_date(started).alias("day"), started.alias("event_time"), "alert_id",
+                       F.coalesce(F.col("zone_id"), F.lit(greenhouse_scope_key)).alias("zone_id"), "device_id",
+                       "sensor_type", "rule", "severity", "value", "threshold", "message", "resolved",
+                       F.to_timestamp("resolved_at").alias("resolved_at"))
