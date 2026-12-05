@@ -24,6 +24,10 @@ SCOPE_KEY = json.loads(CATALOG_PATH.read_text())["topology"]["greenhouse_scope_k
 FIXTURES = json.loads((ROOT / "packages" / "contracts" / "fixtures" / "sensor_events.json").read_text())
 NOW = datetime(2026, 12, 3, 1, 2, 3, 456000, tzinfo=timezone.utc)
 ZONE_TOPIC = "greenhouse/gh01/z2/sensor/soil_moisture"
+STATE_TOPIC = "greenhouse/gh01/z1/actuator/pump/state"
+RESULT_TOPIC = "greenhouse/gh01/z1/actuator/pump/result"
+STATE_PAYLOAD = b'{"command_id":"c-1","state":"on","event_time":"2026-12-03T01:02:03.000Z","boot_id":"b1","seq":2}'
+RESULT_PAYLOAD = b'{"command_id":"c-1","result":"applied","reason":null,"event_time":"2026-12-03T01:02:03.000Z","boot_id":"b1","seq":1}'
 TANK_TOPIC = f"greenhouse/gh01/{SCOPE_KEY}/sensor/water_level"
 
 
@@ -88,6 +92,13 @@ class EnvelopeTest(unittest.TestCase):
         self.assertEqual(base64.b64decode(d["payload"]), raw[:env.PREVIEW_BYTES])
         self.assertEqual(d["payload_sha256"], hashlib.sha256(raw).hexdigest())
 
+    def test_actuator_topics_key_by_zone(self):
+        for topic, payload in ((STATE_TOPIC, STATE_PAYLOAD), (RESULT_TOPIC, RESULT_PAYLOAD), (STATE_TOPIC, b"{broken")):
+            e = build(payload, topic)
+            self.assertEqual((e.key, e.key_source), (b"gh01-z1", "topic"), topic)
+        self.assertIsNone(env.actuator_key("greenhouse/gh01/z1/actuator/pump/other"))
+        self.assertIsNone(env.actuator_key("greenhouse/+/z1/actuator/pump/state"))
+
     def test_unexpected_topic_uses_topic_as_key(self):
         e = build(b"{}", "lab/sensor/x")
         self.assertEqual((e.key, e.key_source), (b"lab/sensor/x", "mqtt_topic"))
@@ -104,7 +115,8 @@ class EnvelopeTest(unittest.TestCase):
         validator = jsonschema.Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
         cases = [build(json.dumps(FIXTURES[0]["event"]).encode()), build(b'{"value": '),
                  build(b"[1]"), build(b"\xff\xfe"), build(b"x" * 5000, max_payload_bytes=4096),
-                 build(b"{}", "lab/sensor/x"), build(b"not json", TANK_TOPIC)]
+                 build(b"{}", "lab/sensor/x"), build(b"not json", TANK_TOPIC),
+                 build(STATE_PAYLOAD, STATE_TOPIC), build(RESULT_PAYLOAD, RESULT_TOPIC)]
         for e in cases:
             d = doc(e)
             self.assertEqual([err.message for err in validator.iter_errors(d)], [], d["payload"][:40])
@@ -213,6 +225,18 @@ class UplinkBridgeTest(unittest.TestCase):
         self.assertEqual((topic, key), ("iot.sensor.raw", b"gh01-z2-soil_moisture"))
         self.assertEqual(json.loads(value)["bridge_id"], "bridge-test")
 
+    def test_actuator_messages_go_to_their_kafka_topics(self):
+        self.message(1)
+        self.bridge.on_message(STATE_TOPIC, STATE_PAYLOAD, 1, True, False, 2)  # state retained
+        self.message(3, RESULT_PAYLOAD, RESULT_TOPIC)
+        routed = [(topic, key, json.loads(value)["mqtt_retain"]) for topic, key, value, *_ in self.producer.records]
+        self.assertEqual(routed, [("iot.sensor.raw", b"gh01-z2-soil_moisture", False),
+                                  ("iot.actuator.state", b"gh01-z1", True),
+                                  ("iot.actuator.results", b"gh01-z1", False)])
+        self.producer.deliver()
+        self.bridge.pump(0)
+        self.assertEqual(self.acks, [1, 2, 3])  # cùng bảo đảm ACK-sau-Kafka như cảm biến
+
     def test_reconnect_before_delivery_skips_ack_and_acks_redelivery(self):
         self.message(5)
         self.bridge.on_disconnect()
@@ -291,6 +315,16 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("mqtt-secret", repr(cfg))
         with self.assertRaises(ValueError):
             from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_RECEIVE_MAXIMUM": "0"})
+
+    def test_actuator_subscriptions_and_switch(self):
+        cfg = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH)})
+        self.assertEqual(cfg.subscriptions, ["greenhouse/+/+/sensor/+", "greenhouse/+/+/actuator/pump/state",
+                                             "greenhouse/+/+/actuator/pump/result"])
+        self.assertEqual(cfg.kafka_topics, ["iot.sensor.raw", "iot.actuator.state", "iot.actuator.results"])
+        off = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_ACTUATOR_UPLINK": "false"})
+        self.assertEqual((off.subscriptions, off.kafka_topic_for(STATE_TOPIC)), (["greenhouse/+/+/sensor/+"], "iot.sensor.raw"))
+        shared = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_SHARE_GROUP": "b"})
+        self.assertTrue(all(f.startswith("$share/b/") for f in shared.subscriptions))
 
     def test_ingest_channel_is_validated(self):
         self.assertEqual(from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH)}).ingest_channel, "mqtt")

@@ -32,7 +32,8 @@ def create_client(config: BridgeConfig, bridge: UplinkBridge) -> mqtt.Client:
         client.tls_set()
     client.reconnect_delay_set(min_delay=1, max_delay=30)
 
-    subscriptions = [(config.subscription, SubscribeOptions(qos=1))]
+    data_filters = set(config.subscriptions)
+    subscriptions = [(topic, SubscribeOptions(qos=1)) for topic in config.subscriptions]
     if config.broker_sys_metrics:
         subscriptions += [(topic, SubscribeOptions(qos=0)) for topic in SYS_TOPICS]
 
@@ -46,7 +47,7 @@ def create_client(config: BridgeConfig, bridge: UplinkBridge) -> mqtt.Client:
 
     def on_subscribe(_c, _userdata, _mid, reason_codes, _properties):
         for (topic, _options), code in zip(subscriptions, reason_codes):
-            if topic == config.subscription:
+            if topic in data_filters:
                 if code.is_failure:
                     bridge.fail(f"Broker từ chối subscribe '{topic}': {code}")
                 elif code.value < 1:

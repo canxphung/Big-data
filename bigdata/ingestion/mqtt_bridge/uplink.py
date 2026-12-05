@@ -95,10 +95,11 @@ class UplinkBridge:
         )
         entry = self.tracker.track(mid, qos)
         self.metrics.on_received(envelope.parse_error)
-        callback = partial(self._on_delivery, entry, self._monotonic())
+        kafka_topic = self.config.kafka_topic_for(topic)
+        callback = partial(self._on_delivery, entry, self._monotonic(), kafka_topic)
         while True:
             try:
-                self.producer.produce(self.config.kafka_topic, key=envelope.key, value=envelope.value,
+                self.producer.produce(kafka_topic, key=envelope.key, value=envelope.value,
                                       on_delivery=callback)
                 return
             except BufferError:
@@ -113,7 +114,7 @@ class UplinkBridge:
 
     # --- Kafka (luồng gọi poll) ---------------------------------------------------------
 
-    def _on_delivery(self, entry: Entry, started: float, err, _msg) -> None:
+    def _on_delivery(self, entry: Entry, started: float, kafka_topic: str, err, _msg) -> None:
         if err is None:
             self.tracker.mark_delivered(entry)
             self.metrics.on_delivered(self._monotonic() - started)
@@ -121,7 +122,7 @@ class UplinkBridge:
             # message.timeout.ms=0 nên lỗi tạm thời (mất kết nối, leader đổi) được librdkafka tự
             # thử lại và không tới đây; lỗi tới đây là vĩnh viễn (topic không tồn tại, không quyền...).
             self.metrics.on_delivery_failed()
-            self.fail(f"Kafka từ chối record (topic {self.config.kafka_topic}): {err}")
+            self.fail(f"Kafka từ chối record (topic {kafka_topic}): {err}")
 
     def on_kafka_error(self, err) -> None:
         if err.fatal():

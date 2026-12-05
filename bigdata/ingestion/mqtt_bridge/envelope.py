@@ -20,6 +20,9 @@ ENVELOPE_VERSION = 1
 # Cùng pattern với `device_id` trong packages/contracts/schemas/sensor_event.v1.schema.json.
 DEVICE_ID_RE = re.compile(r"^gh[0-9]{2}-(z[0-9]+-)?[a-z0-9_]+$")
 
+# Topic actuator (pump_state.v1 / pump_command_result.v1): key Kafka là `{gh}-{zone}` (ADR-0002).
+ACTUATOR_TOPIC_RE = re.compile(r"^greenhouse/([^/+#]+)/([^/+#]+)/actuator/pump/(state|result)$")
+
 # Payload quá lớn chỉ giữ phần đầu (base64) cùng sha256 và kích thước gốc, để vẫn có dấu vết
 # trong bronze thay vì làm Kafka từ chối record (mặc định broker nhận tối đa ~1 MB).
 PREVIEW_BYTES = 1024
@@ -55,6 +58,12 @@ def topic_device_id(topic: str, greenhouse_scope_key: str) -> Optional[str]:
     if zone == greenhouse_scope_key:
         return f"{gh}-{sensor_type}"
     return f"{gh}-{zone}-{sensor_type}"
+
+
+def actuator_key(topic: str) -> Optional[str]:
+    """`greenhouse/{gh}/{zone}/actuator/pump/{state|result}` → `{gh}-{zone}`; topic khác → None."""
+    match = ACTUATOR_TOPIC_RE.match(topic)
+    return f"{match.group(1)}-{match.group(2)}" if match else None
 
 
 def _reject_constant(name: str):
@@ -96,7 +105,11 @@ def build_envelope(topic: str, payload: bytes, *, qos: int, retain: bool, dup: b
         if parse_error is None:
             device_id, parse_error = _payload_device_id(body)
 
-    if device_id is not None:
+    zone_key = actuator_key(topic)
+    if zone_key is not None:
+        # Payload actuator không có device_id; key theo zone để compaction giữ trạng thái mới nhất mỗi zone.
+        key, key_source = zone_key, KEY_FROM_TOPIC
+    elif device_id is not None:
         key, key_source = device_id, KEY_FROM_PAYLOAD
     else:
         derived = topic_device_id(topic, greenhouse_scope_key)

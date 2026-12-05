@@ -24,9 +24,9 @@ def main() -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     log = logging.getLogger("mqtt_bridge")
     config = from_env()
-    log.info("bridge %s: MQTT %s:%d '%s' → Kafka %s '%s' (receive_maximum=%d, ingest_channel=%s)",
-             config.client_id, config.mqtt_host, config.mqtt_port, config.subscription,
-             config.kafka_bootstrap, config.kafka_topic, config.receive_maximum, config.ingest_channel)
+    log.info("bridge %s: MQTT %s:%d %s → Kafka %s %s (receive_maximum=%d, ingest_channel=%s)",
+             config.client_id, config.mqtt_host, config.mqtt_port, config.subscriptions,
+             config.kafka_bootstrap, config.kafka_topics, config.receive_maximum, config.ingest_channel)
 
     # Import muộn để unit test không cần các thư viện này.
     from confluent_kafka import KafkaException, Producer
@@ -41,12 +41,13 @@ def main() -> int:
     bridge = holder["bridge"] = UplinkBridge(config, producer)
 
     try:
-        topic = producer.list_topics(config.kafka_topic, timeout=10).topics.get(config.kafka_topic)
-        if topic is None or topic.error is not None:
-            log.critical("Topic Kafka '%s' không dùng được (%s). Tạo topic bằng kafka_init "
-                         "(infra/kafka/create-topics.sh) rồi chạy lại.", config.kafka_topic,
-                         topic.error if topic else "không có")
-            return 2
+        for name in config.kafka_topics:
+            topic = producer.list_topics(name, timeout=10).topics.get(name)
+            if topic is None or topic.error is not None:
+                log.critical("Topic Kafka '%s' không dùng được (%s). Tạo topic bằng kafka_init "
+                             "(infra/kafka/create-topics.sh) rồi chạy lại.", name,
+                             topic.error if topic else "không có")
+                return 2
     except KafkaException as exc:
         log.warning("Chưa kết nối được Kafka (%s); vẫn chạy: tin được giữ, chưa ACK cho tới khi Kafka lên", exc)
 

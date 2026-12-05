@@ -1,6 +1,8 @@
-# Bridge MQTT → Kafka (uplink)
+# Bridge MQTT ↔ Kafka
 
-Chuyển bản tin cảm biến từ MQTT `greenhouse/+/+/sensor/+` vào Kafka `iot.sensor.raw`.
+Uplink: bản tin cảm biến `greenhouse/+/+/sensor/+` → Kafka `iot.sensor.raw`; trạng thái bơm
+`…/actuator/pump/state` → `iot.actuator.state` (compacted); kết quả lệnh `…/actuator/pump/result` →
+`iot.actuator.results`.
 Bridge không validate nghiệp vụ: mọi payload, kể cả JSON hỏng, được bọc nguyên byte trong một
 envelope rồi ghi Kafka; Spark chịu trách nhiệm kiểm tra schema, khoảng giá trị, trùng, trễ.
 Thiết kế gốc: [bigdata-design.md mục 5](../../docs/design/bigdata-design.md), kế hoạch mục 5.3–5.4.
@@ -35,7 +37,9 @@ phục hồi được. Trong cả hai trường hợp nó không ACK tin nào ch
 | `BRIDGE_RECEIVE_MAXIMUM` | `1000` | Số tin chưa ACK tối đa broker gửi tới bridge (backpressure) |
 | `BRIDGE_SESSION_EXPIRY_S` | `604800` | Broker giữ session bao lâu khi bridge offline |
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9094` | `kafka:9092` trong Docker |
-| `BRIDGE_KAFKA_TOPIC` | `iot.sensor.raw` | Topic đích |
+| `BRIDGE_KAFKA_TOPIC` | `iot.sensor.raw` | Topic đích của bản tin cảm biến |
+| `BRIDGE_ACTUATOR_UPLINK` | `true` | Subscribe thêm `greenhouse/+/+/actuator/pump/{state,result}` (QoS 1) |
+| `BRIDGE_KAFKA_STATE_TOPIC`, `BRIDGE_KAFKA_RESULT_TOPIC` | `iot.actuator.state`, `iot.actuator.results` | Topic đích của state/result |
 | `KAFKA_SECURITY_PROTOCOL` / `KAFKA_SASL_*` | trống | Cho Kafka cloud (`SASL_SSL`, `PLAIN`, user, password) |
 | `BRIDGE_SOURCE` | `mqtt` | Giá trị `ingest_channel` trong envelope (`mqtt`, `replay`, `backfill`) |
 | `BRIDGE_MAX_PAYLOAD_BYTES` | `65536` | Lớn hơn thì chỉ giữ 1 KiB đầu + sha256 |
@@ -49,7 +53,10 @@ Contract: [raw_envelope.v1.schema.json](../../packages/contracts/schemas/raw_env
 fixture `packages/contracts/fixtures/raw_envelopes.json`, quyết định ở ADR-0002. Test bridge kiểm mọi
 nhánh của `build_envelope` theo schema đó.
 
-Mỗi Kafka record có key là `device_id` và value là JSON:
+Mỗi Kafka record có value là JSON dưới đây. Key: `device_id` với bản tin cảm biến; `{gh}-{zone}` suy từ
+topic với state/result của bơm (`key_source = "topic"`), để compaction giữ trạng thái mới nhất mỗi
+zone. State là retained: mỗi lần subscribe lại broker gửi lại bản retained (`mqtt_retain = true`);
+consumer bỏ bản cũ theo `(event_time, seq)`.
 
 ```json
 {
@@ -154,9 +161,6 @@ make test-bigdata   # không cần broker, paho hay confluent-kafka
 ## Chưa làm
 
 - Downlink `iot.actuator.commands` → MQTT `cmd/pump` (A02-05).
-- Forward `…/actuator/pump/state` (chỉ `on`/`off`) → `iot.actuator.state` (compacted) và
-  `…/actuator/pump/result` → `iot.actuator.results`, key `{gh}-{zone}` suy từ topic,
-  `key_source = "topic"` (ADR-0002). Contract và topic đã có; bridge chưa subscribe hai topic này.
 - Đo throughput dài hạn ở profile medium/load (A02-06). Mới đo burst: 50.000 tin QoS 1 được giao
   vào Kafka trong 6,3 giây (~7.900 msg/s, một tiến trình bridge, WSL2), bên gửi là điểm nghẽn.
 - Báo cáo crash đầy đủ gồm cả downlink (A02-07).

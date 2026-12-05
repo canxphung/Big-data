@@ -48,6 +48,12 @@ class BridgeConfig:
     broker_sys_metrics: bool = True
     kafka_bootstrap: str = "localhost:9094"
     kafka_topic: str = "iot.sensor.raw"
+    # Uplink trạng thái bơm và kết quả lệnh (ADR-0002); tắt bằng BRIDGE_ACTUATOR_UPLINK=false.
+    actuator_uplink: bool = True
+    actuator_state_topic: str = "greenhouse/+/+/actuator/pump/state"
+    actuator_result_topic: str = "greenhouse/+/+/actuator/pump/result"
+    kafka_state_topic: str = "iot.actuator.state"
+    kafka_result_topic: str = "iot.actuator.results"
     kafka_security_protocol: str = ""
     kafka_sasl_mechanism: str = ""
     kafka_sasl_username: str = ""
@@ -61,9 +67,32 @@ class BridgeConfig:
     def subscription(self) -> str:
         # Shared subscription chỉ bật khi đã kiểm chứng broker giữ tin lúc mọi bridge offline
         # (kế hoạch mục 5.4); mặc định một subscriber bền vững.
-        if self.share_group:
-            return f"$share/{self.share_group}/{self.mqtt_topic}"
-        return self.mqtt_topic
+        return self._shared(self.mqtt_topic)
+
+    def _shared(self, topic_filter: str) -> str:
+        return f"$share/{self.share_group}/{topic_filter}" if self.share_group else topic_filter
+
+    @property
+    def subscriptions(self) -> List[str]:
+        """Mọi filter dữ liệu (QoS 1, bắt buộc): cảm biến, rồi trạng thái bơm và kết quả lệnh."""
+        filters = [self.mqtt_topic]
+        if self.actuator_uplink:
+            filters += [self.actuator_state_topic, self.actuator_result_topic]
+        return [self._shared(f) for f in filters]
+
+    @property
+    def kafka_topics(self) -> List[str]:
+        topics = [self.kafka_topic]
+        if self.actuator_uplink:
+            topics += [self.kafka_state_topic, self.kafka_result_topic]
+        return topics
+
+    def kafka_topic_for(self, mqtt_topic: str) -> str:
+        if self.actuator_uplink and mqtt_topic.endswith("/actuator/pump/state"):
+            return self.kafka_state_topic
+        if self.actuator_uplink and mqtt_topic.endswith("/actuator/pump/result"):
+            return self.kafka_result_topic
+        return self.kafka_topic
 
     def producer_config(self) -> Dict[str, object]:
         conf: Dict[str, object] = {
@@ -119,6 +148,9 @@ def from_env(env: Mapping[str, str] = os.environ) -> BridgeConfig:
         broker_sys_metrics=_bool(env.get("BRIDGE_BROKER_SYS_METRICS"), True),
         kafka_bootstrap=get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9094"),
         kafka_topic=get("BRIDGE_KAFKA_TOPIC", "iot.sensor.raw"),
+        actuator_uplink=_bool(env.get("BRIDGE_ACTUATOR_UPLINK"), True),
+        kafka_state_topic=get("BRIDGE_KAFKA_STATE_TOPIC", "iot.actuator.state"),
+        kafka_result_topic=get("BRIDGE_KAFKA_RESULT_TOPIC", "iot.actuator.results"),
         kafka_security_protocol=get("KAFKA_SECURITY_PROTOCOL"),
         kafka_sasl_mechanism=get("KAFKA_SASL_MECHANISM"),
         kafka_sasl_username=get("KAFKA_SASL_USERNAME"),
