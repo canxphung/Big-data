@@ -186,7 +186,7 @@ services:
     networks: [iot_network]
     restart: unless-stopped
 
-  # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → bridge → Kafka → Spark → Redis ---
+  # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → bridge → Kafka → Spark → Redis/Cassandra ---
 
   mosquitto:
     profiles: [pipeline]
@@ -312,6 +312,43 @@ services:
     networks: [iot_network]
     restart: unless-stopped
 
+  cassandra:
+    profiles: [pipeline]
+    image: cassandra:4.1.9
+    environment:
+      # Heap cho máy dev; cassandra-env.sh chỉ dùng khi đặt cả hai biến.
+      MAX_HEAP_SIZE: ${CASSANDRA_MAX_HEAP_SIZE:-768M}
+      HEAP_NEWSIZE: ${CASSANDRA_HEAP_NEWSIZE:-192M}
+      CASSANDRA_CLUSTER_NAME: greenhouse
+    ports:
+      - "127.0.0.1:${CASSANDRA_PUBLISH_PORT:-9042}:9042"
+    volumes:
+      - cassandra_data:/var/lib/cassandra
+    healthcheck:
+      test: [CMD-SHELL, "cqlsh -e 'SELECT release_version FROM system.local' > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    mem_limit: 2g
+    networks: [iot_network]
+    restart: unless-stopped
+
+  cassandra_init:
+    profiles: [pipeline]
+    image: da_cnpm_242-cassandra-init:local
+    build:
+      context: ./infra/cassandra
+      additional_contexts:
+        contracts: ./packages/contracts
+    environment:
+      CASSANDRA_HOST: cassandra
+    depends_on:
+      cassandra:
+        condition: service_healthy
+    networks: [iot_network]
+    restart: "no"
+
   spark_streaming:
     profiles: [pipeline]
     image: da_cnpm_242-spark:local
@@ -327,6 +364,9 @@ services:
       REDIS_DB: "0"
       GREENHOUSE_TZ: ${GREENHOUSE_TZ:-}  # trống: theo topology.timezone của catalog
       Q5_STARTING_OFFSETS: ${Q5_STARTING_OFFSETS:-latest}
+      CASSANDRA_HOST: cassandra
+      Q2_STARTING_OFFSETS: ${Q2_STARTING_OFFSETS:-earliest}
+      Q2_MAX_OFFSETS_PER_TRIGGER: ${Q2_MAX_OFFSETS_PER_TRIGGER:-50000}
     ports:
       - "127.0.0.1:${SPARK_UI_PUBLISH_PORT:-4040}:4040"
     volumes:
@@ -343,6 +383,8 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      cassandra_init:
+        condition: service_completed_successfully
     mem_limit: 2g
     networks: [iot_network]
     restart: unless-stopped
@@ -361,3 +403,4 @@ volumes:
   kafka_data:
   spark_checkpoints:
   simulator_data:
+  cassandra_data:
