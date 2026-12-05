@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Redis Key Patterns, Data Types, and Semantics for Greenhouse IoT & Big Data",
   "keys": [
     {
@@ -60,11 +60,26 @@
       }
     },
     {
+      "pattern": "gh:{gh}:z:{zone}:pump:control",
+      "type": "hash",
+      "description": "Actor đang giữ quyền điều khiển bơm của zone (ADR-0003). Ưu tiên user > schedule > auto; không có key nghĩa là không ai giữ.",
+      "fields": {
+        "actor": "user | schedule | auto",
+        "priority": "3 | 2 | 1",
+        "command_id": "Lệnh đã nhận quyền",
+        "action": "on | off",
+        "until": "ISO-8601 UTC, hết quyền",
+        "until_ms": "epoch ms của until"
+      },
+      "ttl_policy": "PEXPIREAT until. ON: hạn nhận lệnh + duration_s; OFF thủ công: PUMP_MANUAL_HOLD_S (mặc định 900 s); OFF của schedule/auto xóa key",
+      "writer": "core-operations (PumpCommandService); ActuatorFeedback xóa khi lệnh giữ quyền bị rejected/expired/failed/no_result"
+    },
+    {
       "pattern": "cmd:{command_id}",
       "type": "hash",
       "description": "Vòng đời lệnh điều khiển bơm",
       "fields": {
-        "command_id": "UUID",
+        "command_id": "UUID v4, hoặc UUID v5 từ (gh, zone, Idempotency-Key) khi client gửi header này",
         "greenhouse_id": "string",
         "zone_id": "string",
         "action": "on | off",

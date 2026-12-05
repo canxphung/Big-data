@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Greenhouse Big Data Operations API
-  version: 1.1.0
+  version: 1.2.0
   description: Unified Big Data REST API exposed by core-operations and proxied via API Gateway.
 servers:
   - url: /api/v1/core-operations
@@ -289,9 +289,67 @@ paths:
                     type: string
                     format: date-time
 
+  /bigdata/zones/{gh}/{zone}/pump:
+    get:
+      summary: Trạng thái bơm do thiết bị xác nhận và actor đang giữ quyền điều khiển zone
+      operationId: getZonePump
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: gh
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: zone
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Trạng thái bơm
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  greenhouse_id:
+                    type: string
+                  zone_id:
+                    type: string
+                  state:
+                    type: string
+                    nullable: true
+                    enum: [on, off]
+                    description: null khi chưa có xác nhận nào từ thiết bị
+                  command_id:
+                    type: string
+                    nullable: true
+                  event_time:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  control:
+                    type: object
+                    nullable: true
+                    description: null khi không ai giữ quyền
+                    properties:
+                      actor:
+                        type: string
+                        enum: [user, schedule, auto]
+                      command_id:
+                        type: string
+                      action:
+                        type: string
+                        enum: [on, off]
+                      until:
+                        type: string
+                        format: date-time
+
   /bigdata/zones/{gh}/{zone}/pump/{action}:
     post:
-      summary: Điều khiển bơm cho zone chỉ định
+      summary: Điều khiển bơm thủ công cho zone chỉ định (actor = user, ưu tiên cao nhất)
       operationId: controlPump
       security:
         - bearerAuth: []
@@ -312,6 +370,15 @@ paths:
           schema:
             type: string
             enum: [on, off]
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: >-
+            1–128 ký tự ASCII in được. Cùng key ở cùng zone trong 1 ngày trả lại đúng lệnh cũ (200,
+            replayed = true) thay vì tạo lệnh mới; cùng key với action/duration khác trả 409.
+          schema:
+            type: string
+            maxLength: 128
       requestBody:
         content:
           application/json:
@@ -339,10 +406,20 @@ paths:
                   issued_at:
                     type: string
                     format: date-time
+        '200':
+          description: Gửi lại cùng Idempotency-Key; trả lệnh cũ với trạng thái hiện tại
+        '400':
+          description: Tham số không hợp lệ
         '401':
           description: Unauthorized
         '403':
           description: Forbidden
+        '409':
+          description: >-
+            Zone đang do actor ưu tiên cao hơn giữ (detail.holder, detail.until), hoặc Idempotency-Key đã
+            dùng cho lệnh khác
+        '503':
+          description: Kafka không nhận lệnh; không có lệnh nào được tạo
 
   /bigdata/commands/{command_id}:
     get:

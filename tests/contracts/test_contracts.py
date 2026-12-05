@@ -134,6 +134,7 @@ class StorageContractTest(unittest.TestCase):
         self.assertIn('pipeline:metrics:latest', patterns)
         by_pattern = {k['pattern']: k for k in redis_keys['keys']}
         self.assertEqual(by_pattern['gh:{gh}:z:{zone}:actuator:pump:state']['fields']['state'], 'on | off')
+        self.assertEqual(by_pattern['gh:{gh}:z:{zone}:pump:control']['fields']['actor'], 'user | schedule | auto')
         latest_fields = set(by_pattern['gh:{gh}:z:{zone}:latest:{sensor_type}']['fields'])
         self.assertEqual(latest_fields, set(by_pattern['gh:{gh}:water_level:latest']['fields']))
 
@@ -148,11 +149,13 @@ class StorageContractTest(unittest.TestCase):
             '/bigdata/alerts:',
             '/bigdata/daily-stats:',
             '/bigdata/pipeline/metrics:',
+            '/bigdata/zones/{gh}/{zone}/pump:',
             '/bigdata/zones/{gh}/{zone}/pump/{action}:',
             '/bigdata/commands/{command_id}:'
         ]
         for p in required_paths:
             self.assertIn(p, api_text, f"Missing path {p}")
+        self.assertIn('name: Idempotency-Key', api_text)
 
 
 if __name__ == '__main__':
