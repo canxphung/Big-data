@@ -61,8 +61,8 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
 
 ## Pipeline Big Data (đang xây dựng, R1)
 
-Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest, nên
-`/api/sensors/snapshot` của core có số liệu thật. **Chưa có Cassandra/HDFS** (Q1/Q2), nên chưa có
+Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest và
+Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày). **Chưa có HDFS** (Q1 bronze) và API đọc
 lịch sử; core mới đọc một zone (`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID`, mặc định `gh01/z1`).
 
 | Service | Địa chỉ | Ghi chú |
@@ -72,7 +72,9 @@ lịch sử; core mới đọc một zone (`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE
 | kafka_init | chạy một lần rồi thoát 0 | `infra/kafka/create-topics.sh`, idempotent |
 | mqtt_bridge | `mqtt_bridge:9108` (`/metrics`, `/healthz`), không publish ra host | At-least-once, ACK MQTT sau khi Kafka xác nhận; [bigdata/ingestion/README.md](../../bigdata/ingestion/README.md) |
 | simulator | — | 111 luồng ≈ 16,7 msg/s; cấu hình ở [bigdata/simulator/README.md](../../bigdata/simulator/README.md) |
-| spark_streaming | UI host `localhost:${SPARK_UI_PUBLISH_PORT:-4040}` | Q5: Kafka → Redis `gh:{gh}:z:{zone}:latest:{type}`, checkpoint ở volume `spark_checkpoints`; [bigdata/spark/README.md](../../bigdata/spark/README.md) |
+| cassandra | `cassandra:9042`, host `localhost:${CASSANDRA_PUBLISH_PORT:-9042}` | 4.1.9, heap 768 MB, volume `cassandra_data` |
+| cassandra_init | chạy một lần rồi thoát 0 | Tạo keyspace `iot` từ `packages/contracts/cql/schema.cql` |
+| spark_streaming | UI host `localhost:${SPARK_UI_PUBLISH_PORT:-4040}` | Q5 → Redis latest, Q2 → Cassandra; checkpoint ở volume `spark_checkpoints`; [bigdata/spark/README.md](../../bigdata/spark/README.md) |
 
 ```bash
 make up MODE=pipeline
@@ -92,7 +94,7 @@ make test-spark
 
 Image simulator, bridge và Spark lấy `sensor_catalog.json` qua `additional_contexts` của Compose, nên
 cần BuildKit (mặc định trên Docker hiện tại); builder legacy `DOCKER_BUILDKIT=0` không build được ba
-service này. Spark cần khoảng 1,5 GB RAM (`mem_limit: 2g`).
+service này. Spark và Cassandra mỗi service cần khoảng 1,5 GB RAM (`mem_limit: 2g`).
 
 Không có bind mount source trên `/app` trong cấu hình chạy chính. Khi sửa code,
 chạy lại `make up` để build image. Chạy frontend bằng `npm run dev` khi cần HMR.

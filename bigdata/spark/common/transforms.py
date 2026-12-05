@@ -23,6 +23,10 @@ ERROR_REASONS = ("invalid_envelope", "invalid_json", "not_object", "invalid_utf8
                  "invalid_schema", "unsupported_schema_version", "unknown_sensor_type", "scope_mismatch",
                  "unit_mismatch", "out_of_range", "naive_timestamp", "invalid_timestamp", "future_event")
 
+# Cột của iot.sensor_readings, đúng thứ tự trong packages/contracts/cql/schema.cql (Q2).
+SENSOR_READINGS_COLUMNS = ("greenhouse_id", "zone_id", "sensor_type", "day", "event_time", "message_id", "device_id",
+                           "scope", "value", "unit", "status", "quality", "seq", "boot_id", "source", "ingest_time")
+
 # Cột của bản ghi latest ghi ra serving layer.
 LATEST_FIELDS = ("greenhouse_id", "zone_id", "scope", "sensor_type", "value", "unit", "event_time", "seq",
                  "boot_id", "source", "message_id", "status", "quality")
@@ -120,3 +124,21 @@ def latest_per_key(readings: DataFrame) -> DataFrame:
             .groupBy("greenhouse_id", "zone_id", "sensor_type")
             .agg(newest.alias("r"))
             .select("r.*"))
+
+
+def cassandra_rows(readings: DataFrame, greenhouse_scope_key: str) -> DataFrame:
+    """Bản ghi valid → dòng của `iot.sensor_readings` (Q2).
+
+    Cảm biến scope nhà kính lưu `zone_id = greenhouse_scope_key` (`_greenhouse`) vì zone_id nằm trong khóa
+    (ADR-0002). Khóa có `message_id`, nên ghi lại cùng bản tin (replay, at-least-once) cập nhật đúng dòng cũ
+    với cùng giá trị thay vì sinh dòng mới. `day` theo ngày UTC của event_time.
+    """
+    return (readings.filter(F.col("quality") == "valid")
+            .select(F.col("greenhouse_id"),
+                    F.coalesce(F.col("zone_id"), F.lit(greenhouse_scope_key)).alias("zone_id"),
+                    F.col("sensor_type"),
+                    F.to_date("event_ts").alias("day"),
+                    F.col("event_ts").alias("event_time"),
+                    "message_id", "device_id", "scope", "value", "unit", "status", "quality", "seq", "boot_id",
+                    "source",
+                    F.to_timestamp("ingest_time").alias("ingest_time")))

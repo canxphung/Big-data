@@ -281,7 +281,7 @@ agg_1m = (clean.groupBy(F.window("event_time", "1 minute"),
 | Query | Đầu vào | Xử lý | Output mode, trigger | Sink |
 | --- | --- | --- | --- | --- |
 | Q1 Bronze | Sau parse (gồm cả invalid) | Không gộp | append, 60 s | HDFS Parquet `/iot/bronze/sensor_readings`, partition `date`, `sensor_type` |
-| Q2 Raw time-series | Clean | Không gộp | append, 5 s, `foreachBatch` | Cassandra `sensor_readings` (TTL 30 ngày) |
+| Q2 Raw time-series | Clean | Không gộp | append, 5 s, `foreachBatch` | Cassandra `sensor_readings` (TTL 30 ngày) (đã chạy, [bigdata/spark](../../bigdata/spark/README.md)) |
 | Q3 Aggregate 1 phút | Clean | Cửa sổ tumbling 1 phút theo gh, zone, sensor: avg, min, max, stddev, count | update, 5 s, `foreachBatch` | Cassandra `sensor_agg_1m` (upsert theo khóa, cửa sổ tự chốt khi qua watermark) |
 | Q4 Alerts | Clean + aggregate + `iot.actuator.state` | Rule ở bảng dưới, chỉ phát khi trạng thái đổi | append, 5 s | Kafka `iot.alerts` + Cassandra `alerts` |
 | Q5 Serving | Clean | Bản ghi mới nhất mỗi (gh, zone, sensor) trong batch, dùng `max_by` theo `(event_time, seq)`; Lua chỉ ghi khi mới hơn | update, 5 s, `foreachBatch` | Redis hash `gh:{gh}:z:{zone}:latest:{sensor_type}` (đã chạy, [bigdata/spark](../../bigdata/spark/README.md)) |

@@ -152,6 +152,31 @@ class SparkTransformTest(unittest.TestCase):
         z1 = latest[("z1", "temperature")]
         self.assertEqual((z1["value"], z1["seq"], z1["event_time"]), (22.0, 7, "2026-11-05T01:00:05.000Z"))
 
+    def test_cassandra_rows_match_contract_table(self):
+        import re
+        from common.transforms import SENSOR_READINGS_COLUMNS, cassandra_rows, parse_readings
+
+        cql = (ROOT / "packages/contracts/cql/schema.cql").read_text(encoding="utf-8")
+        body = re.search(r"CREATE TABLE IF NOT EXISTS iot\.sensor_readings \((.*?)PRIMARY KEY", cql, re.S).group(1)
+        columns = tuple(line.strip().split()[0] for line in body.splitlines() if line.strip())
+        self.assertEqual(SENSOR_READINGS_COLUMNS, columns)
+
+        values = [kafka_value(event(event_time="2026-11-05T23:59:59.500Z", seq=4)),
+                  kafka_value(event(sensor_type="water_level", unit="%", scope="greenhouse", zone_id=None,
+                                    device_id="gh01-water_level", value=50.0),
+                              "greenhouse/gh01/_greenhouse/sensor/water_level"),
+                  kafka_value(event(value=500.0))]  # invalid: không vào Cassandra
+        df = self.spark.createDataFrame([(v,) for v in values], "value string")
+        rows = [r.asDict() for r in cassandra_rows(parse_readings(df, self.catalog, TZ), "_greenhouse").collect()]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(tuple(rows[0]), SENSOR_READINGS_COLUMNS)
+        temp, tank = rows
+        self.assertEqual((str(temp["day"]), temp["quality"], temp["seq"], temp["source"]),
+                         ("2026-11-05", "valid", 4, "simulator"))
+        self.assertEqual(temp["event_time"].isoformat(), "2026-11-05T23:59:59.500000")  # UTC (session tz)
+        self.assertEqual((tank["zone_id"], tank["scope"], tank["status"]), ("_greenhouse", "greenhouse", "normal"))
+        self.assertIsNotNone(temp["ingest_time"])
+
     def test_requires_utc_session(self):
         from common.transforms import parse_readings
 
