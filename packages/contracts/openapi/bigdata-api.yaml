@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Greenhouse Big Data Operations API
-  version: 1.3.0
+  version: 1.4.0
   description: Unified Big Data REST API exposed by core-operations and proxied via API Gateway.
 servers:
   - url: /api/v1/core-operations
@@ -238,7 +238,12 @@ paths:
 
   /bigdata/aggregates:
     get:
-      summary: Truy vấn số liệu tổng hợp cửa sổ 1 phút từ Cassandra
+      summary: Cửa sổ 1 phút đã chốt từ Cassandra (Spark Q3)
+      description: >-
+        Từ iot.sensor_agg_1m. Chỉ có cửa sổ đã chốt sau watermark (ADR-0004), nên phút gần nhất có sẵn trễ khoảng
+        3 phút so với hiện tại; giá trị của phút đang chạy xem ở /readings hoặc /zones/{gh}/{zone}/latest.
+        window_start trong [from, to), tối đa 31 ngày, mới nhất trước. Trang kế tiếp: gửi lại đúng các tham số
+        cùng next_cursor. Trang có thể ít hơn limit (do lọc zone) mà vẫn có next_cursor; đọc tới khi null.
       operationId: getAggregates
       parameters:
         - name: gh
@@ -249,6 +254,12 @@ paths:
         - name: sensor_type
           in: query
           required: true
+          schema:
+            type: string
+        - name: zone
+          in: query
+          required: false
+          description: Lọc một zone; bỏ trống thì trả mọi zone. Bị bỏ qua với cảm biến scope greenhouse.
           schema:
             type: string
         - name: from
@@ -263,6 +274,16 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 500
+            maximum: 2000
+        - name: cursor
+          in: query
+          schema:
+            type: string
       responses:
         '200':
           description: Dữ liệu tổng hợp cửa sổ
@@ -271,14 +292,66 @@ paths:
               schema:
                 type: object
                 properties:
+                  greenhouse_id:
+                    type: string
+                  sensor_type:
+                    type: string
+                  zone_id:
+                    type: string
+                    nullable: true
+                  unit:
+                    type: string
+                  window_s:
+                    type: integer
+                    example: 60
+                  final_only:
+                    type: boolean
+                    description: true — mọi item là cửa sổ đã chốt
                   items:
                     type: array
                     items:
                       type: object
+                      properties:
+                        window_start:
+                          type: string
+                          format: date-time
+                        window_end:
+                          type: string
+                          format: date-time
+                        zone_id:
+                          type: string
+                          nullable: true
+                        avg:
+                          type: number
+                        min:
+                          type: number
+                        max:
+                          type: number
+                        stddev:
+                          type: number
+                          nullable: true
+                          description: null khi cửa sổ chỉ có một mẫu
+                        count:
+                          type: integer
+                          description: Số bản valid khác nhau (theo message_id)
+                        is_final:
+                          type: boolean
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '400':
+          description: Tham số sai (sensor_type lạ, khoảng > 31 ngày, thiếu timezone, cursor của truy vấn khác)
+        '503':
+          description: Cassandra không sẵn sàng
 
   /bigdata/alerts:
     get:
-      summary: Danh sách cảnh báo thời gian thực và lịch sử
+      summary: Danh sách cảnh báo (Spark Q4)
+      description: >-
+        Từ Cassandra iot.alerts, mỗi episode một dòng ở trạng thái mới nhất (sự kiện từng transition nằm ở Kafka
+        iot.alerts, schema alert.v1). Lọc theo lúc bắt đầu episode trong [from, to): mặc định 7 ngày gần nhất,
+        tối đa 31 ngày, mới nhất trước. Cảnh báo còn mở nhưng bắt đầu trước from không có trong kết quả. Lọc
+        severity/rule/status không làm sai phân trang; trang có thể ít hơn limit mà vẫn có next_cursor.
       operationId: getAlerts
       parameters:
         - name: gh
@@ -286,16 +359,44 @@ paths:
           required: true
           schema:
             type: string
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
         - name: severity
           in: query
           schema:
             type: string
             enum: [warning, critical]
+        - name: rule
+          in: query
+          schema:
+            type: string
+            enum: [threshold, out_of_range, stuck_sensor, device_silent, pump_no_flow, leak]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, active, resolved]
+            default: all
         - name: limit
           in: query
           schema:
             type: integer
             default: 100
+            maximum: 2000
+        - name: cursor
+          in: query
+          schema:
+            type: string
       responses:
         '200':
           description: Danh sách cảnh báo
@@ -304,10 +405,57 @@ paths:
               schema:
                 type: object
                 properties:
+                  greenhouse_id:
+                    type: string
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
                   alerts:
                     type: array
                     items:
                       type: object
+                      properties:
+                        alert_id:
+                          type: string
+                        started_at:
+                          type: string
+                          format: date-time
+                        zone_id:
+                          type: string
+                          nullable: true
+                        device_id:
+                          type: string
+                        sensor_type:
+                          type: string
+                        rule:
+                          type: string
+                        severity:
+                          type: string
+                          enum: [warning, critical]
+                        value:
+                          type: number
+                          nullable: true
+                        threshold:
+                          type: number
+                          nullable: true
+                        message:
+                          type: string
+                        resolved:
+                          type: boolean
+                        resolved_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '400':
+          description: Tham số sai (severity/rule/status lạ, khoảng > 31 ngày, cursor của truy vấn khác)
+        '503':
+          description: Cassandra không sẵn sàng
 
   /bigdata/daily-stats:
     get:
