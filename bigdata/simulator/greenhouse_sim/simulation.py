@@ -104,11 +104,13 @@ class Pump:
     zone_id: str
     remote: bool
     state_topic: str
+    result_topic: str
     off_at: Optional[datetime] = None
     command_id: Optional[str] = None
-    seq: int = 0
+    seq: int = 0  # dùng chung cho pump_state và pump_command_result trong một boot
+    # command_id → payload kết quả đã gửi, để gửi lại đúng bản cũ khi nhận trùng lệnh.
     # Chống trùng trong bộ nhớ; dedup bền qua restart thuộc A02-05.
-    seen_commands: "OrderedDict[str, bool]" = field(default_factory=OrderedDict)
+    seen_commands: "OrderedDict[str, bytes]" = field(default_factory=OrderedDict)
 
 
 class Simulation:
@@ -129,7 +131,8 @@ class Simulation:
                                             tz_offset_hours, auto_refill)
         self.max_step_s = float(min(s.period_s for s in catalog.sensors.values()))
         self.primary_zones = set(primary_zones)
-        self.stats = {"sensor_events": 0, "pump_states": 0, "commands": 0, "commands_rejected": 0}
+        self.stats = {"sensor_events": 0, "pump_states": 0, "command_results": 0, "commands": 0,
+                      "commands_rejected": 0}
 
         gh_key = catalog.greenhouse_scope_key
         self.nodes: Dict[str, Node] = {}
@@ -146,7 +149,8 @@ class Simulation:
                 remote = node_key in self.primary_zones
                 base = f"greenhouse/{gh_id}/{zone_id}"
                 self.nodes[node_key] = Node(node_key, f"{base}/status", f"{base}/cmd/pump" if remote else None)
-                self.pumps[node_key] = Pump(node_key, gh_id, zone_id, remote, f"{base}/actuator/pump/state")
+                self.pumps[node_key] = Pump(node_key, gh_id, zone_id, remote, f"{base}/actuator/pump/state",
+                                            f"{base}/actuator/pump/result")
                 for sensor in catalog.zone_sensors():
                     self._add_device(f"{gh_id}-{zone_id}-{sensor.sensor_type}", gh_id, zone_id, node_key,
                                      f"{base}/sensor/{sensor.sensor_type}", sensor)
@@ -261,6 +265,25 @@ class Simulation:
         self.stats["pump_states"] += 1
         return Outgoing(pump.node, pump.state_topic, _dumps(payload), retain=retain)
 
+    def _command_result(self, pump: Pump, command_id: str, result: str, reason: Optional[str] = None) -> Outgoing:
+        """pump_command_result.v1: không retained, ghi nhớ để gửi lại nguyên văn khi nhận trùng lệnh."""
+        payload = {
+            "command_id": command_id,
+            "result": result,
+            "reason": reason,
+            "event_time": iso_utc(self.now),
+            "boot_id": self.boot_id,
+            "seq": pump.seq,
+        }
+        pump.seq += 1
+        self.stats["command_results"] += 1
+        out = Outgoing(pump.node, pump.result_topic, _dumps(payload), retain=False)
+        seen = pump.seen_commands
+        seen[command_id] = out.payload
+        while len(seen) > SEEN_COMMANDS_LIMIT:
+            seen.popitem(last=False)
+        return out
+
     def _control_pumps(self, t: datetime) -> List[Outgoing]:
         out = []
         for pump in self.pumps.values():
@@ -282,8 +305,8 @@ class Simulation:
         return out
 
     def handle_command(self, node: str, raw: bytes, now: datetime) -> List[Outgoing]:
-        """Xử lý pump_command.v1. Trạng thái on/off là retained (trạng thái thật của bơm);
-        rejected/expired là phản hồi không retained để không che trạng thái thật.
+        """Xử lý pump_command.v1. Mỗi command_id nhận đúng một pump_command_result (không retained);
+        lệnh được áp dụng thì gửi thêm pump_state mới (retained, chỉ on/off).
         Mô hình được chạy tới ``now`` trước, nên kết quả gồm cả các bản tin tới hạn trong khoảng đó."""
         out = self.advance(now) if now > self.now else []
         out.extend(self._apply_command(node, raw, now))
@@ -305,49 +328,49 @@ class Simulation:
             logger.warning("Bỏ lệnh không đọc được trên %s (không có command_id để phản hồi)", node)
             return []
 
-        seen = pump.seen_commands
-        if command_id in seen:
-            # Gửi lại cùng command_id: không chạy lại timer, chỉ xác nhận lại trạng thái hiện tại.
-            return [self._pump_state(pump, "on" if self._pump_on(pump) else "off", retain=True)]
-        seen[command_id] = True
-        while len(seen) > SEEN_COMMANDS_LIMIT:
-            seen.popitem(last=False)
+        previous = pump.seen_commands.get(command_id)
+        if previous is not None:
+            # Gửi lại cùng command_id: không chạy lại lệnh hay timer, chỉ gửi lại đúng kết quả cũ.
+            return [Outgoing(pump.node, pump.result_topic, previous, retain=False)]
 
-        reason = _command_problem(command, pump)
-        if reason:
+        problem = _command_problem(command, pump)
+        if problem:
+            code, detail = problem
             self.stats["commands_rejected"] += 1
-            logger.warning("Từ chối lệnh %s trên %s: %s", command_id, node, reason)
-            return [self._pump_state(pump, "rejected", retain=False, command_id=command_id)]
+            logger.warning("Từ chối lệnh %s trên %s: %s (%s)", command_id, node, code, detail)
+            return [self._command_result(pump, command_id, "rejected", code)]
         if now > parse_iso(command["expires_at"]):
             self.stats["commands_rejected"] += 1
-            return [self._pump_state(pump, "expired", retain=False, command_id=command_id)]
+            return [self._command_result(pump, command_id, "expired")]
 
+        applied = self._command_result(pump, command_id, "applied")
         pump.command_id = command_id
         if command["action"] == "on":
             self._set_pump(pump, True)
             pump.off_at = now + timedelta(seconds=command["duration_s"])
-            return [self._pump_state(pump, "on", retain=True)]
+            return [applied, self._pump_state(pump, "on", retain=True)]
         self._set_pump(pump, False)
         pump.off_at = None
-        return [self._pump_state(pump, "off", retain=True)]
+        return [applied, self._pump_state(pump, "off", retain=True)]
 
 
-def _command_problem(command: dict, pump: Pump) -> Optional[str]:
+def _command_problem(command: dict, pump: Pump) -> Optional[Tuple[str, str]]:
+    """(mã lý do theo pump_command_result.v1, chi tiết cho log) hoặc None nếu lệnh hợp lệ."""
     missing = [name for name in COMMAND_REQUIRED if name not in command]
     if missing:
-        return "thiếu " + ", ".join(missing)
+        return "missing_field", "thiếu " + ", ".join(missing)
     if not pump.remote:
-        return "zone do bộ điều khiển cục bộ quản lý"
+        return "local_controller", "zone do bộ điều khiển cục bộ quản lý"
     if command["greenhouse_id"] != pump.greenhouse_id or command["zone_id"] != pump.zone_id:
-        return "greenhouse_id/zone_id không khớp topic"
+        return "scope_mismatch", "greenhouse_id/zone_id không khớp topic"
     if command["action"] not in ("on", "off"):
-        return "action không hợp lệ"
+        return "invalid_action", "action không hợp lệ"
     if parse_iso(command["issued_at"]) is None or parse_iso(command["expires_at"]) is None:
-        return "issued_at/expires_at không phải ISO-8601 có timezone"
+        return "invalid_timestamp", "issued_at/expires_at không phải ISO-8601 có timezone"
     if command["action"] == "on":
         duration = command.get("duration_s")
         if not isinstance(duration, int) or isinstance(duration, bool) or not 1 <= duration <= MAX_DURATION_S:
-            return f"duration_s phải là số nguyên trong [1, {MAX_DURATION_S}]"
+            return "invalid_duration", f"duration_s phải là số nguyên trong [1, {MAX_DURATION_S}]"
     return None
 
 

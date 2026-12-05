@@ -43,15 +43,20 @@ docker compose --profile pipeline exec mosquitto mosquitto_sub -v -t 'greenhouse
 | Lên | `greenhouse/{gh}/{zone}/sensor/{sensor_type}` | `sensor_event.v1`, QoS 1 |
 | Lên | `greenhouse/{gh}/_greenhouse/sensor/water_level` | scope nhà kính, `zone_id = null` |
 | Lên | `greenhouse/{gh}/{zone}/status` | `online`/`offline`, retained, Last Will |
-| Lên | `greenhouse/{gh}/{zone}/actuator/pump/state` | `pump_state.v1` |
+| Lên | `greenhouse/{gh}/{zone}/actuator/pump/state` | `pump_state.v1`, chỉ `on`/`off`, retained |
+| Lên | `greenhouse/{gh}/{zone}/actuator/pump/result` | `pump_command_result.v1`, không retained, một kết quả mỗi `command_id` |
 | Xuống | `greenhouse/{gh}/{zone}/cmd/pump` | `pump_command.v1`, chỉ zone trong `SIM_PRIMARY_ZONES` |
 
 Mỗi zone (và bồn nước mỗi nhà kính) là một kết nối MQTT riêng, như một vi điều khiển.
 `boot_id` đổi mỗi lần khởi động; `seq` tăng liên tục trong `(device_id, boot_id)`.
 
-Trạng thái bơm `on`/`off` là retained (trạng thái thật của bơm). `rejected`/`expired`
-được gửi **không retained** để không che trạng thái thật. Đây là cách hiểu
-`pump_state.v1` của simulator, cần A00 xác nhận khi chốt A02-05.
+Topic `state` chỉ mang trạng thái vật lý của bơm (`on`/`off`, retained). Kết quả xử lý lệnh đi
+trên topic `result`: `applied` (rồi state mới), `rejected` kèm mã `reason` (`missing_field`,
+`local_controller`, `scope_mismatch`, `invalid_action`, `invalid_timestamp`, `invalid_duration`),
+hoặc `expired`. Nhận lại cùng `command_id` thì gửi lại nguyên văn kết quả cũ, không chạy lại lệnh.
+`seq` dùng chung cho state và result. Schema `pump_command_result.v1` và `pump_state.v1` bản chỉ
+còn `on`/`off` đang chờ A00 duyệt trong
+[docs/agents/proposals/contract-v1.1](../../docs/agents/proposals/contract-v1.1/README.md).
 
 Thử lệnh bơm bằng tay:
 
@@ -83,6 +88,6 @@ make test-bigdata   # python3 -m unittest discover -s bigdata/tests -v
 ## Chưa làm
 
 - Chèn lỗi spike/stuck/dropout/duplicate/late/malformed/pump_fault và ground truth (A02-03).
-- Bridge MQTT ↔ Kafka (A02-04), downlink lệnh và dedup bền qua restart (A02-05).
+- Downlink lệnh qua bridge, forward state/result vào Kafka và dedup bền qua restart (A02-05).
 - Profile medium/load và backfill (A02-06).
 - Trạng thái vật lý (độ ẩm đất, bồn) khởi tạo lại mỗi lần restart.

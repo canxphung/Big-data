@@ -45,6 +45,18 @@ def pump_states(out, node="gh01/z1"):
     return [o for o in out if o.node == node and o.topic.endswith("/actuator/pump/state")]
 
 
+def pump_results(out, node="gh01/z1"):
+    return [o for o in out if o.node == node and o.topic.endswith("/actuator/pump/result")]
+
+
+def draft_schema(name):
+    """Schema đã vào contract nếu có, nếu không thì bản nháp của đề xuất contract v1.1."""
+    for path in (ROOT / "packages/contracts/schemas" / name, ROOT / "docs/agents/proposals/contract-v1.1" / name):
+        if path.is_file():
+            return json.loads(path.read_text(encoding="utf-8"))
+    return None
+
+
 def command(action="on", duration_s=600, now=START, **overrides):
     payload = {
         "command_id": "cmd-1", "greenhouse_id": "gh01", "zone_id": "z1", "action": action,
@@ -180,8 +192,11 @@ class PumpTest(unittest.TestCase):
         moisture_before, tank_before = zone.soil_moisture, greenhouse.tank_liters
 
         acks = sim.handle_command("gh01/z1", command(duration_s=600, now=sim.now), sim.now)
-        self.assertEqual([(a.json()["state"], a.json()["command_id"], a.retain) for a in acks],
+        self.assertEqual([(a.json()["result"], a.json()["command_id"], a.retain) for a in pump_results(acks)],
+                         [("applied", "cmd-1", False)])
+        self.assertEqual([(a.json()["state"], a.json()["command_id"], a.retain) for a in pump_states(acks)],
                          [("on", "cmd-1", True)])
+        self.assertEqual(acks[0].topic, "greenhouse/gh01/z1/actuator/pump/result")  # result trước state
 
         during = run(sim, 540)
         flows = [e["value"] for e in sensor_events(during)
@@ -196,27 +211,34 @@ class PumpTest(unittest.TestCase):
         self.assertEqual(states, [("off", "cmd-1", True)])
         self.assertFalse(zone.pump_on)
 
-    def test_duplicate_command_does_not_restart_timer(self):
+    def test_duplicate_command_resends_same_result_without_restarting_timer(self):
         sim = make_sim()
-        sim.handle_command("gh01/z1", command(duration_s=120), START)
+        first = pump_results(sim.handle_command("gh01/z1", command(duration_s=120), START))
         run(sim, 60)
         again = sim.handle_command("gh01/z1", command(duration_s=120), sim.now)
-        self.assertEqual([a.json()["state"] for a in again], ["on"])
+        self.assertEqual([a.payload for a in again], [first[0].payload])  # đúng bản cũ, kể cả event_time/seq
+        self.assertEqual(pump_states(again), [])
         out = run(sim, 62, step_s=2)
         self.assertEqual([o.json()["state"] for o in pump_states(out)], ["off"])
 
-    def test_expired_and_invalid_commands_are_rejected_without_retain(self):
+    def test_expired_and_invalid_commands_get_result_and_leave_state_alone(self):
         sim = make_sim()
         cases = {
             "expired": command(command_id="c-exp", expires_at=iso_utc(START - timedelta(seconds=1))),
             "wrong-zone": command(command_id="c-zone", zone_id="z2"),
             "bad-duration": command(command_id="c-dur", duration_s=0),
+            "bad-action": command(command_id="c-act", action="toggle"),
+            "naive-time": command(command_id="c-time", expires_at="2026-11-02T00:05:00"),
             "missing": json.dumps({"command_id": "c-miss", "action": "on"}).encode(),
         }
-        expected = {"expired": "expired", "wrong-zone": "rejected", "bad-duration": "rejected", "missing": "rejected"}
+        expected = {"expired": ("expired", None), "wrong-zone": ("rejected", "scope_mismatch"),
+                    "bad-duration": ("rejected", "invalid_duration"), "bad-action": ("rejected", "invalid_action"),
+                    "naive-time": ("rejected", "invalid_timestamp"), "missing": ("rejected", "missing_field")}
         for name, raw in cases.items():
             acks = sim.handle_command("gh01/z1", raw, START)
-            self.assertEqual([(a.json()["state"], a.retain) for a in acks], [(expected[name], False)], name)
+            self.assertEqual(pump_states(acks), [], name)  # topic state (retained) không bị đè
+            self.assertEqual([(a.json()["result"], a.json()["reason"], a.retain) for a in acks],
+                             [expected[name] + (False,)], name)
         self.assertEqual(sim.handle_command("gh01/z1", b"{not json", START), [])
         self.assertFalse(sim.model.zone("gh01", "z1").pump_on)
 
@@ -232,7 +254,34 @@ class PumpTest(unittest.TestCase):
     def test_command_to_locally_controlled_zone_is_rejected(self):
         sim = make_sim()
         acks = sim.handle_command("gh01/z2", command(zone_id="z2"), START)
-        self.assertEqual([a.json()["state"] for a in acks], ["rejected"])
+        self.assertEqual([(a.json()["result"], a.json()["reason"]) for a in acks], [("rejected", "local_controller")])
+
+    def test_pump_messages_match_schemas_and_share_seq(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema chưa cài")
+        sim = make_sim()
+        out = list(sim.initial_messages())
+        out += sim.handle_command("gh01/z1", command(command_id="c-1", duration_s=60), START)
+        out += sim.handle_command("gh01/z1", command(command_id="c-2", duration_s=0), START)
+        out += run(sim, 120, step_s=2)
+        out += sim.handle_command("gh01/z1", command(command_id="c-3", action="off", now=sim.now), sim.now)
+        states, results = pump_states(out), pump_results(out)
+        self.assertEqual([r.json()["result"] for r in results], ["applied", "rejected", "applied"])
+        for name, messages in (("pump_state.v1.schema.json", states), ("pump_command_result.v1.schema.json", results)):
+            schema = draft_schema(name)
+            self.assertIsNotNone(schema, name)
+            validator = jsonschema.Draft202012Validator(schema)
+            for message in messages:
+                self.assertEqual([e.message for e in validator.iter_errors(message.json())], [], message.payload)
+        # pump_state.v1 hiện có trong contract vẫn nhận mọi bản tin state mới (chỉ còn on/off).
+        current = jsonschema.Draft202012Validator(json.loads(
+            (ROOT / "packages/contracts/schemas/pump_state.v1.schema.json").read_text(encoding="utf-8")))
+        self.assertTrue(all(current.is_valid(m.json()) for m in states))
+        seqs = [m.json()["seq"] for m in out if m.node == "gh01/z1" and "/actuator/pump/" in m.topic]
+        self.assertEqual(seqs, sorted(seqs))
+        self.assertEqual(len(seqs), len(set(seqs)))
 
     def test_local_controller_has_hysteresis(self):
         sim = make_sim()
