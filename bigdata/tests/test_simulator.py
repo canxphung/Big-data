@@ -49,12 +49,8 @@ def pump_results(out, node="gh01/z1"):
     return [o for o in out if o.node == node and o.topic.endswith("/actuator/pump/result")]
 
 
-def draft_schema(name):
-    """Schema đã vào contract nếu có, nếu không thì bản nháp của đề xuất contract v1.1."""
-    for path in (ROOT / "packages/contracts/schemas" / name, ROOT / "docs/agents/proposals/contract-v1.1" / name):
-        if path.is_file():
-            return json.loads(path.read_text(encoding="utf-8"))
-    return None
+def contract_schema(name):
+    return json.loads((ROOT / "packages/contracts/schemas" / name).read_text(encoding="utf-8"))
 
 
 def command(action="on", duration_s=600, now=START, **overrides):
@@ -70,6 +66,10 @@ def command(action="on", duration_s=600, now=START, **overrides):
 
 
 class TopologyTest(unittest.TestCase):
+    def test_timezone_comes_from_catalog(self):
+        self.assertEqual(CATALOG.timezone, "Asia/Ho_Chi_Minh")
+        self.assertEqual(CATALOG.utc_offset_hours(START), 7.0)
+
     def test_demo_topology_matches_catalog(self):
         sim = Simulation(CATALOG, CATALOG.greenhouses, CATALOG.zones_per_greenhouse, seed=1, start=START)
         self.assertEqual(len(sim.devices), 111)
@@ -270,15 +270,9 @@ class PumpTest(unittest.TestCase):
         states, results = pump_states(out), pump_results(out)
         self.assertEqual([r.json()["result"] for r in results], ["applied", "rejected", "applied"])
         for name, messages in (("pump_state.v1.schema.json", states), ("pump_command_result.v1.schema.json", results)):
-            schema = draft_schema(name)
-            self.assertIsNotNone(schema, name)
-            validator = jsonschema.Draft202012Validator(schema)
+            validator = jsonschema.Draft202012Validator(contract_schema(name))
             for message in messages:
                 self.assertEqual([e.message for e in validator.iter_errors(message.json())], [], message.payload)
-        # pump_state.v1 hiện có trong contract vẫn nhận mọi bản tin state mới (chỉ còn on/off).
-        current = jsonschema.Draft202012Validator(json.loads(
-            (ROOT / "packages/contracts/schemas/pump_state.v1.schema.json").read_text(encoding="utf-8")))
-        self.assertTrue(all(current.is_valid(m.json()) for m in states))
         seqs = [m.json()["seq"] for m in out if m.node == "gh01/z1" and "/actuator/pump/" in m.topic]
         self.assertEqual(seqs, sorted(seqs))
         self.assertEqual(len(seqs), len(set(seqs)))

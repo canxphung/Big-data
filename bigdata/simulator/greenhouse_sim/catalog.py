@@ -2,8 +2,10 @@
 import json
 import os
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 _HERE = Path(__file__).resolve()
 
@@ -24,7 +26,12 @@ class Catalog:
     greenhouses: int
     zones_per_greenhouse: int
     greenhouse_scope_key: str
+    timezone: str  # IANA, giờ địa phương của nhà kính
     sensors: Dict[str, SensorDef]
+
+    def utc_offset_hours(self, at: datetime) -> float:
+        """Độ lệch giờ địa phương so với UTC tại thời điểm `at` (tính cả giờ mùa hè nếu múi giờ có)."""
+        return ZoneInfo(self.timezone).utcoffset(at).total_seconds() / 3600
 
     def zone_sensors(self) -> List[SensorDef]:
         return [s for s in self.sensors.values() if s.scope == "zone"]
@@ -74,5 +81,6 @@ def parse_catalog(raw: dict) -> Catalog:
         greenhouses=int(topology["greenhouses"]),
         zones_per_greenhouse=int(topology["zones_per_greenhouse"]),
         greenhouse_scope_key=topology["greenhouse_scope_key"],
+        timezone=topology["timezone"],
         sensors=sensors,
     )

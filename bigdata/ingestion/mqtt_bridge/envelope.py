@@ -5,8 +5,7 @@ nếu không phải UTF-8) để bronze lưu được cả JSON hỏng. Bridge c
 `device_id` trong payload nếu hợp lệ, nếu không thì suy từ MQTT topic. Spark chịu trách nhiệm
 kiểm tra schema, khoảng giá trị, trùng và trễ.
 
-Định dạng: `raw_envelope.v1`, bản nháp ở docs/agents/proposals/contract-v1.1/, chờ A00 đưa vào
-packages/contracts.
+Định dạng: packages/contracts/schemas/raw_envelope.v1.schema.json (ADR-0002).
 """
 import base64
 import hashlib

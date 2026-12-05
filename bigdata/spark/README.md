@@ -33,7 +33,7 @@ Spark UI: `http://localhost:${SPARK_UI_PUBLISH_PORT:-4040}` (tab Structured Stre
    `unit_mismatch`, `out_of_range`, `naive_timestamp`, `invalid_timestamp`, `future_event` (event_time
    vượt hiện tại quá `MAX_FUTURE_S`, mặc định 60 s).
 3. Status theo catalog (critical → warning → normal). Ánh sáng ngoài khung 07:00–17:00 giờ
-   `GREENHOUSE_TZ` là `normal`. `water_flow` là `unknown`, vì quy tắc của nó cần trạng thái bơm cùng
+   nhà kính (`topology.timezone` của catalog) là `normal`. `water_flow` là `unknown`, vì quy tắc của nó cần trạng thái bơm cùng
    thời điểm, mà luồng này chưa có.
 4. `max_by` lấy bản valid mới nhất mỗi (gh, zone, sensor) theo `(event_time, seq, message_id)`.
 5. Ghi Redis: mỗi key một lệnh Lua, chỉ ghi khi `event_time` mới hơn, hoặc bằng nhau mà `seq` lớn hơn
@@ -59,7 +59,7 @@ Bản ghi invalid không vào Redis; số lượng theo `error_reason` có trong
 | --- | --- | --- |
 | `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_SENSOR_TOPIC` | `kafka:9092`, `iot.sensor.raw` | Nguồn |
 | `REDIS_HOST`/`PORT`/`DB`/`PASSWORD` | `redis`/`6379`/`0`/trống | Đích, cùng DB với core |
-| `GREENHOUSE_TZ` | `Asia/Ho_Chi_Minh` | Múi giờ khung hoạt động của ánh sáng (catalog chưa có trường này) |
+| `GREENHOUSE_TZ` | theo catalog | Ghi đè múi giờ khung hoạt động của ánh sáng; mặc định `topology.timezone` |
 | `Q5_STARTING_OFFSETS` | `latest` | Lần chạy đầu: `latest` hoặc `earliest` |
 | `TRIGGER_INTERVAL`, `MAX_OFFSETS_PER_TRIGGER` | `5 seconds`, `200000` | Micro-batch |
 | `MAX_FUTURE_S` | `60` | Ngưỡng `future_event` |

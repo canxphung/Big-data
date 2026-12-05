@@ -100,12 +100,7 @@ class EnvelopeTest(unittest.TestCase):
             import jsonschema
         except ImportError:
             self.skipTest("jsonschema chưa cài")
-        # Ưu tiên bản đã vào contract; trước khi A00 duyệt thì dùng bản nháp của đề xuất.
-        candidates = [ROOT / "packages/contracts/schemas/raw_envelope.v1.schema.json",
-                      ROOT / "docs/agents/proposals/contract-v1.1/raw_envelope.v1.schema.json"]
-        schema_path = next((p for p in candidates if p.is_file()), None)
-        if schema_path is None:
-            self.skipTest("không tìm thấy raw_envelope.v1.schema.json")
+        schema_path = ROOT / "packages/contracts/schemas/raw_envelope.v1.schema.json"
         validator = jsonschema.Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
         cases = [build(json.dumps(FIXTURES[0]["event"]).encode()), build(b'{"value": '),
                  build(b"[1]"), build(b"\xff\xfe"), build(b"x" * 5000, max_payload_bytes=4096),

@@ -25,6 +25,7 @@ from mqtt_bridge.envelope import build_envelope  # noqa: E402
 
 CATALOG = json.loads((ROOT / "packages/contracts/sensor_catalog.json").read_text(encoding="utf-8"))
 FIXTURES = json.loads((ROOT / "packages/contracts/fixtures/sensor_events.json").read_text(encoding="utf-8"))
+TZ = CATALOG["topology"]["timezone"]
 _ids = itertools.count(1)
 
 
@@ -66,7 +67,7 @@ class SparkTransformTest(unittest.TestCase):
         from common.transforms import parse_readings
 
         df = self.spark.createDataFrame([(v,) for v in values], "value string")
-        return [r.asDict() for r in parse_readings(df, self.catalog, "Asia/Ho_Chi_Minh").collect()]
+        return [r.asDict() for r in parse_readings(df, self.catalog, TZ).collect()]
 
     def one(self, payload, topic="greenhouse/gh01/z1/sensor/temperature"):
         return self.parse([kafka_value(payload, topic)])[0]
@@ -146,7 +147,7 @@ class SparkTransformTest(unittest.TestCase):
                               "greenhouse/gh01/_greenhouse/sensor/water_level")]
         df = self.spark.createDataFrame([(v,) for v in values], "value string")
         latest = {(r["zone_id"], r["sensor_type"]): r.asDict()
-                  for r in latest_per_key(parse_readings(df, self.catalog, "Asia/Ho_Chi_Minh")).collect()}
+                  for r in latest_per_key(parse_readings(df, self.catalog, TZ)).collect()}
         self.assertEqual(set(latest), {("z1", "temperature"), ("z2", "temperature"), (None, "water_level")})
         z1 = latest[("z1", "temperature")]
         self.assertEqual((z1["value"], z1["seq"], z1["event_time"]), (22.0, 7, "2026-11-05T01:00:05.000Z"))
@@ -154,7 +155,7 @@ class SparkTransformTest(unittest.TestCase):
     def test_requires_utc_session(self):
         from common.transforms import parse_readings
 
-        self.spark.conf.set("spark.sql.session.timeZone", "Asia/Ho_Chi_Minh")
+        self.spark.conf.set("spark.sql.session.timeZone", TZ)
         try:
             with self.assertRaises(ValueError):
                 parse_readings(self.spark.createDataFrame([("x",)], "value string"), self.catalog, "UTC")

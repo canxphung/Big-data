@@ -42,20 +42,25 @@ def main() -> None:
     catalog = load_catalog()
     greenhouses = args.greenhouses or _env_int("SIM_GREENHOUSES", catalog.greenhouses)
     zones = args.zones or _env_int("SIM_ZONES_PER_GREENHOUSE", catalog.zones_per_greenhouse)
+    start = utc_now()
+    # Mặc định theo topology.timezone của catalog; SIM_TZ_OFFSET_HOURS chỉ để ghi đè khi thử nghiệm.
+    tz_override = os.getenv("SIM_TZ_OFFSET_HOURS", "").strip()
+    tz_offset_hours = float(tz_override) if tz_override else catalog.utc_offset_hours(start)
     sim = Simulation(
         catalog,
         greenhouses=greenhouses,
         zones_per_greenhouse=zones,
         seed=_env_int("SIM_SEED", 42),
-        start=utc_now(),
-        tz_offset_hours=float(os.getenv("SIM_TZ_OFFSET_HOURS", "7")),
+        start=start,
+        tz_offset_hours=tz_offset_hours,
         primary_zones=parse_primary_zones(os.getenv("SIM_PRIMARY_ZONES", "gh01/z1")),
         auto_refill=_env_bool("SIM_TANK_AUTO_REFILL", True),
     )
     rate = sum(1 / d.sensor.period_s for d in sim.devices)
-    log.info("catalog %s, %d greenhouse × %d zone → %d luồng, ≈%.1f msg/s, boot_id=%s, primary=%s",
+    log.info("catalog %s, %d greenhouse × %d zone → %d luồng, ≈%.1f msg/s, boot_id=%s, primary=%s, UTC%+g (%s)",
              catalog.version, greenhouses, zones, len(sim.devices), rate, sim.boot_id,
-             ",".join(sorted(sim.primary_zones)) or "-")
+             ",".join(sorted(sim.primary_zones)) or "-", tz_offset_hours,
+             "SIM_TZ_OFFSET_HOURS" if tz_override else catalog.timezone)
 
     if args.dry_run:
         publisher = StdoutPublisher()

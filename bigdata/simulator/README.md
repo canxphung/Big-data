@@ -32,7 +32,7 @@ docker compose --profile pipeline exec mosquitto mosquitto_sub -v -t 'greenhouse
 | `SIM_GREENHOUSES` / `SIM_ZONES_PER_GREENHOUSE` | theo catalog (3 / 4) | Quy mô; 3 × 4 = 111 luồng, ≈ 16,7 msg/s |
 | `SIM_SEED` | `42` | Cùng seed → cùng diễn biến vật lý |
 | `SIM_PRIMARY_ZONES` | `gh01/z1` | Zone nhận lệnh bơm từ core; zone khác tự tưới (bật < 30 %, tắt > 60 %) |
-| `SIM_TZ_OFFSET_HOURS` | `7` | Giờ địa phương cho chu kỳ ngày/đêm |
+| `SIM_TZ_OFFSET_HOURS` | theo catalog | Ghi đè độ lệch giờ cho chu kỳ ngày/đêm; mặc định lấy từ `topology.timezone` |
 | `SIM_TANK_AUTO_REFILL` | `true` | Tắt để demo cảnh báo hết nước |
 | `SENSOR_CATALOG_PATH` | tự tìm | Đường dẫn `sensor_catalog.json` |
 
@@ -54,9 +54,8 @@ Topic `state` chỉ mang trạng thái vật lý của bơm (`on`/`off`, retaine
 trên topic `result`: `applied` (rồi state mới), `rejected` kèm mã `reason` (`missing_field`,
 `local_controller`, `scope_mismatch`, `invalid_action`, `invalid_timestamp`, `invalid_duration`),
 hoặc `expired`. Nhận lại cùng `command_id` thì gửi lại nguyên văn kết quả cũ, không chạy lại lệnh.
-`seq` dùng chung cho state và result. Schema `pump_command_result.v1` và `pump_state.v1` bản chỉ
-còn `on`/`off` đang chờ A00 duyệt trong
-[docs/agents/proposals/contract-v1.1](../../docs/agents/proposals/contract-v1.1/README.md).
+`seq` dùng chung cho state và result. Contract: `pump_state.v1`, `pump_command_result.v1` trong
+[packages/contracts/schemas](../../packages/contracts/schemas/), quyết định ở ADR-0002.
 
 Thử lệnh bơm bằng tay:
 

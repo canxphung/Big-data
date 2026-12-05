@@ -1,7 +1,6 @@
 """Schema Spark cho Kafka record (raw_envelope.v1) và payload cảm biến (sensor_event.v1).
 
-Field theo docs/agents/proposals/contract-v1.1/raw_envelope.v1.schema.json và
-packages/contracts/schemas/sensor_event.v1.schema.json.
+Field theo packages/contracts/schemas/raw_envelope.v1.schema.json và sensor_event.v1.schema.json.
 """
 from pyspark.sql.types import (BooleanType, DoubleType, IntegerType, LongType, StringType, StructField,
                                StructType)

@@ -45,7 +45,7 @@ class Config:
     heartbeat_file: str
 
 
-def config_from_env(env: Mapping[str, str] = os.environ) -> Config:
+def config_from_env(catalog: dict, env: Mapping[str, str] = os.environ) -> Config:
     def get(name: str, default: str) -> str:
         value = env.get(name)
         return default if value is None or value == "" else value
@@ -66,7 +66,8 @@ def config_from_env(env: Mapping[str, str] = os.environ) -> Config:
         redis_port=int(get("REDIS_PORT", "6379")),
         redis_db=int(get("REDIS_DB", "0")),
         redis_password=env.get("REDIS_PASSWORD", ""),
-        greenhouse_tz=get("GREENHOUSE_TZ", "Asia/Ho_Chi_Minh"),
+        # Mặc định theo topology.timezone của catalog; env chỉ để ghi đè.
+        greenhouse_tz=get("GREENHOUSE_TZ", catalog["topology"]["timezone"]),
         max_future_s=int(get("MAX_FUTURE_S", "60")),
         shuffle_partitions=int(get("SPARK_SHUFFLE_PARTITIONS", "4")),
         heartbeat_file=get("HEARTBEAT_FILE", "/tmp/spark-streaming.heartbeat"),
@@ -85,8 +86,8 @@ def build_spark(cfg: Config):
     return spark
 
 
-def start_q5(spark, cfg: Config, writer: RedisLatestWriter):
-    catalog = catalog_frame(spark, load_catalog()).cache()
+def start_q5(spark, cfg: Config, catalog_doc: dict, writer: RedisLatestWriter):
+    catalog = catalog_frame(spark, catalog_doc).cache()
 
     def process(batch_df, batch_id: int) -> None:
         started = time.monotonic()
@@ -122,15 +123,16 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     import redis
 
-    cfg = config_from_env()
+    catalog_doc = load_catalog()
+    cfg = config_from_env(catalog_doc)
     client = redis.Redis(host=cfg.redis_host, port=cfg.redis_port, db=cfg.redis_db,
                          password=cfg.redis_password or None, socket_timeout=10)
     client.ping()  # Redis không sẵn sàng thì dừng ngay để container khởi động lại
     spark = build_spark(cfg)
-    log.info("Q5: Kafka %s '%s' (%s) → Redis %s:%d/%d, catalog %s, tz %s, checkpoint %s",
+    log.info("Q5: Kafka %s '%s' (%s) → Redis %s:%d/%d, catalog %s v%s, tz %s, checkpoint %s",
              cfg.kafka_bootstrap, cfg.kafka_topic, cfg.starting_offsets, cfg.redis_host, cfg.redis_port,
-             cfg.redis_db, catalog_path(), cfg.greenhouse_tz, cfg.checkpoint_dir)
-    query = start_q5(spark, cfg, RedisLatestWriter(client))
+             cfg.redis_db, catalog_path(), catalog_doc["catalog_version"], cfg.greenhouse_tz, cfg.checkpoint_dir)
+    query = start_q5(spark, cfg, catalog_doc, RedisLatestWriter(client))
 
     stopping = []
 

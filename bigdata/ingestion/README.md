@@ -45,9 +45,9 @@ phục hồi được. Trong cả hai trường hợp nó không ACK tin nào ch
 
 ## Envelope v1
 
-Schema `raw_envelope.v1` đang ở dạng đề xuất cho A00, kèm fixture:
-[docs/agents/proposals/contract-v1.1](../../docs/agents/proposals/contract-v1.1/README.md). Test bridge
-kiểm mọi nhánh của `build_envelope` theo schema đó.
+Contract: [raw_envelope.v1.schema.json](../../packages/contracts/schemas/raw_envelope.v1.schema.json),
+fixture `packages/contracts/fixtures/raw_envelopes.json`, quyết định ở ADR-0002. Test bridge kiểm mọi
+nhánh của `build_envelope` theo schema đó.
 
 Mỗi Kafka record có key là `device_id` và value là JSON:
 
@@ -154,8 +154,9 @@ make test-bigdata   # không cần broker, paho hay confluent-kafka
 ## Chưa làm
 
 - Downlink `iot.actuator.commands` → MQTT `cmd/pump` (A02-05).
-- Trạng thái bơm → `iot.actuator.state`. Topic này compacted theo zone; cần A00 chốt cách xử lý
-  bản tin `rejected`/`expired` (không retained) để chúng không thay trạng thái thật trong compaction.
+- Forward `…/actuator/pump/state` (chỉ `on`/`off`) → `iot.actuator.state` (compacted) và
+  `…/actuator/pump/result` → `iot.actuator.results`, key `{gh}-{zone}` suy từ topic,
+  `key_source = "topic"` (ADR-0002). Contract và topic đã có; bridge chưa subscribe hai topic này.
 - Đo throughput dài hạn ở profile medium/load (A02-06). Mới đo burst: 50.000 tin QoS 1 được giao
   vào Kafka trong 6,3 giây (~7.900 msg/s, một tiến trình bridge, WSL2), bên gửi là điểm nghẽn.
 - Báo cáo crash đầy đủ gồm cả downlink (A02-07).
