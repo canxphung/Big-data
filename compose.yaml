@@ -109,7 +109,8 @@ services:
     restart: unless-stopped
 
   redis:
-    profiles: [bigdata, legacy, ai, tools]
+    # `pipeline`: Spark Q5 ghi giá trị mới nhất vào đây.
+    profiles: [bigdata, legacy, ai, tools, pipeline]
     image: redis:7.2.4
     command: [redis-server, --appendonly, "yes", --appendfsync, everysec]
     volumes:
@@ -182,7 +183,7 @@ services:
     networks: [iot_network]
     restart: unless-stopped
 
-  # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → bridge → Kafka ---
+  # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → bridge → Kafka → Spark → Redis ---
 
   mosquitto:
     profiles: [pipeline]
@@ -303,6 +304,41 @@ services:
     networks: [iot_network]
     restart: unless-stopped
 
+  spark_streaming:
+    profiles: [pipeline]
+    image: da_cnpm_242-spark:local
+    build:
+      context: ./infra/spark
+      additional_contexts:
+        app: ./bigdata/spark
+        contracts: ./packages/contracts
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      GREENHOUSE_TZ: ${GREENHOUSE_TZ:-Asia/Ho_Chi_Minh}
+      Q5_STARTING_OFFSETS: ${Q5_STARTING_OFFSETS:-latest}
+    ports:
+      - "127.0.0.1:${SPARK_UI_PUBLISH_PORT:-4040}:4040"
+    volumes:
+      - spark_checkpoints:/checkpoints
+    healthcheck:
+      # stream_processor chạm file mỗi 10 s khi query còn chạy.
+      test: [CMD, python3, -c, "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/spark-streaming.heartbeat') < 60 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 90s
+    depends_on:
+      kafka_init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    mem_limit: 2g
+    networks: [iot_network]
+    restart: unless-stopped
+
 networks:
   iot_network:
     driver: bridge
@@ -315,3 +351,4 @@ volumes:
   mongodb_data:
   mosquitto_data:
   kafka_data:
+  spark_checkpoints:

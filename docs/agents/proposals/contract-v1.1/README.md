@@ -2,6 +2,8 @@
 
 - Ngày: 2026-12-05. Base: `bf33da2` + workspace (bridge `bigdata/ingestion` chưa commit).
 - Trạng thái: **chờ A00 duyệt**. Chưa sửa file nào trong `packages/contracts/**`, `docs/adr/**`.
+- Đã làm theo đề xuất ở phía code (2026-12-05, output vẫn hợp lệ với contract hiện tại): bridge ghi `ingest_channel` (mục 2);
+  simulator gửi `pump_command_result` và chỉ còn `on`/`off` trên topic state (mục 3); Spark Q5 đọc envelope theo mục 1.
 - Bản nháp trong thư mục này: 3 schema, 2 file fixture, `check_drafts.py`. Kiểm tra lại: [mục Kiểm tra](#kiểm-tra).
 
 Mục 1–3 chặn việc tiếp theo: A03 (Spark Q1/Q2/Q5 đọc `iot.sensor.raw`), A02-05 (downlink, trạng thái bơm), A04-07 (command/ACK ở core). Mục 4–7 là dọn lệch, làm cùng lúc cho rẻ.
@@ -145,6 +147,9 @@ Cách "bỏ qua `zone`" trùng với cách `latest_key()` trong `services/core-o
 - `pump_command.v1.issued_at`/`expires_at`: thêm pattern bắt buộc timezone như `event_time`. Simulator đã từ chối timestamp không có timezone, nên contract nên nói rõ.
 - `redis_keys.json`, key `water_level`: `status` thêm `unknown` cho giống key cấp zone.
 - `redis_keys.json`, `message_id`: đổi "UUID v4" thành "string, ổn định qua retry" cho khớp `sensor_event.v1`, vì thiết bị thật có thể không sinh UUID.
+- `sensor_catalog.json`: `active_hours_local` của ánh sáng không nói giờ địa phương là múi giờ nào. Spark Q5 tạm dùng env
+  `GREENHOUSE_TZ` (mặc định `Asia/Ho_Chi_Minh`), simulator dùng `SIM_TZ_OFFSET_HOURS`. Đề xuất thêm
+  `topology.timezone` (IANA) vào catalog để mọi nơi đọc chung một giá trị.
 
 ---
 

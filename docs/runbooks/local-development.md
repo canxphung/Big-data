@@ -56,12 +56,14 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
   chứng dependency resolver/startup; kết quả smoke nền không bao gồm AI.
 - `make up MODE=tools`: chỉ MongoDB/Redis, dùng `docker compose exec` để truy cập.
 - `make up MODE=pipeline`: chỉ pipeline Big Data (Mosquitto, Kafka KRaft, tạo topic,
-  bridge MQTT → Kafka, simulator). `make up MODE=bigdata PIPELINE=1` bật cả pipeline lẫn stack nền.
+  bridge MQTT → Kafka, simulator, Spark Q5, Redis). `make up MODE=bigdata PIPELINE=1` bật cả pipeline
+  lẫn stack nền.
 
 ## Pipeline Big Data (đang xây dựng, R1)
 
-Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw`. **Chưa có Spark**, nên
-dữ liệu dừng ở Kafka, chưa vào Redis/Cassandra và dashboard chưa hiện số liệu.
+Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest, nên
+`/api/sensors/snapshot` của core có số liệu thật. **Chưa có Cassandra/HDFS** (Q1/Q2), nên chưa có
+lịch sử; core mới đọc một zone (`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID`, mặc định `gh01/z1`).
 
 | Service | Địa chỉ | Ghi chú |
 | --- | --- | --- |
@@ -70,6 +72,7 @@ dữ liệu dừng ở Kafka, chưa vào Redis/Cassandra và dashboard chưa hi�
 | kafka_init | chạy một lần rồi thoát 0 | `infra/kafka/create-topics.sh`, idempotent |
 | mqtt_bridge | `mqtt_bridge:9108` (`/metrics`, `/healthz`), không publish ra host | At-least-once, ACK MQTT sau khi Kafka xác nhận; [bigdata/ingestion/README.md](../../bigdata/ingestion/README.md) |
 | simulator | — | 111 luồng ≈ 16,7 msg/s; cấu hình ở [bigdata/simulator/README.md](../../bigdata/simulator/README.md) |
+| spark_streaming | UI host `localhost:${SPARK_UI_PUBLISH_PORT:-4040}` | Q5: Kafka → Redis `gh:{gh}:z:{zone}:latest:{type}`, checkpoint ở volume `spark_checkpoints`; [bigdata/spark/README.md](../../bigdata/spark/README.md) |
 
 ```bash
 make up MODE=pipeline
@@ -77,11 +80,14 @@ docker compose --profile pipeline exec mosquitto mosquitto_sub -v -t 'greenhouse
 docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
 docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic iot.sensor.raw --max-messages 3
 docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify --duration 60
+docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:latest:temperature
 make test-bigdata
+make test-spark
 ```
 
-Image simulator và bridge lấy `sensor_catalog.json` qua `additional_contexts` của Compose, nên cần
-BuildKit (mặc định trên Docker hiện tại); builder legacy `DOCKER_BUILDKIT=0` không build được hai service này.
+Image simulator, bridge và Spark lấy `sensor_catalog.json` qua `additional_contexts` của Compose, nên
+cần BuildKit (mặc định trên Docker hiện tại); builder legacy `DOCKER_BUILDKIT=0` không build được ba
+service này. Spark cần khoảng 1,5 GB RAM (`mem_limit: 2g`).
 
 Không có bind mount source trên `/app` trong cấu hình chạy chính. Khi sửa code,
 chạy lại `make up` để build image. Chạy frontend bằng `npm run dev` khi cần HMR.

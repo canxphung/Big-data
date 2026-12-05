@@ -1,0 +1,122 @@
+"""Transform dùng chung: Kafka record → bản ghi cảm biến đã kiểm tra; chọn bản mới nhất mỗi khóa.
+
+`parse_readings` giữ mọi record (kể cả hỏng) và gắn `quality`/`error_reason`, để Q1 bronze/DLQ dùng
+lại được. Quy tắc trạng thái theo packages/contracts/build_catalog.py: critical (cận loại trừ) →
+warning (ngoài khoảng normal, biên tính là normal) → normal.
+
+Yêu cầu `spark.sql.session.timeZone=UTC`: event_time được chuẩn hóa và đổi giờ địa phương dựa trên đó.
+"""
+from pyspark.sql import Column, DataFrame, SparkSession
+from pyspark.sql import functions as F
+
+from .catalog import CATALOG_COLUMNS, catalog_rows
+from .schemas import CATALOG_SCHEMA, ENVELOPE_SCHEMA, SENSOR_EVENT_SCHEMA
+
+# Định dạng cố định độ rộng: so sánh chuỗi cũng là so sánh thời gian (Redis Lua dựa vào điều này).
+EVENT_TIME_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+TZ_SUFFIX = r"(Z|[+-][0-9]{2}:[0-9]{2})$"
+REQUIRED_TEXT = ("message_id", "device_id", "greenhouse_id", "scope", "sensor_type", "unit", "event_time",
+                 "boot_id")
+
+# Mã lỗi, theo thứ tự kiểm tra (record chỉ mang lỗi đầu tiên gặp phải).
+ERROR_REASONS = ("invalid_envelope", "invalid_json", "not_object", "invalid_utf8", "payload_too_large",
+                 "invalid_schema", "unsupported_schema_version", "unknown_sensor_type", "scope_mismatch",
+                 "unit_mismatch", "out_of_range", "naive_timestamp", "invalid_timestamp", "future_event")
+
+# Cột của bản ghi latest ghi ra serving layer.
+LATEST_FIELDS = ("greenhouse_id", "zone_id", "scope", "sensor_type", "value", "unit", "event_time", "seq",
+                 "boot_id", "source", "message_id", "status", "quality")
+
+
+def catalog_frame(spark: SparkSession, catalog: dict) -> DataFrame:
+    rows = [tuple(row[c] for c in CATALOG_COLUMNS) for row in catalog_rows(catalog)]
+    return spark.createDataFrame(rows, CATALOG_SCHEMA)
+
+
+def _blank(col: Column) -> Column:
+    return col.isNull() | (F.length(col) == 0)
+
+
+def _require_utc(df: DataFrame) -> None:
+    tz = df.sparkSession.conf.get("spark.sql.session.timeZone")
+    if tz not in ("UTC", "Etc/UTC", "Z", "+00:00"):
+        raise ValueError(f"spark.sql.session.timeZone phải là UTC (đang là {tz})")
+
+
+def parse_readings(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future_s: int = 60) -> DataFrame:
+    """`raw` có cột `value` (binary/string) là Kafka record value theo raw_envelope.v1.
+
+    Mỗi record ra đúng một dòng: `quality` = valid|invalid, `error_reason` (null khi valid),
+    `status` (null khi invalid), `event_time` chuẩn hóa UTC và `event_ts` dạng timestamp.
+    """
+    _require_utc(raw)
+    envelope = F.from_json(F.col("value").cast("string"), ENVELOPE_SCHEMA)
+    df = (raw.select(envelope.alias("e"))
+          .select(F.col("e.envelope_version").alias("envelope_version"),
+                  F.col("e.parse_error").alias("parse_error"),
+                  F.col("e.ingest_time").alias("ingest_time"),
+                  F.when(F.col("e.payload_encoding") == "text",
+                         F.from_json(F.col("e.payload"), SENSOR_EVENT_SCHEMA)).alias("p"))
+          .select("envelope_version", "parse_error", "ingest_time", "p.*"))
+
+    cat = F.broadcast(catalog.select([F.col(c).alias(f"c_{c}") for c in CATALOG_COLUMNS]))
+    df = df.join(cat, df["sensor_type"] == cat["c_sensor_type"], "left")
+    df = df.withColumn("event_ts", F.to_timestamp("event_time"))
+
+    value = F.col("value")
+    missing = F.col("schema_version").isNull() | value.isNull() | F.col("seq").isNull()
+    for name in REQUIRED_TEXT:
+        missing = missing | _blank(F.col(name))
+    scope_bad = ((F.col("scope") != F.col("c_scope"))
+                 | ((F.col("c_scope") == "greenhouse") & F.col("zone_id").isNotNull())
+                 | ((F.col("c_scope") == "zone") & _blank(F.col("zone_id"))))
+    out_of_range = F.isnan(value) | (value < F.col("c_valid_min")) | (value > F.col("c_valid_max"))
+    future = F.col("event_ts") > F.expr(f"current_timestamp() + INTERVAL {int(max_future_s)} SECONDS")
+
+    reason = (F.when(F.col("envelope_version").isNull(), F.lit("invalid_envelope"))
+              .when(F.col("parse_error").isNotNull(), F.col("parse_error"))
+              .when(missing, F.lit("invalid_schema"))
+              .when(F.col("schema_version") != 1, F.lit("unsupported_schema_version"))
+              .when(F.col("c_sensor_type").isNull(), F.lit("unknown_sensor_type"))
+              .when(scope_bad, F.lit("scope_mismatch"))
+              .when(F.col("unit") != F.col("c_unit"), F.lit("unit_mismatch"))
+              .when(out_of_range, F.lit("out_of_range"))
+              .when(~F.col("event_time").rlike(TZ_SUFFIX), F.lit("naive_timestamp"))
+              .when(F.col("event_ts").isNull(), F.lit("invalid_timestamp"))
+              .when(future, F.lit("future_event")))
+    df = df.withColumn("error_reason", reason)
+
+    local_hm = F.date_format(F.from_utc_timestamp(F.col("event_ts"), greenhouse_tz), "HH:mm")
+    outside_active = (F.col("c_active_start").isNotNull()
+                      & ~((local_hm >= F.col("c_active_start")) & (local_hm < F.col("c_active_end"))))
+    critical = ((F.col("c_critical_below").isNotNull() & (value < F.col("c_critical_below")))
+                | (F.col("c_critical_above").isNotNull() & (value > F.col("c_critical_above"))))
+    warning = ((F.col("c_normal_min").isNotNull() & (value < F.col("c_normal_min")))
+               | (F.col("c_normal_max").isNotNull() & (value > F.col("c_normal_max"))))
+    status = (F.when(F.col("error_reason").isNotNull(), F.lit(None).cast("string"))
+              # water_flow cần trạng thái bơm cùng thời điểm (pump_state_cross_rule): chưa có trong luồng này.
+              .when(F.col("c_rule_type") != "static", F.lit("unknown"))
+              .when(outside_active, F.coalesce(F.col("c_outside_active_status"), F.lit("normal")))
+              .when(critical, F.lit("critical"))
+              .when(warning, F.lit("warning"))
+              .otherwise(F.lit("normal")))
+
+    return df.select(
+        "greenhouse_id", "zone_id", "scope", "sensor_type", "device_id", "message_id", "value", "unit",
+        F.date_format("event_ts", EVENT_TIME_FORMAT).alias("event_time"), "event_ts", "seq", "boot_id",
+        F.coalesce(F.col("source"), F.lit("device")).alias("source"), "ingest_time",
+        F.when(F.col("error_reason").isNull(), F.lit("valid")).otherwise(F.lit("invalid")).alias("quality"),
+        status.alias("status"), "error_reason",
+    )
+
+
+def latest_per_key(readings: DataFrame) -> DataFrame:
+    """Bản ghi valid mới nhất mỗi (greenhouse, zone, sensor) trong DataFrame tĩnh (một micro-batch).
+
+    Thứ tự: event_time, rồi seq (quy tắc trong redis_keys.json), rồi message_id để kết quả xác định.
+    """
+    newest = F.max_by(F.struct(*LATEST_FIELDS), F.struct("event_ts", "seq", "message_id"))
+    return (readings.filter(F.col("quality") == "valid")
+            .groupBy("greenhouse_id", "zone_id", "sensor_type")
+            .agg(newest.alias("r"))
+            .select("r.*"))

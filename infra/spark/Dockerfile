@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1
+# Spark 3.5.7 (Scala 2.12, Java 17, Python 3.10) + connector Kafka, chạy các streaming query
+# trong bigdata/spark. Build qua compose: context ./infra/spark, additional_contexts
+# `app` (bigdata/spark) và `contracts` (packages/contracts). Cần BuildKit.
+FROM spark:3.5.7-python3
+
+USER root
+ARG MAVEN_REPO=https://repo1.maven.org/maven2
+COPY connectors.txt /tmp/connectors.txt
+RUN set -eu; \
+    grep -Ev '^(#|$)' /tmp/connectors.txt | while read -r sha path; do \
+      jar="/opt/spark/jars/$(basename "$path")"; \
+      curl -fsSL --retry 3 -o "$jar" "$MAVEN_REPO/$path"; \
+      echo "$sha  $jar" | sha256sum -c -; \
+    done; \
+    rm /tmp/connectors.txt
+
+COPY --from=app requirements.txt /tmp/requirements.txt
+RUN pip3 install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
+
+# Checkpoint nằm trên volume; tạo sẵn với chủ là spark để volume mới mang đúng quyền.
+RUN mkdir -p /checkpoints /opt/app/contracts && chown spark:spark /checkpoints
+COPY --from=contracts sensor_catalog.json /opt/app/contracts/sensor_catalog.json
+COPY --from=app common /opt/app/common
+COPY --from=app streaming /opt/app/streaming
+
+ENV PYTHONPATH=/opt/app:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip \
+    SENSOR_CATALOG_PATH=/opt/app/contracts/sensor_catalog.json \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+USER spark
+WORKDIR /opt/app
+CMD ["/opt/spark/bin/spark-submit", "--master", "local[2]", "--driver-memory", "1g", \
+     "/opt/app/streaming/stream_processor.py"]

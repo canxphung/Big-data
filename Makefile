@@ -4,7 +4,7 @@ PIPELINE ?= 0
 SERVER ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap test-contracts test-unit test-bigdata test-integration test-gateway test-all build up down config smoke logs
+.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs
 
 help:
 	@echo "Available commands:"
@@ -12,6 +12,7 @@ help:
 	@echo "  make test-contracts  - Run contract & catalog invariant tests"
 	@echo "  make test-unit       - Run offline unit tests"
 	@echo "  make test-bigdata    - Run simulator/pipeline unit tests (no broker needed)"
+	@echo "  make test-spark      - Build the Spark image and run Spark transform tests inside it"
 	@echo "  make test-integration - Live tests; skipped unless REDIS_TEST_URL points at a throwaway Redis"
 	@echo "  make test-gateway    - Run API Gateway Go unit tests"
 	@echo "  make test-all        - Run all offline test suites"
@@ -34,6 +35,11 @@ test-unit:
 
 test-bigdata:
 	python3 -m unittest discover -s bigdata/tests -v
+
+test-spark:
+	docker compose -f compose.yaml --profile pipeline build spark_streaming
+	docker run --rm -v "$(CURDIR)":/repo:ro -w /repo da_cnpm_242-spark:local \
+		python3 -m unittest discover -s bigdata/tests -p 'test_spark*.py' -v
 
 test-integration:
 	python3 -m unittest discover -s tests/integration -v
