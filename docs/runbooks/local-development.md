@@ -64,7 +64,9 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
 Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest và
 Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày), đọc qua `/api/bigdata/*` cho cả 12 zone;
 Q3 → `iot.sensor_agg_1m` (cửa sổ 1 phút đã chốt), Q4 → `iot.alerts` (Kafka + Cassandra), đọc qua
-`/api/bigdata/aggregates` và `/api/bigdata/alerts`. **Chưa có HDFS** (Q1 bronze). Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
+`/api/bigdata/aggregates` và `/api/bigdata/alerts`; batch B1 (`spark_batch`) → `iot.sensor_daily_stats`, đọc qua
+`/api/bigdata/daily-stats`; metrics Spark → Redis `pipeline:metrics:latest`, đọc qua `/api/bigdata/pipeline/metrics`.
+**Chưa có HDFS** (Q1 bronze). Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
 (`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID`, mặc định `gh01/z1`).
 
 | Service | Địa chỉ | Ghi chú |
@@ -75,8 +77,9 @@ Q3 → `iot.sensor_agg_1m` (cửa sổ 1 phút đã chốt), Q4 → `iot.alerts`
 | mqtt_bridge | `mqtt_bridge:9108` (`/metrics`, `/healthz`), không publish ra host | At-least-once, ACK MQTT sau khi Kafka xác nhận; [bigdata/ingestion/README.md](../../bigdata/ingestion/README.md) |
 | simulator | — | 111 luồng ≈ 16,7 msg/s; cấu hình ở [bigdata/simulator/README.md](../../bigdata/simulator/README.md) |
 | cassandra | `cassandra:9042`, host `localhost:${CASSANDRA_PUBLISH_PORT:-9042}` | 4.1.9, heap 768 MB, volume `cassandra_data` |
-| cassandra_init | chạy một lần rồi thoát 0 | Tạo keyspace `iot` từ `packages/contracts/cql/schema.cql` |
-| spark_streaming | UI host `localhost:${SPARK_UI_PUBLISH_PORT:-4040}` | Q5 → Redis latest, Q2 → Cassandra; checkpoint ở volume `spark_checkpoints`; [bigdata/spark/README.md](../../bigdata/spark/README.md) |
+| cassandra_init | chạy một lần rồi thoát 0 | Tạo keyspace `iot` từ `packages/contracts/cql/schema.cql`, rồi chạy `cql/migrations/*.cql` |
+| spark_streaming | UI host `localhost:${SPARK_UI_PUBLISH_PORT:-4040}` | Q5 → Redis latest, Q2 → Cassandra, Q3, Q4, metrics mỗi 10 s; checkpoint ở volume `spark_checkpoints`; [bigdata/spark/README.md](../../bigdata/spark/README.md) |
+| spark_batch | — | B1 daily stats: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10; ngày cũ: `make batch JOB=daily DATE=YYYY-MM-DD` |
 
 ```bash
 make up MODE=pipeline
@@ -86,7 +89,8 @@ docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consum
 docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify --duration 60
 docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:latest:temperature
 # Dashboard: http://localhost:${WEB_PUBLISH_PORT:-5173}/bigdata (đăng nhập; điều khiển bơm cần role admin/manager)
-#   bảng cảnh báo (đang mở / 24 giờ qua), lịch sử 24 giờ–7 ngày và so sánh zone đọc aggregates 1 phút
+#   bảng cảnh báo (đang mở / 24 giờ qua), lịch sử 24 giờ–7 ngày và so sánh zone đọc aggregates 1 phút,
+#   thống kê 7 ngày của cảm biến đang chọn, khối "Sức khỏe pipeline" cuối trang
 # API đọc Big Data (qua gateway: /api/v1/core-operations/bigdata/..., cần token):
 curl localhost:8001/api/bigdata/zones                       # 12 zone, last_seen, is_stale
 curl localhost:8001/api/bigdata/zones/gh02/z3/latest        # 9 cảm biến zone + water_level nhà kính
@@ -95,6 +99,8 @@ curl "localhost:8001/api/bigdata/readings?gh=gh01&zone=z1&sensor_type=temperatur
 curl "localhost:8001/api/bigdata/aggregates?gh=gh01&sensor_type=humidity&zone=z2&from=2026-12-05T00:00:00Z&to=2026-12-05T06:00:00Z"
 #   cửa sổ 1 phút đã chốt (Q3, trễ ~3 phút), tối đa 31 ngày
 curl "localhost:8001/api/bigdata/alerts?gh=gh01&status=active"   # mặc định 7 ngày gần nhất; lọc severity/rule/status
+curl "localhost:8001/api/bigdata/daily-stats?gh=gh01&sensor_type=temperature&zone=z1&days=7"   # ngày theo giờ Asia/Ho_Chi_Minh
+curl localhost:8001/api/bigdata/pipeline/metrics        # status ok | stale (> 30 s) | unavailable
 # Điều khiển bơm qua pipeline (core → Kafka → bridge → MQTT → thiết bị → kết quả về Redis):
 curl -X POST localhost:8001/api/bigdata/zones/gh01/z1/pump/on -H 'Content-Type: application/json' \
      -H 'Idempotency-Key: demo-1' -d '{"duration_s":20}'     # gửi lại cùng key → 200, cùng lệnh
