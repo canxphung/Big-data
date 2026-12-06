@@ -117,15 +117,22 @@ class PointFaultTest(unittest.TestCase):
     def test_late_record_is_held_and_keeps_event_time(self):
         inject(self.sim, fault="late", greenhouse_id="gh01", sensor_type="water_level", delay_s=150)
         out = run(self.sim, 12)
+        self.assertFalse(truths(out))  # nhãn chỉ phát khi bản tin thật sự được gửi
+        out = run(self.sim, 150)
         gt = truths(out)[0]
         self.assertEqual((gt["zone_id"], gt["expected"]), (None, ["late_beyond_watermark"]))
-        mid = gt["message_ids"][0]
-        self.assertFalse([e for e in events_of(out, "gh01-water_level") if e["message_id"] == mid])
-        later = events_of(run(self.sim, 150), "gh01-water_level")
-        held = [e for e in later if e["message_id"] == mid]
+        later = events_of(out, "gh01-water_level")
+        held = [e for e in later if e["message_id"] == gt["message_ids"][0]]
         self.assertEqual(len(held), 1)
         self.assertEqual(held[0]["event_time"], gt["details"]["event_time"])
         self.assertLess(held[0]["event_time"], later[-1]["event_time"])  # tới sau bản mới hơn
+        self.assertGreaterEqual(gt["emitted_at"], gt["details"]["release_at"])
+
+    def test_held_messages_lost_on_restart_leave_no_label(self):
+        inject(self.sim, fault="late", greenhouse_id="gh01", sensor_type="water_level", delay_s=150)
+        inject(self.sim, fault="duplicate", greenhouse_id="gh01", zone_id="z1", sensor_type="co2", delay_s=60)
+        out = run(self.sim, 20)  # cả hai đã đo, bản trễ và bản trùng còn chờ; "restart" ở đây: bỏ simulator
+        self.assertFalse([g for g in truths(out) if g["fault"] in ("late", "duplicate")])
 
     def test_malformed_variants(self):
         for variant, check in (("truncated", None), ("missing_field", "value"), ("wrong_unit", "unit")):

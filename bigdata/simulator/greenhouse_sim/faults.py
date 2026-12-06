@@ -156,7 +156,8 @@ class FaultInjector:
         self.rng = random.Random(f"{seed}:faults")
         self.episodes: Dict[Tuple[str, str], Episode] = {}
         self.armed: Dict[str, List[dict]] = {}          # device_id → lỗi theo bản ghi chờ bản tin kế tiếp
-        self._pending: List[Tuple[datetime, int, "Outgoing"]] = []
+        # (giờ gửi, thứ tự, bản tin, tham số ground truth phát cùng lúc gửi hoặc None)
+        self._pending: List[Tuple[datetime, int, "Outgoing", Optional[dict]]] = []
         self._order = itertools.count()
         self.counts: Dict[str, int] = {}
 
@@ -184,14 +185,18 @@ class FaultInjector:
         payload = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         return Outgoing(CONTROL_NODE, GROUND_TRUTH_TOPIC, payload)
 
-    def schedule(self, due: datetime, out: "Outgoing") -> None:
-        heapq.heappush(self._pending, (due, next(self._order), out))
+    def schedule(self, due: datetime, out: "Outgoing", truth: Optional[dict] = None) -> None:
+        heapq.heappush(self._pending, (due, next(self._order), out, truth))
 
-    def release(self, t: datetime) -> List["Outgoing"]:
-        """Bản tin bị giữ lại (trễ, bản trùng gửi sau) đã tới giờ gửi."""
+    def release(self, sim: "Simulation", t: datetime) -> List["Outgoing"]:
+        """Bản tin bị giữ lại (trễ, bản trùng gửi sau) đã tới giờ gửi, kèm ground truth của nó. Ground truth chỉ phát
+        lúc bản tin thật sự được gửi: simulator dừng trước giờ gửi thì cả hai cùng mất, nhãn không nói sai."""
         out = []
         while self._pending and self._pending[0][0] <= t:
-            out.append(heapq.heappop(self._pending)[2])
+            _due, _order, message, truth = heapq.heappop(self._pending)
+            out.append(message)
+            if truth is not None:
+                out.append(self._record(sim, **truth))
         return out
 
     def pump_forced(self, node: str) -> bool:
@@ -365,17 +370,19 @@ class FaultInjector:
         if fault == "duplicate":
             delay = spec.get("delay_s")
             delay = self.rng.uniform(*DUPLICATE_DELAY_S) if delay is None else delay
-            self.schedule(t + timedelta(seconds=delay), out_now)
-            return [out_now, self._record(sim, fault, "instant", trigger, **common, expected=["dedup"],
-                                          details={"delay_s": round(delay, 3)})]
+            self.schedule(t + timedelta(seconds=delay), out_now,
+                          dict(fault=fault, phase="instant", trigger=trigger, **common, expected=["dedup"],
+                               details={"delay_s": round(delay, 3)}))
+            return [out_now]
         if fault == "late":
             delay = spec.get("delay_s")
             delay = self.rng.uniform(*LATE_DELAY_S) if delay is None else delay
-            self.schedule(t + timedelta(seconds=delay), out_now)
             expected = ["late_beyond_watermark" if delay > WATERMARK_S else "late_within_watermark"]
-            return [self._record(sim, fault, "instant", trigger, **common, expected=expected,
-                                 details={"delay_s": round(delay, 3), "event_time": payload["event_time"],
-                                          "release_at": _iso(t + timedelta(seconds=delay))})]
+            self.schedule(t + timedelta(seconds=delay), out_now,
+                          dict(fault=fault, phase="instant", trigger=trigger, **common, expected=expected,
+                               details={"delay_s": round(delay, 3), "event_time": payload["event_time"],
+                                        "release_at": _iso(t + timedelta(seconds=delay))}))
+            return []
         # malformed
         variant = spec.get("variant") or self.rng.choice(sorted(MALFORMED_EXPECTED))
         if variant == "truncated":

@@ -264,7 +264,7 @@ class Simulation:
                         device.next_due += timedelta(seconds=device.sensor.period_s)
                     continue
                 out.extend(self._sensor_event(device, t))
-            out.extend(self.faults.release(t))
+            out.extend(self.faults.release(self, t))
         return out
 
     # --- Cảm biến -------------------------------------------------------------------------
