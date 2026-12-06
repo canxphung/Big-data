@@ -500,7 +500,8 @@ services:
 
   spark_batch:
     # B0 bronze → silver rồi B1 daily stats (ADR-0005, ADR-0007): hôm nay mỗi 15 phút (số tạm), hôm qua chốt sau
-    # 00:10 giờ địa phương; B0 lỗi thì B1 không chạy. Mỗi job một spark-submit riêng; lúc chờ chỉ còn tiến trình Python.
+    # 00:10 giờ địa phương; B2 feature/tương quan/bất thường cho hôm qua sau 01:00 (ADR-0010). B0 lỗi thì B1, B2 không
+    # chạy. Mỗi job một spark-submit riêng; lúc chờ chỉ còn tiến trình Python.
     profiles: [pipeline]
     image: da_cnpm_242-spark:local
     command: [python3, /opt/app/batch/scheduler.py]
@@ -514,6 +515,8 @@ services:
       HADOOP_USER_NAME: spark
       B0_LOOKBACK_DAYS: ${B0_LOOKBACK_DAYS:-2}
       B0_ORPHAN_MIN_AGE_S: ${B0_ORPHAN_MIN_AGE_S:-3600}
+      B2_RUN_AFTER: ${B2_RUN_AFTER:-01:00}
+      B2_WINDOW_DAYS: ${B2_WINDOW_DAYS:-7}
     healthcheck:
       test: [CMD, python3, -c, "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/batch-scheduler.heartbeat') < 120 else 1)"]
       interval: 30s

@@ -28,6 +28,7 @@ help:
 	@echo "  make logs            - Follow selected stack logs"
 	@echo "  make batch JOB=daily DATE=YYYY-MM-DD - Chạy lại B1 daily stats cho một ngày địa phương (cần stack pipeline)"
 	@echo "  make batch JOB=compact DATE=YYYY-MM-DD [FORCE=1] - Chạy lại B0 bronze → silver cho một ngày UTC"
+	@echo "  make batch JOB=anomaly DATE=YYYY-MM-DD - Chạy lại B2 feature/tương quan/bất thường + đánh giá cho một ngày địa phương"
 	@echo "  make verify-bronze LAST=50000 - Đối chiếu Q1 bronze với Kafka theo offset, đo file/byte (cần stack pipeline)"
 	@echo "  make verify-archive [RUN_ID=...] - Đối chiếu Q6 (ground truth, lịch sử tưới) với Kafka và nhãn với bronze cảm biến"
 	@echo "  make down            - Stop local Docker Compose services"
@@ -78,9 +79,9 @@ logs:
 JOB ?= daily
 DATE ?= yesterday
 FORCE ?= 0
-BATCH_SCRIPT = $(if $(filter compact,$(JOB)),compact_and_clean.py,daily_stats.py)
+BATCH_SCRIPT = $(if $(filter compact,$(JOB)),compact_and_clean.py,$(if $(filter anomaly,$(JOB)),correlation_anomaly.py,daily_stats.py))
 batch:
-	@case "$(JOB)" in daily|compact) ;; *) echo "JOB: daily (B1) hoặc compact (B0)"; exit 2;; esac
+	@case "$(JOB)" in daily|compact|anomaly) ;; *) echo "JOB: daily (B1), compact (B0) hoặc anomaly (B2)"; exit 2;; esac
 	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
 		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/batch/$(BATCH_SCRIPT) --date $(DATE) \
 		$(if $(filter 1,$(FORCE)),$(if $(filter compact,$(JOB)),--force))
