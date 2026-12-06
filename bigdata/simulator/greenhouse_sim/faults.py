@@ -206,6 +206,14 @@ class FaultInjector:
                 out.append(self._record(sim, **truth))
         return out
 
+    def close(self, sim: "Simulation", t: datetime) -> List["Outgoing"]:
+        """Kết thúc một lượt chạy có điểm dừng (backfill): gửi mọi bản tin còn giữ (kèm nhãn) và đóng mọi lỗi kéo dài
+        tại `t`, để mỗi nhãn đều có bản tin và mỗi lỗi đều có `end`."""
+        out = self.release(sim, datetime.max.replace(tzinfo=t.tzinfo))
+        for key in list(self.episodes):
+            out.extend(self._finish(sim, self.episodes.pop(key), t))
+        return out
+
     def pump_forced(self, node: str) -> bool:
         ep = self.episodes.get(("pump_fault", node))
         return bool(ep and ep.pump_forced)

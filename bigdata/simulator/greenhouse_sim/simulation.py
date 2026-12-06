@@ -119,12 +119,13 @@ class Simulation:
                  start: datetime, tz_offset_hours: float = 7.0, primary_zones: Iterable[str] = ("gh01/z1",),
                  auto_refill: bool = True, boot_id: Optional[str] = None,
                  max_catch_up_s: Optional[float] = DEFAULT_MAX_CATCH_UP_S,
-                 faults: Optional[FaultConfig] = None):
+                 faults: Optional[FaultConfig] = None, dataset_id: Optional[str] = None):
         if start.tzinfo is None:
             raise ValueError("start phải có timezone")
         self.catalog = catalog
         self.now = start
         self.max_catch_up_s = max_catch_up_s  # None: phát mọi mẫu (dùng cho test/backfill)
+        self.dataset_id = dataset_id  # backfill: mỗi lượt một dataset_id; realtime: không gửi trường này
         self.rng = random.Random(seed)
         # boot_id đổi mỗi lần khởi động → (device_id, boot_id, seq) và message_id không trùng giữa các lần chạy.
         self.boot_id = boot_id or str(uuid.uuid4())
@@ -310,6 +311,8 @@ class Simulation:
             "fw": FIRMWARE,
             "source": SOURCE,
         }
+        if self.dataset_id is not None:
+            payload["dataset_id"] = self.dataset_id
         device.seq += 1
         device.next_due += timedelta(seconds=device.sensor.period_s)
         if device.next_due <= t:  # bị trễ (máy ngủ, lag): bỏ mẫu đã lỡ, không xả dồn
