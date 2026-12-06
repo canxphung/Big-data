@@ -68,21 +68,21 @@ def _future_event(max_future_s: int) -> Column:
     return F.col("event_ts") > reference + F.expr(f"INTERVAL {int(max_future_s)} SECONDS")
 
 
-def parse_readings(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future_s: int = 60) -> DataFrame:
-    """`raw` có cột `value` (binary/string) là Kafka record value theo raw_envelope.v1.
-
-    Mỗi record ra đúng một dòng: `quality` = valid|invalid, `error_reason` (null khi valid),
-    `status` (null khi invalid), `event_time` chuẩn hóa UTC và `event_ts` dạng timestamp.
-    """
+def _validate(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future_s: int,
+              keep: tuple = ()) -> DataFrame:
+    """Parse envelope + payload, kiểm tra theo catalog. Trả mọi cột trung gian: struct envelope `e`, field payload
+    (`event_time` còn là chuỗi gốc), `event_ts`, cột catalog `c_*`, `error_reason`, `status`, cùng các cột `keep` của
+    `raw` (tên không được trùng field payload)."""
     _require_utc(raw)
     envelope = F.from_json(F.col("value").cast("string"), ENVELOPE_SCHEMA)
-    df = (raw.select(envelope.alias("e"))
-          .select(F.col("e.envelope_version").alias("envelope_version"),
+    df = (raw.select(*keep, envelope.alias("e"))
+          .select(*keep, "e",
+                  F.col("e.envelope_version").alias("envelope_version"),
                   F.col("e.parse_error").alias("parse_error"),
                   F.col("e.ingest_time").alias("ingest_time"),
                   F.when(F.col("e.payload_encoding") == "text",
                          F.from_json(F.col("e.payload"), SENSOR_EVENT_SCHEMA)).alias("p"))
-          .select("envelope_version", "parse_error", "ingest_time", "p.*"))
+          .select(*keep, "e", "envelope_version", "parse_error", "ingest_time", "p.*"))
 
     cat = F.broadcast(catalog.select([F.col(c).alias(f"c_{c}") for c in CATALOG_COLUMNS]))
     df = df.join(cat, df["sensor_type"] == cat["c_sensor_type"], "left")
@@ -125,13 +125,70 @@ def parse_readings(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_f
               .when(critical, F.lit("critical"))
               .when(warning, F.lit("warning"))
               .otherwise(F.lit("normal")))
+    return df.withColumn("status", status)
 
+
+def parse_readings(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future_s: int = 60) -> DataFrame:
+    """`raw` có cột `value` (binary/string) là Kafka record value theo raw_envelope.v1.
+
+    Mỗi record ra đúng một dòng: `quality` = valid|invalid, `error_reason` (null khi valid),
+    `status` (null khi invalid), `event_time` chuẩn hóa UTC và `event_ts` dạng timestamp.
+    """
+    df = _validate(raw, catalog, greenhouse_tz, max_future_s)
     return df.select(
         "greenhouse_id", "zone_id", "scope", "sensor_type", "device_id", "message_id", "value", "unit",
         F.date_format("event_ts", EVENT_TIME_FORMAT).alias("event_time"), "event_ts", "seq", "boot_id",
         F.coalesce(F.col("source"), F.lit("device")).alias("source"), "ingest_time",
         F.when(F.col("error_reason").isNull(), F.lit("valid")).otherwise(F.lit("invalid")).alias("quality"),
-        status.alias("status"), "error_reason",
+        "status", "error_reason",
+    )
+
+
+# --- Q1: bronze --------------------------------------------------------------------------------
+
+# Cột của bronze/sensor_readings, đúng thứ tự trong packages/contracts/lake.json; hai cột cuối là partition.
+BRONZE_COLUMNS = ("kafka_topic", "kafka_partition", "kafka_offset", "kafka_timestamp", "kafka_key", "raw_value",
+                  "envelope_version", "ingest_time", "ingest_channel", "bridge_id", "mqtt_topic", "parse_error",
+                  "payload_encoding", "payload_truncated", "schema_version", "message_id", "device_id",
+                  "greenhouse_id", "zone_id", "scope", "value", "unit", "event_time", "seq", "boot_id", "source",
+                  "dataset_id", "quality", "status", "error_reason", "processed_at", "date", "sensor_type")
+BRONZE_PARTITIONS = ("date", "sensor_type")
+UNKNOWN_SENSOR_TYPE = "_unknown"
+
+
+def bronze_rows(kafka: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future_s: int = 60) -> DataFrame:
+    """Kafka record (cột nguồn Kafka: key, value, topic, partition, offset, timestamp) → dòng bronze (Q1).
+
+    Mỗi record ra đúng một dòng, không lọc, không loại trùng: bronze giữ cả JSON hỏng, invalid, trùng, trễ. Kiểm
+    tra cùng luật với Q2–Q5 (`_validate`) nên `quality`/`error_reason` khớp các tầng sau. `raw_value` là nguyên byte
+    của record. Partition không phụ thuộc giờ chạy, nên đọc lại cùng offset cho cùng partition:
+
+    - `date`: ngày UTC của event_time nếu đọc được, có timezone và không phải `future_event`; ngược lại ngày của
+      ingest_time, rồi của Kafka timestamp (envelope hỏng). `event_time` không dùng được thì để null.
+    - `sensor_type`: loại có trong catalog, ngược lại `_unknown` (giá trị lạ không tạo partition mới).
+    """
+    src = kafka.select(F.col("value"),
+                       F.col("topic").alias("kafka_topic"), F.col("partition").alias("kafka_partition"),
+                       F.col("offset").alias("kafka_offset"), F.col("timestamp").alias("kafka_timestamp"),
+                       F.col("key").cast("string").alias("kafka_key"), F.col("value").alias("raw_value"))
+    keep = ("kafka_topic", "kafka_partition", "kafka_offset", "kafka_timestamp", "kafka_key", "raw_value")
+    df = _validate(src, catalog, greenhouse_tz, max_future_s, keep=keep)
+
+    ingest_ts = F.to_timestamp("ingest_time")
+    usable_event = F.col("event_ts").isNotNull() & F.col("event_time").rlike(TZ_SUFFIX) & ~_future_event(max_future_s)
+    event_ts = F.when(usable_event, F.col("event_ts"))
+    return df.select(
+        *keep,
+        "envelope_version", ingest_ts.alias("ingest_time"), F.col("e.ingest_channel").alias("ingest_channel"),
+        F.col("e.bridge_id").alias("bridge_id"), F.col("e.mqtt_topic").alias("mqtt_topic"), "parse_error",
+        F.col("e.payload_encoding").alias("payload_encoding"), F.col("e.payload_truncated").alias("payload_truncated"),
+        "schema_version", "message_id", "device_id", "greenhouse_id", "zone_id", "scope", "value", "unit",
+        event_ts.alias("event_time"), "seq", "boot_id", "source", "dataset_id",
+        F.when(F.col("error_reason").isNull(), F.lit("valid")).otherwise(F.lit("invalid")).alias("quality"),
+        "status", "error_reason",
+        F.current_timestamp().alias("processed_at"),
+        F.to_date(F.coalesce(event_ts, ingest_ts, F.col("kafka_timestamp"))).alias("date"),
+        F.coalesce(F.col("c_sensor_type"), F.lit(UNKNOWN_SENSOR_TYPE)).alias("sensor_type"),
     )
 
 
