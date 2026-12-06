@@ -1,6 +1,6 @@
 {
-  "version": "1.3.0",
-  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục, schema bronze, silver và gold. ADR-0006, ADR-0007, ADR-0009, ADR-0010.",
+  "version": "1.4.0",
+  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục, schema bronze, silver, gold và lượt backfill. ADR-0006, ADR-0007, ADR-0009, ADR-0010, ADR-0011.",
   "lake_uri_env": "LAKE_URI",
   "default_lake_uri": "hdfs://namenode:8020/iot",
   "owner": "spark",
@@ -336,6 +336,26 @@
         {"name": "computed_at", "type": "timestamp", "nullable": false, "description": ""},
         {"name": "day", "type": "date", "nullable": false, "description": "Partition: ngày địa phương"}
       ]
+    },
+    "backfills/{run_id}": {
+      "path": "{lake_uri}/backfills/{run_id}",
+      "manifest": "{lake_uri}/backfills/{run_id}/_manifest.json",
+      "run_id": "^[a-z0-9][a-z0-9-]{0,39}$ (dùng trong tên topic và thư mục)",
+      "topics": {
+        "sensor": "backfill.{run_id}.sensor.raw",
+        "ground_truth": "backfill.{run_id}.sim.ground_truth",
+        "manifest": "backfill.{run_id}.manifest"
+      },
+      "writer": "Sinh: mqtt_bridge.backfill (service backfill, greenhouse_sim theo giờ mô phỏng) → các topic trên. Nạp: Spark batch/backfill_ingest.py → bronze, B0 → silver. B2: correlation_anomaly.py --backfill → gold.",
+      "layout": "Cùng cây và schema với lake realtime, đặt dưới gốc của lượt: bronze/sensor_readings, bronze/ground_truth, silver/sensor_readings (+ silver/_manifests), gold/* và gold/_reports/b2. Bronze ghi batch nên không có _spark_metadata hay checkpoint.",
+      "rules": {
+        "isolation": "Topic và thư mục riêng của lượt; Q1–Q6 không đọc topic backfill, nên lịch sử không ghi Redis latest, không mở cảnh báo, không điều khiển bơm. B1 không chạy cho backfill (bảng phục vụ iot.sensor_daily_stats là của live).",
+        "identity": "boot_id = dataset_id = backfill-{run_id}; run_id của ground truth = run_id; ingest_channel = backfill. Cùng spec (run_id, ngày, số ngày, topology, seed, cấu hình lỗi) cho cùng bản tin và cùng message_id.",
+        "complete": "Manifest bên sinh là bản cuối của topic manifest, ghi sau khi Kafka xác nhận mọi bản tin; không có manifest thì lượt chưa xong và không được nạp.",
+        "ingest": "Offset mỗi partition bắt đầu ở 0 và đủ số bản manifest ghi; bronze ghi đè cả thư mục của lượt (nạp lại cho cùng kết quả); silver qua B0 cho mọi ngày UTC của lượt.",
+        "checks": "_manifest.json có từng kiểm tra (kỳ vọng, thực tế, đạt): offset Kafka, số dòng bronze, invalid theo lý do, nhãn, silver từng ngày, bản trùng đã bỏ, dataset_id, ingest_channel; ok = mọi kiểm tra đạt. B2 --backfill chỉ chạy khi ok."
+      },
+      "retention": "Kafka giữ theo --retention-days (mặc định 7); lake là bản bền, không tự xóa."
     }
   }
 }
