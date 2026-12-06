@@ -46,7 +46,8 @@ thật (ADR-0004), và không có nhãn đúng để đo cảnh báo.
    - Tắt bằng `SIM_FAULT_COMMANDS=false`.
 5. **Ground truth `ground_truth.v1`** gửi qua MQTT `sim/ground_truth` từ một kết nối riêng (`sim/control`); bridge
    ghi vào Kafka `iot.sim.ground_truth` (giữ 30 ngày) với cùng envelope và bảo đảm at-least-once như dữ liệu cảm biến.
-   - Lỗi theo bản ghi: một bản `instant` mang `message_id` bị tác động.
+   - Lỗi theo bản ghi: một bản `instant` mang `message_id` bị tác động. Bản late/duplicate phát lúc bản tin bị giữ
+     thật sự được gửi (ADR-0009), nên simulator dừng giữa chừng thì không còn nhãn cho bản tin không bao giờ tới.
    - Lỗi kéo dài: bản `start` và bản `end` cùng `fault_id`. Bản `end` có danh sách `message_id` (stuck) hoặc số mẫu bị
      chặn (dropout).
    - `run_id` mặc định là `boot_id` (`SIM_RUN_ID` ghi đè).
@@ -93,6 +94,6 @@ thật (ADR-0004), và không có nhãn đúng để đo cảnh báo.
 - Spike trong khoảng hợp lệ chưa có tầng nào phát hiện (`zscore` thuộc B2, A06-04). Ground truth đã có nhãn để đo
   khi B2 xong.
 - Bản malformed nằm trong bronze với `error_reason`, chưa có topic `iot.sensor.deadletter` riêng như thiết kế.
-- Ground truth mới nằm trên Kafka; lưu vào bronze là Q6 (A03-06).
+- Ground truth được Q6 lưu vào `bronze/ground_truth` (ADR-0009).
 - Simulator restart giữa chừng một lỗi kéo dài thì không có bản `end`. Khi đánh giá, coi lỗi đó kết thúc lúc
   `boot_id` đổi.

@@ -96,7 +96,8 @@ riêng theo seed (bật lỗi theo bản ghi không làm lệch mô hình); ch�
 | `leak` | 1,2 L/min khi bơm tắt | `leak` |
 
 Mỗi lỗi sinh một bản ghi `ground_truth.v1` trên MQTT `sim/ground_truth`; bridge ghi vào Kafka `iot.sim.ground_truth`.
-Lỗi theo bản ghi có một bản `instant` mang `message_id`; lỗi kéo dài có bản `start` và `end` cùng `fault_id`.
+Lỗi theo bản ghi có một bản `instant` mang `message_id` (late/duplicate: phát lúc bản tin thật sự được gửi); lỗi kéo
+dài có bản `start` và `end` cùng `fault_id`. Q6 lưu ground truth vào `/iot/bronze/ground_truth` (ADR-0009).
 
 Chèn bằng lệnh (lỗi theo bản ghi gắn vào bản tin kế tiếp của thiết bị; lỗi kéo dài bắt đầu ngay):
 
@@ -138,6 +139,6 @@ make test-bigdata   # python3 -m unittest discover -s bigdata/tests -v
 
 ## Chưa làm
 
-- Lưu ground truth vào bronze (Q6, A03-06) và job đo precision/recall của cảnh báo (A06-04).
+- Job đo precision/recall của cảnh báo theo `bronze/ground_truth` (A06-04).
 - Profile medium/load và backfill (A02-06).
 - Trạng thái vật lý (độ ẩm đất, bồn) khởi tạo lại mỗi lần restart.

@@ -14,23 +14,27 @@
   ít file); B1 tính thống kê theo ngày từ silver vào `iot.sensor_daily_stats`.
 - **Q1 bronze** (ứng dụng riêng, service `spark_bronze`): mọi Kafka record, kể cả hỏng, invalid, trùng, trễ → Parquet
   trên HDFS `/iot/bronze/sensor_readings`.
+- **Q6 archive** (cùng `spark_bronze`): ground truth của simulator → `/iot/bronze/ground_truth`; lệnh bơm, kết quả lệnh,
+  mọi lần đổi trạng thái bơm → `/iot/bronze/irrigation_events`.
 
 Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md); B1 và metrics:
 [ADR-0005](../../docs/adr/0005-daily-stats-and-pipeline-metrics.md); HDFS và Q1:
-[ADR-0006](../../docs/adr/0006-hdfs-lake-and-q1-bronze.md); B0 và silver: [ADR-0007](../../docs/adr/0007-b0-silver-and-b1-source.md).
+[ADR-0006](../../docs/adr/0006-hdfs-lake-and-q1-bronze.md); B0 và silver: [ADR-0007](../../docs/adr/0007-b0-silver-and-b1-source.md);
+Q6: [ADR-0009](../../docs/adr/0009-q6-archive.md).
 Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-design.md) mục 6.
 
 | Thư mục | Nội dung |
 | --- | --- |
 | `common/catalog.py` | Đọc `packages/contracts/sensor_catalog.json` thành bảng để broadcast join (không cần Spark) |
 | `common/schemas.py` | Schema Spark của `raw_envelope.v1` và `sensor_event.v1` |
-| `common/transforms.py` | `parse_readings`: kiểm tra, tính status, chuẩn hóa thời gian; `latest_per_key` (Q5); `cassandra_rows` (Q2); `bronze_rows` (Q1) |
+| `common/transforms.py` | `parse_readings`: kiểm tra, tính status, chuẩn hóa thời gian; `latest_per_key` (Q5); `cassandra_rows` (Q2); `bronze_rows` (Q1); `ground_truth_rows`, `irrigation_rows` (Q6) |
 | `streaming/redis_latest.py` | Ghi Redis theo `redis_keys.json` bằng Lua có điều kiện (không cần Spark) |
 | `streaming/stream_processor.py` | Entrypoint `spark-submit`, query `q5_serving` và `q2_raw_cassandra` |
 | `streaming/verify_q2.py` | Đối chiếu Kafka ↔ Cassandra: bản valid nào thiếu, `message_id` nào có nhiều dòng |
 | `streaming/alert_rules.py` | Luật cảnh báo Q4 theo thiết bị, Python thuần (test không cần Spark) |
 | `streaming/alert_stream.py` | Bọc luật cho `applyInPandasWithState` (state JSON, timeout processing-time) |
-| `streaming/bronze_stream.py` | Entrypoint của `spark_bronze`: Q1 → file sink Parquet trên lake, checkpoint trên lake |
+| `streaming/bronze_stream.py` | Entrypoint của `spark_bronze`: Q1 và Q6 → file sink Parquet trên lake, checkpoint trên lake |
+| `streaming/verify_q6.py` | Đối chiếu Q6 với Kafka theo offset; nhãn ground truth ↔ bản tin cảm biến trong bronze |
 | `streaming/verify_q1.py` | Đối chiếu bronze ↔ Kafka theo (partition, offset) và byte; đo số file, byte/dòng |
 | `streaming/pipeline_metrics.py` | Metrics cửa sổ 1 phút từ `recentProgress` + mẫu độ trễ của Q5 → Redis (không cần Spark) |
 | `common/lake.py` | Đường dẫn lake theo `lake.json`, đọc/ghi/liệt kê/xóa file qua Hadoop FileSystem |
@@ -178,6 +182,20 @@ make verify-bronze LAST=50000                                    # JSON: offset 
 khác byte, 0 offset trùng. 163 byte/dòng kể cả `raw_value` (segment Kafka khoảng 280 byte/record). Batch chết giữa lúc
 ghi để lại file ngoài `_spark_metadata`; `verify_q1.py` đếm chúng là `orphan_files`, Spark không đọc chúng.
 
+## Q6: archive ground truth và lịch sử tưới
+
+Hai query trong `spark_bronze`, trigger 5 phút, đọc từ `earliest`, mỗi query một checkpoint trên lake:
+
+- `q6_ground_truth`: `iot.sim.ground_truth` → `bronze/ground_truth` (partition `date` của `start_time`). Nhãn parse lỗi
+  vẫn giữ (`raw_value`, `quality = invalid`); `details` lưu chuỗi JSON. `failOnDataLoss = true`.
+- `q6_irrigation_events`: `iot.actuator.commands` (`kind = command`, core ghi thẳng `pump_command.v1`),
+  `iot.actuator.results` (`result`), `iot.actuator.state` (`state`, mọi lần đổi trạng thái; Kafka compact nên chỉ lake
+  còn lịch sử) → `bronze/irrigation_events` (partition `date`, `kind`). `failOnDataLoss = false` vì topic compacted.
+
+```bash
+make verify-archive [RUN_ID=<run_id simulator>]   # offset ↔ Kafka; nhãn ↔ bản tin cảm biến trong bronze
+```
+
 HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse the file system). Spark UI của Q1:
 `http://localhost:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}`.
 
@@ -224,6 +242,8 @@ HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse 
 | `LAKE_URI`, `LAKE_REPLICATION` | `hdfs://namenode:8020/iot`, `1` | Lake của Q1 (`s3a://`, `gs://` cũng được nếu image có connector); số bản sao HDFS khi ghi |
 | `Q1_STARTING_OFFSETS`, `Q1_MAX_OFFSETS_PER_TRIGGER`, `Q1_TRIGGER_INTERVAL` | `earliest`, `200000`, `60 seconds` | Q1 bronze |
 | `Q1_FAIL_ON_DATA_LOSS` | `true` | Dừng khi offset đã hết retention |
+| `Q6_ENABLED`, `Q6_TRIGGER_INTERVAL` | `true`, `5 minutes` | Q6 archive |
+| `KAFKA_GROUND_TRUTH_TOPIC`, `KAFKA_COMMAND_TOPIC`, `KAFKA_RESULT_TOPIC`, `KAFKA_STATE_TOPIC` | `iot.sim.ground_truth`, `iot.actuator.commands`, `iot.actuator.results`, `iot.actuator.state` | Nguồn của Q6 |
 
 ## Test
 
@@ -238,7 +258,7 @@ docker rm -f redis-test
 
 ## Chưa làm
 
-- Q6 archive (`iot.irrigation.events`, ground truth); job xóa bronze theo retention và giảm file nhỏ của chính bronze;
+- Archive `iot.irrigation.events` (chưa có ai ghi, chưa có contract); job xóa bronze theo retention và giảm file nhỏ của chính bronze;
   metrics của Q1 trên dashboard; khóa liên tiến trình và B2 trong scheduler (A06-07).
 - Aggregate tạm thời cho phút đang chạy (xem ADR-0004 vì sao chưa có).
 - Status `water_flow` ở Q5 vẫn `unknown`; luật bơm của Q4 đã dùng trạng thái bơm.

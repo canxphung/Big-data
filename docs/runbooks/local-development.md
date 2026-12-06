@@ -83,7 +83,7 @@ Q1 (`spark_bronze`) → HDFS `/iot/bronze/sensor_readings`: mọi record của K
 | namenode | `namenode:8020`, UI host `localhost:${HDFS_UI_PUBLISH_PORT:-9870}` | HDFS 3.4.2, heap 384 MB, volume `hdfs_namenode`; chỉ format khi volume chưa có namespace |
 | datanode | `datanode:9866` | Heap 256 MB, giới hạn 768 MB, volume `hdfs_datanode`, một bản sao |
 | hdfs_init | chạy một lần rồi thoát 0 | Chờ safe mode tắt và datanode sống, tạo `/iot/{bronze,silver,gold,models,checkpoints,backfills}` thuộc `spark`, ghi thử một block; idempotent |
-| spark_bronze | UI host `localhost:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}` | Q1: Kafka từ earliest → Parquet partition `date`/`sensor_type`, trigger 60 s, checkpoint `/iot/checkpoints/q1_bronze` |
+| spark_bronze | UI host `localhost:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}` | Q1: Kafka từ earliest → Parquet partition `date`/`sensor_type`, trigger 60 s, checkpoint `/iot/checkpoints/q1_bronze`. Q6: ground truth → `/iot/bronze/ground_truth`, lệnh/kết quả/trạng thái bơm → `/iot/bronze/irrigation_events`, trigger 5 phút |
 | spark_batch | — | B0 bronze → silver rồi B1 daily stats: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10; B0 lỗi thì B1 không chạy. Ngày cũ: `make batch JOB=compact DATE=YYYY-MM-DD` (ngày UTC), `make batch JOB=daily DATE=YYYY-MM-DD` (ngày địa phương) |
 
 ```bash
@@ -95,6 +95,7 @@ docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify 
 docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:latest:temperature
 docker compose --profile pipeline exec namenode hdfs dfs -du -h /iot/bronze/sensor_readings   # dung lượng theo ngày
 make verify-bronze                                          # bronze ↔ Kafka theo offset, số file, byte/dòng
+make verify-archive                                         # Q6 ↔ Kafka; nhãn ground truth ↔ bản tin trong bronze
 # Dashboard: http://localhost:${WEB_PUBLISH_PORT:-5173}/bigdata (đăng nhập; điều khiển bơm cần role admin/manager)
 #   bảng cảnh báo (đang mở / 24 giờ qua), lịch sử 24 giờ–7 ngày và so sánh zone đọc aggregates 1 phút,
 #   thống kê 7 ngày của cảm biến đang chọn, khối "Sức khỏe pipeline" cuối trang

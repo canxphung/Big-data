@@ -285,7 +285,7 @@ agg_1m = (clean.groupBy(F.window("event_time", "1 minute"),
 | Q3 Aggregate 1 phút | Clean | Cửa sổ tumbling 1 phút theo gh, zone, sensor: avg, min, max, stddev, count | **append** (ADR-0004: dedup + aggregate chỉ nối được ở append), 5 s, `foreachBatch` | Cassandra `sensor_agg_1m`, chỉ cửa sổ đã chốt (đã chạy) |
 | Q4 Alerts | Bản ghi (cả invalid) + stream `iot.actuator.state` | Rule ở bảng dưới, `applyInPandasWithState` theo thiết bị, chỉ phát khi trạng thái đổi (ADR-0004) | append, 5 s | Kafka `iot.alerts` (alert.v1) + Cassandra `alerts` (đã chạy) |
 | Q5 Serving | Clean | Bản ghi mới nhất mỗi (gh, zone, sensor) trong batch, dùng `max_by` theo `(event_time, seq)`; Lua chỉ ghi khi mới hơn | update, 5 s, `foreachBatch` | Redis hash `gh:{gh}:z:{zone}:latest:{sensor_type}` (đã chạy, [bigdata/spark](../../bigdata/spark/README.md)) |
-| Q6 Archive events | `iot.irrigation.events`, `iot.sim.ground_truth` | Parse, không gộp | append, 60 s | HDFS `/iot/bronze/irrigation_events`, `/iot/bronze/ground_truth` |
+| Q6 Archive events | `iot.sim.ground_truth`; lệnh bơm, kết quả, trạng thái bơm (`iot.actuator.*`) | Parse, không gộp, giữ cả bản hỏng | append, 5 phút, trong `spark_bronze` | HDFS `/iot/bronze/ground_truth`, `/iot/bronze/irrigation_events` (đã chạy, [ADR-0009](../adr/0009-q6-archive.md); `iot.irrigation.events` chưa có nguồn) |
 
 Speed layer không tính lại bản ghi trễ quá watermark. Batch job B0 (mục 8) đọc toàn bộ bronze và tính lại chính xác, đây là điểm bù trừ giữa hai layer của kiến trúc Lambda.
 
