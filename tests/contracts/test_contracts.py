@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s tests/contracts   (uses jsonschema if insta
 import ast
 import json
 import pathlib
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2] / 'packages' / 'contracts'
@@ -239,6 +240,16 @@ class StorageContractTest(unittest.TestCase):
             self.assertEqual(spec['columns'][-1]['name'], 'day', dataset)
             self.assertEqual(spec['path'], '{lake_uri}/' + dataset)
         self.assertEqual(list(lake['datasets']['gold/anomalies']['methods']), list(b2['POINT_METHODS']) + ['kmeans'])
+        # Backfill: bên sinh (greenhouse_sim) và bên nạp (Spark) dùng đúng quy ước topic và run_id của contract.
+        backfill = lake['datasets']['backfills/{run_id}']
+        sys.path.insert(0, str(repo / 'bigdata' / 'simulator'))
+        from greenhouse_sim import backfill as generator
+        expected_topics = {k: v.replace('{run_id}', 'bf-x') for k, v in backfill['topics'].items()}
+        self.assertEqual(generator.topics('bf-x'), expected_topics)
+        sys.path.insert(0, str(repo / 'bigdata' / 'spark'))
+        from batch import backfill_ingest  # chỉ import pyspark bên trong hàm
+        self.assertEqual(backfill_ingest.topics('bf-x'), expected_topics)
+        self.assertEqual(backfill['run_id'].split(' ')[0], '^' + generator.RUN_ID_RE.pattern.strip('^$') + '$')
         gt_schema = json.loads((ROOT / 'schemas' / 'ground_truth.v1.schema.json').read_text(encoding='utf-8'))
         self.assertEqual(self._spark_constant(repo, 'GROUND_TRUTH_FAULTS'), gt_schema['properties']['fault']['enum'])
         self.assertEqual(self._spark_constant(repo, 'GROUND_TRUTH_PHASES'), gt_schema['properties']['phase']['enum'])

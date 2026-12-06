@@ -86,7 +86,7 @@ class AnomalySparkTest(unittest.TestCase):
         self.assertEqual(partial["temperature_coverage"], 1.0)
 
     def test_point_scores_local_vs_level(self):
-        from batch.correlation_anomaly import B2Config, point_flags, point_scores, sensor_params
+        from batch.correlation_anomaly import B2Config, params_frame, point_flags, point_scores
 
         rng = random.Random(1)
         noise = [rng.gauss(0, 0.1) for _ in range(2000)]
@@ -100,8 +100,8 @@ class AnomalySparkTest(unittest.TestCase):
         rows = [r for r in series("gh01-z1-temperature", H, 7200, 5, value)
                 # Lỗ 10 phút: bản đầu tiên sau lỗ không có bản kề trước.
                 if not (720 + gap_i - 120 <= (r[6] - H).total_seconds() / 5 < 720 + gap_i)]
-        params = self.spark.createDataFrame(sensor_params(CATALOG, 0.001),
-                                            "sensor_type string, period_s int, max_gap_ms long, floor double")
+        params = params_frame(self.spark, CATALOG, 0.001)
+        self.assertEqual(params.count(), len(CATALOG["sensors"]))
         cfg = B2Config()
         spike_id = f"gh01-z1-temperature@{(H + timedelta(seconds=5 * (720 + spike_i))).timestamp():.3f}"
         scored = point_scores(self.frame(rows), params, start, start + timedelta(hours=1), cfg)

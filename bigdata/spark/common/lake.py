@@ -5,6 +5,7 @@ scheme Hadoop hỗ trợ (hdfs://, file://, s3a:// nếu có connector).
 """
 import json
 import os
+import re
 from pathlib import Path
 from typing import Dict, Mapping
 
@@ -39,6 +40,14 @@ def silver_path(uri: str) -> str:
 
 def silver_manifest_path(uri: str, day) -> str:
     return f"{uri}/silver/_manifests/sensor_readings/date={day}.json"
+
+
+def backfill_root(uri: str, run_id: str) -> str:
+    """Gốc lake của một lượt backfill: cùng cây bronze/silver/gold, tách khỏi realtime (lake.json
+    backfills/{run_id})."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", run_id or ""):
+        raise ValueError(f"run_id {run_id!r} không hợp lệ: chữ thường, số, gạch ngang, ≤ 40 ký tự")
+    return f"{uri}/backfills/{run_id}"
 
 
 def gold_path(uri: str, table: str) -> str:

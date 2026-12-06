@@ -1,6 +1,7 @@
 """B2 — feature theo giờ, tương quan, phát hiện bất thường và đánh giá theo ground truth (A06-04, ADR-0010).
 
     spark-submit --master 'local[2]' batch/correlation_anomaly.py [--date YYYY-MM-DD|today|yesterday] [--no-realtime]
+    spark-submit --master 'local[2]' batch/correlation_anomaly.py --backfill RUN_ID [--date ...]
 
 `--date` là ngày địa phương (`topology.timezone`, như B1); mặc định hôm qua. Cửa sổ là `B2_WINDOW_DAYS` ngày (mặc định
 7) kết thúc ở ngày đó. Dữ liệu là silver (B0). Simulator sinh toàn bộ dữ liệu: mọi kết quả là trên dữ liệu giả lập.
@@ -31,6 +32,16 @@
    tolerance, metrics, phiên bản.
 
 Chạy lại cùng ngày với cùng silver và ground truth cho cùng kết quả (seed cố định, ghi đè theo partition).
+
+`--backfill RUN_ID` (ADR-0011): chạy trên lake của lượt (`{LAKE_URI}/backfills/RUN_ID`), không đọc cảnh báo realtime
+(Q4 không xử lý backfill); lượt phải nạp đạt mọi kiểm tra. Không có `--date` (gọi bằng `python3`, không qua
+spark-submit): lấy ngày của lượt theo `_manifest.json` (`--list-days`), chạy mỗi ngày một `spark-submit` riêng như
+scheduler, rồi ghi báo cáo gộp. Một JVM chạy nhiều ngày 1,4 triệu bản tăng RAM dần tới khi vượt 2 GB của container
+(đã bị kill sau ngày thứ hai); tiến trình điều phối không giữ JVM nào.
+
+`--summary` (sau khi chạy) hoặc `--summary-only` (không chạy lại) ghi
+`gold/_reports/b2/summary_{ngày đầu}_{ngày cuối}.json`: cộng số đếm của gold/anomaly_evaluation qua các ngày rồi
+tính lại precision/recall/F1/FPR (không lấy trung bình các tỷ lệ).
 """
 import argparse
 import hashlib
@@ -69,6 +80,7 @@ EVALUATION_COLUMNS = ("method", "target", "unit", "positives", "detected", "flag
                       "false_positives", "negatives", "precision", "recall", "f1", "fpr", "tolerance", "computed_at",
                       "day")
 POINT_METHODS = ("zscore_local", "zscore_level")
+DAY_LINE = "B2_DAY"  # tiền tố dòng ngày của --list-days
 KMEANS_STATS = ("mean", "std", "coverage")
 ALL = "*"
 
@@ -170,6 +182,31 @@ def _clean(value):
     return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
+def summarize_rows(rows: Iterable[Mapping]) -> List[Dict[str, object]]:
+    """Dòng gold/anomaly_evaluation của nhiều ngày → mỗi (method, target, unit) một dòng: cộng số đếm (null nếu mọi
+    ngày đều null) rồi tính lại tỷ lệ."""
+    counts = ("positives", "detected", "flags", "flags_matched", "negatives")
+    groups: Dict[Tuple[str, str, str], Dict[str, object]] = {}
+    for r in rows:
+        g = groups.setdefault((r["method"], r["target"], r["unit"]), {"days": 0, **{c: None for c in counts}})
+        g["days"] += 1
+        for c in counts:
+            if r[c] is not None:
+                g[c] = (g[c] or 0) + r[c]
+    out = []
+    for (method, target, unit), g in sorted(groups.items()):
+        m = ev.scores(g["flags_matched"] or 0, g["flags"] or 0, g["detected"] or 0, g["positives"] or 0,
+                      g["negatives"])
+        out.append({"method": method, "target": target, "unit": unit, **g,
+                    "false_positives": None if g["flags"] is None or g["flags_matched"] is None
+                    else g["flags"] - g["flags_matched"],
+                    "precision": m["precision"] if g["flags"] is not None else None,
+                    "recall": m["recall"] if g["positives"] is not None else None,
+                    "f1": m["f1"] if g["flags"] is not None and g["positives"] is not None else None,
+                    "fpr": m["fpr"]})
+    return out
+
+
 def evaluation_rows(points: Mapping[str, Mapping], hours: Optional[Mapping], realtime: Optional[Mapping],
                     tolerance: Mapping) -> List[Dict[str, object]]:
     """Kết quả đối chiếu → dòng gold/anomaly_evaluation (chưa có computed_at, day)."""
@@ -244,8 +281,9 @@ def hourly_features(rows, catalog: dict, cutoff: float, computed_at: datetime):
                  .pivot("sensor_type", zone_sensors).agg(*firsts))
     gh_wide = (stats.filter(F.col("zone_id") == scope_key).groupBy("greenhouse_id", "hour_start")
                .pivot("sensor_type", gh_sensors).agg(*firsts))
+    # Bảng nhỏ dựng trong JVM: createDataFrame từ list Python bật worker Python (~150 MB) ngay đầu job.
     grid = (stats.select("greenhouse_id", "hour_start").distinct()
-            .crossJoin(spark.createDataFrame([(z,) for z in zones], "zone_id string")))
+            .crossJoin(spark.range(1).select(F.explode(F.array(*[F.lit(z) for z in zones])).alias("zone_id"))))
     wide = (grid.join(zone_wide, ["greenhouse_id", "zone_id", "hour_start"], "left")
             .join(gh_wide, ["greenhouse_id", "hour_start"], "left"))
 
@@ -292,6 +330,17 @@ def correlation_rows(features, catalog: dict, first_day: date, day: date, comput
                         "sensor_a": a, "sensor_b": b, "pearson": _clean(r[f"c{i}"]), "n_hours": int(r[f"n{i}"] or 0),
                         "computed_at": computed_at, "day": day})
     return out
+
+
+def params_frame(spark, catalog: dict, floor_frac: float):
+    """`sensor_params` thành DataFrame dựng trong JVM (không qua worker Python)."""
+    from pyspark.sql import functions as F
+
+    rows = [F.struct(F.lit(p["sensor_type"]).alias("sensor_type"), F.lit(p["period_s"]).cast("int").alias("period_s"),
+                     F.lit(p["max_gap_ms"]).cast("long").alias("max_gap_ms"),
+                     F.lit(p["floor"]).cast("double").alias("floor"))
+            for p in sensor_params(catalog, floor_frac)]
+    return spark.range(1).select(F.inline(F.array(*rows)))
 
 
 def point_scores(rows, params, start: datetime, end: datetime, cfg: B2Config):
@@ -354,6 +403,7 @@ def kmeans_scores(features, catalog: dict, day: date, cfg: B2Config) -> Tuple[Op
     from pyspark.ml.clustering import KMeans
     from pyspark.ml.evaluation import ClusteringEvaluator
     from pyspark.ml.feature import StandardScaler, VectorAssembler
+    from pyspark.ml.functions import vector_to_array
     from pyspark.sql import functions as F
 
     cols = kmeans_columns(catalog)
@@ -387,15 +437,18 @@ def kmeans_scores(features, catalog: dict, day: date, cfg: B2Config) -> Tuple[Op
         # Cụm quá nhỏ (vd. một zone-giờ lạ chiếm riêng một tâm) không làm chuẩn: điểm trong đó đo tới tâm cụm lớn gần
         # nhất, nếu không khoảng cách tới tâm của chính nó gần 0 và điểm lạ nhất lại không bị đánh dấu.
         min_size = max(2, math.ceil(cfg.kmeans_min_cluster_frac * n))
-        large = [c for c, size in sizes.items() if size >= min_size] or list(sizes)
-
-        def dist(v, c):
-            x = v.toArray()
-            norm = lambda j: math.sqrt(sum((a - b) ** 2 for a, b in zip(x, centers[j])))  # noqa: E731
-            return float(norm(c) if c in large else min(norm(j) for j in large))
-
-        distance = F.udf(dist, "double")
-        scored = model.transform(scaled).withColumn("distance", distance("features", "cluster")).persist()
+        large = sorted(c for c, size in sizes.items() if size >= min_size) or sorted(sizes)
+        # Khoảng cách tính trong JVM (hàm mảng của Spark SQL), không dùng Python UDF: worker Python của UDF giữ thêm
+        # ~300 MB tới hết job, đủ đẩy container 2 GB tới OOM với một ngày 1,4 triệu bản.
+        literal = lambda c: F.array(*[F.lit(float(v)) for v in c])  # noqa: E731
+        point = F.col("point")
+        norm = lambda c: F.sqrt(F.aggregate(F.zip_with(point, c, lambda a, b: (a - b) * (a - b)),  # noqa: E731
+                                            F.lit(0.0), lambda acc, x: acc + x))
+        own = norm(F.element_at(F.array(*[literal(c) for c in centers]), F.col("cluster") + 1))
+        nearest_large = F.array_min(F.transform(F.array(*[literal(centers[j]) for j in large]), norm))
+        scored = (model.transform(scaled).withColumn("point", vector_to_array("features"))
+                  .withColumn("distance", F.when(F.col("cluster").isin(large), own).otherwise(nearest_large))
+                  .persist())
         threshold = scored.approxQuantile("distance", [cfg.kmeans_quantile], 0.0)[0]
         rows = [{"greenhouse_id": r["greenhouse_id"], "zone_id": r["zone_id"], "hour_start": r["hour_start"],
                  "cluster": int(r["cluster"]), "distance": float(r["distance"]),
@@ -415,8 +468,9 @@ def kmeans_scores(features, catalog: dict, day: date, cfg: B2Config) -> Tuple[Op
 
 
 def read_ground_truth(spark, path: str, start: datetime, end: datetime) -> List[Dict]:
-    """Bản ghi ground truth hợp lệ có thể chạm [start, end) (đọc thêm 1 ngày trước cho lỗi kéo dài), bỏ bản trùng
-    at-least-once theo (boot_id, fault_id, phase)."""
+    """Bản ghi ground truth hợp lệ có thể chạm [start, end): nhãn tức thời trong ngày, bản start/end của lỗi kéo dài
+    bắt đầu từ 1 ngày trước. Bỏ bản trùng at-least-once theo (boot_id, fault_id, phase). Không gom nhãn tức thời của
+    ngày khác về driver (backfill có ~24 nghìn nhãn mỗi ngày)."""
     from pyspark.sql import functions as F
 
     from common import lake
@@ -424,7 +478,9 @@ def read_ground_truth(spark, path: str, start: datetime, end: datetime) -> List[
     if not lake.exists(spark, path):
         return []
     rows = (spark.read.parquet(path)
-            .filter(F.col("date").isin(utc_days(start - timedelta(days=1), end)) & (F.col("quality") == "valid"))
+            .filter(F.col("date").isin(utc_days(start - timedelta(days=1), end)) & (F.col("quality") == "valid")
+                    & (F.col("start_time") < F.lit(end))
+                    & ((F.col("phase") != "instant") | (F.col("start_time") >= F.lit(start))))
             .dropDuplicates(["boot_id", "fault_id", "phase"])
             .select("fault_id", "fault", "phase", "trigger", "run_id", "boot_id", "greenhouse_id", "zone_id",
                     "sensor_type", "device_ids", "message_ids", F.col("start_time").cast("double").alias("start"),
@@ -517,8 +573,7 @@ def run_day(spark, catalog: dict, uri: str, day: date, cfg: B2Config, realtime: 
                   and (l["end"] if l["end"] is not None else math.inf) >= start.timestamp()]
     in_range_spikes = [l for l in labels_day if l["fault"] == "spike" and not l["details"].get("extreme")
                        and start.timestamp() <= l["start"] < end.timestamp() and l["message_ids"]]
-    params = spark.createDataFrame(sensor_params(catalog, cfg.sigma_floor_frac),
-                                   "sensor_type string, period_s int, max_gap_ms long, floor double")
+    params = params_frame(spark, catalog, cfg.sigma_floor_frac)
     context = read_silver(spark, silver, start - timedelta(hours=1), end + timedelta(minutes=10))
     counts, flags = point_flags(point_scores(context, params, start, end, cfg),
                                 [l["message_ids"][0] for l in in_range_spikes], cfg)
@@ -588,7 +643,8 @@ def run_day(spark, catalog: dict, uri: str, day: date, cfg: B2Config, realtime: 
 
     # 7. Báo cáo.
     report = {
-        "job": "B2 correlation_anomaly", "lake_contract": lake_version, "catalog_version": catalog["catalog_version"],
+        "job": "B2 correlation_anomaly", "lake_root": uri, "lake_contract": lake_version,
+        "catalog_version": catalog["catalog_version"],
         "day": day.isoformat(), "timezone": tz, "is_partial": computed_at < end,
         "computed_at": _iso(computed_at.timestamp()), "data": "giả lập (simulator), không phải dữ liệu đo thật",
         "window": {"days": [d.isoformat() for d in days], "zone_hours_by_day": {
@@ -628,6 +684,19 @@ def run_day(spark, catalog: dict, uri: str, day: date, cfg: B2Config, realtime: 
     return report
 
 
+def summarize(spark, uri: str, days: Sequence[date]) -> Dict[str, object]:
+    from pyspark.sql import functions as F
+
+    from common import lake
+
+    path = lake.gold_path(uri, "anomaly_evaluation")
+    rows = ([r.asDict() for r in spark.read.parquet(path).filter(F.col("day").isin(list(days))).collect()]
+            if lake.exists(spark, path) else [])
+    return {"lake_root": uri, "days": [d.isoformat() for d in days],
+            "days_evaluated": sorted({r["day"].isoformat() for r in rows}), "rows": summarize_rows(rows),
+            "data": "giả lập (simulator), không phải dữ liệu đo thật"}
+
+
 def build_spark(app: str = "greenhouse-b2-correlation-anomaly"):
     from pyspark.sql import SparkSession
 
@@ -643,6 +712,35 @@ def build_spark(app: str = "greenhouse-b2-correlation-anomaly"):
     return spark
 
 
+def run_backfill(run_id: str) -> int:
+    """Mỗi ngày của lượt một spark-submit (JVM thoát sau mỗi ngày, RAM không cộng dồn), rồi một lần ghi báo cáo gộp.
+    Không tạo Spark trong tiến trình này."""
+    import re
+    import subprocess
+
+    from batch.scheduler import submit_command
+
+    listing = subprocess.run(submit_command("correlation_anomaly.py", ["--backfill", run_id, "--list-days"]),
+                             stdout=subprocess.PIPE, text=True)
+    if listing.returncode != 0:
+        return listing.returncode
+    # Chỉ đọc dòng có tiền tố: log của py4j cũng ra stdout và bắt đầu bằng ngày hiện tại.
+    days = [m.group(1) for m in re.finditer(rf"^{DAY_LINE} (\d{{4}}-\d{{2}}-\d{{2}})$", listing.stdout, re.M)]
+    if not days:
+        log.error("B2 backfill %s: không lấy được ngày nào của lượt", run_id)
+        return 2
+    log.info("B2 backfill %s: %d ngày %s → %s, mỗi ngày một spark-submit", run_id, len(days), days[0], days[-1])
+    for day in days:
+        started = time.monotonic()
+        code = subprocess.call(submit_command("correlation_anomaly.py", ["--backfill", run_id, "--date", day]))
+        if code != 0:
+            log.error("B2 backfill %s ngày %s lỗi (mã %d), dừng", run_id, day, code)
+            return code
+        log.info("B2 backfill %s ngày %s xong sau %.0f s", run_id, day, time.monotonic() - started)
+    dates = [arg for day in days for arg in ("--date", day)]
+    return subprocess.call(submit_command("correlation_anomaly.py", ["--backfill", run_id, "--summary-only", *dates]))
+
+
 def _fmt(value) -> str:
     return "-" if value is None else f"{value:.2f}"
 
@@ -655,8 +753,14 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     parser.add_argument("--date", action="append", default=[],
                         help="ngày địa phương YYYY-MM-DD, today hoặc yesterday; lặp lại được. Mặc định: yesterday")
     parser.add_argument("--no-realtime", action="store_true", help="không đọc cảnh báo Q4 từ Cassandra")
+    parser.add_argument("--backfill", metavar="RUN_ID", help="chạy trên lake của một lượt backfill (ADR-0011)")
+    parser.add_argument("--summary", action="store_true", help="ghi báo cáo gộp các ngày đã chạy")
+    parser.add_argument("--summary-only", action="store_true", help="chỉ ghi báo cáo gộp cho các ngày --date")
+    parser.add_argument("--list-days", action="store_true", help="--backfill: in các ngày của lượt rồi thoát")
     args = parser.parse_args(list(argv) if argv is not None else None)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.backfill and not (args.date or args.summary_only or args.list_days):
+        return run_backfill(args.backfill)
 
     catalog = load_catalog()
     contract = lake.load_contract()
@@ -665,10 +769,23 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     today = datetime.now(ZoneInfo(tz)).date()
     days = sorted({parse_day(v, today) for v in args.date or ["yesterday"]})
     keyspace = os.environ.get("CASSANDRA_KEYSPACE", "iot")
+    uri, realtime = lake.lake_uri(), not args.no_realtime
     spark = build_spark()
     try:
-        for day in days:
-            r = run_day(spark, catalog, lake.lake_uri(), day, cfg, not args.no_realtime, keyspace, contract["version"])
+        if args.backfill:
+            uri, realtime = lake.backfill_root(uri, args.backfill), False
+            run = json.loads(lake.read_text(spark, f"{uri}/_manifest.json") or "null")
+            if not run or not run.get("ok"):
+                log.error("Lượt backfill %s chưa nạp hoặc nạp không đạt kiểm tra (%s/_manifest.json)", args.backfill,
+                          uri)
+                return 2
+            if args.list_days:
+                first = date.fromisoformat(run["generator"]["start_day_local"])
+                for i in range(int(run["generator"]["days"])):
+                    print(f"{DAY_LINE} {(first + timedelta(days=i)).isoformat()}")
+                return 0
+        for day in ([] if args.summary_only else days):
+            r = run_day(spark, catalog, uri, day, cfg, realtime, keyspace, contract["version"])
             if r.get("status") == "empty":
                 log.info("B2 %s: không có silver trong cửa sổ %s", day, r["window"])
                 continue
@@ -686,6 +803,15 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
                      ", ".join(f"{rule} {s['matched']}/{s['flags']} cờ khớp, {s['detected']}/{s['positives']} nhãn"
                                for rule, s in rt["per_rule"].items() if s["flags"] or s["positives"])
                      or "không có cảnh báo luật lỗi hay nhãn trong phạm vi", r["duration_s"])
+        if args.summary or args.summary_only:
+            summary = summarize(spark, uri, days)
+            path = f"{uri}/gold/_reports/b2/summary_{days[0].isoformat()}_{days[-1].isoformat()}.json"
+            lake.write_text(spark, path, json.dumps(summary, ensure_ascii=False, indent=1, default=str))
+            for s in summary["rows"]:
+                log.info("tổng %s/%s (%d ngày): nhãn %s, phát hiện %s, cờ %s, khớp %s, P=%s R=%s F1=%s FPR=%s",
+                         s["method"], s["target"], s["days"], s["positives"], s["detected"], s["flags"],
+                         s["flags_matched"], _fmt(s["precision"]), _fmt(s["recall"]), _fmt(s["f1"]), _fmt(s["fpr"]))
+            log.info("báo cáo gộp → %s", path)
     finally:
         spark.stop()
     return 0

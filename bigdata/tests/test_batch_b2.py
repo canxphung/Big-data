@@ -209,6 +209,31 @@ class B2HelpersTest(unittest.TestCase):
         self.assertIn("late_s", json.loads(rows[("realtime", "leak")]["tolerance"]))
 
 
+class BackfillB2Test(unittest.TestCase):
+    def test_one_process_per_day_then_summary(self):
+        import subprocess
+        from unittest import mock
+
+        from batch.correlation_anomaly import run_backfill
+
+        # Log py4j cũng ra stdout và bắt đầu bằng một ngày: chỉ dòng B2_DAY là ngày của lượt.
+        listing = subprocess.CompletedProcess([], 0, stdout="B2_DAY 2026-11-17\nB2_DAY 2026-11-18\n"
+                                              "2026-12-06 15:00:18,410 INFO py4j.clientserver: Closing down\n")
+        with mock.patch("subprocess.run", return_value=listing) as run, \
+                mock.patch("subprocess.call", return_value=0) as call:
+            self.assertEqual(run_backfill("bf-14d"), 0)
+        self.assertIn("--list-days", run.call_args.args[0])
+        commands = [c.args[0][-4:] for c in call.call_args_list]
+        self.assertEqual(commands[:2], [["--backfill", "bf-14d", "--date", "2026-11-17"],
+                                        ["--backfill", "bf-14d", "--date", "2026-11-18"]])
+        last = call.call_args_list[-1].args[0]
+        self.assertEqual(last[last.index("--summary-only"):],
+                         ["--summary-only", "--date", "2026-11-17", "--date", "2026-11-18"])
+        with mock.patch("subprocess.run", return_value=listing), mock.patch("subprocess.call", return_value=137) as call:
+            self.assertEqual(run_backfill("bf-14d"), 137)            # ngày lỗi thì dừng, không ghi báo cáo gộp
+        self.assertEqual(len(call.call_args_list), 1)
+
+
 class SchedulerB2Test(unittest.TestCase):
     def test_b2_runs_yesterday_once_after_its_time(self):
         plan = Plan(900, dtime(0, 10), dtime(1, 0))
