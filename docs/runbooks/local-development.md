@@ -100,6 +100,8 @@ make verify-archive                                         # Q6 ↔ Kafka; nhã
 make backfill RUN_ID=bf-1d-small START=2026-11-16 DAYS=1 GREENHOUSES=1 ZONES=2   # ~40 s
 make backfill RUN_ID=bf-14d START=2026-11-17 DAYS=14       # 3 × 4, ~20 triệu bản: sinh ~12 phút + nạp ~12 phút
 make backfill-b2 RUN_ID=bf-14d                              # B2 mọi ngày của lượt + báo cáo gộp
+make b3 RUN_ID=bf-14d                                       # B3 (ADR-0012): dự báo độ ẩm đất 30 phút, ~3 phút
+docker compose --profile pipeline exec namenode hdfs dfs -ls /iot/backfills/bf-14d/models/soil_moisture   # version
 docker compose --profile pipeline exec namenode hdfs dfs -cat /iot/backfills/bf-14d/_manifest.json
 # Dashboard: http://localhost:${WEB_PUBLISH_PORT:-5173}/bigdata (đăng nhập; điều khiển bơm cần role admin/manager)
 #   bảng cảnh báo (đang mở / 24 giờ qua), lịch sử 24 giờ–7 ngày và so sánh zone đọc aggregates 1 phút,

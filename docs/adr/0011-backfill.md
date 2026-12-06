@@ -170,7 +170,11 @@ Toàn bộ là dữ liệu giả lập. Profile demo: 3 nhà kính × 4 zone, 11
 
   Máy còn khoảng 5 GB trống khi cả stack chạy, nên chưa nâng giới hạn. Nếu bị OOM thì chạy lại `backfill_ingest.py`,
   vì job ghi đè và cho cùng kết quả.
-- 30 ngày ở profile demo (khoảng 43 triệu bản) ước khoảng 25 phút sinh và 25 phút nạp. Chưa chạy; Kafka cần khoảng
-  2,2 GB cho topic đó.
-- Topic và thư mục của lượt không tự xóa. Hiện có `bf-1d-small`, `bf-1d`, `bf-14d` (Kafka khoảng 1,1 GB, HDFS
-  khoảng 4,4 GB).
+- **30 ngày (`bf-30d`, 01–30/10, seed 42, chạy 2026-12-07 cho B3, ADR-0012):**
+  - 43.389.770 bản cảm biến, 713.848 nhãn; sinh 1.607 s (27.442 bản/s);
+  - nạp 1.483 s, 10/10 kiểm tra đạt; silver 43.148.159 dòng đúng từng ngày UTC (31 ngày);
+  - bronze 6,8 GB (1.953 file), silver 2,3 GB (93 file), Kafka 2,2 GB;
+  - RAM ẩn danh đỉnh của job nạp 1.635 MiB, gần như bằng lượt 14 ngày (1.622): mỗi task Kafka cố định 400 nghìn bản,
+    B0 chạy từng ngày, nên RAM không tăng theo số ngày.
+- Topic và thư mục của lượt không tự xóa. Hiện có `bf-1d-small`, `bf-1d`, `bf-14d`, `bf-30d` (Kafka khoảng 3,3 GB
+  tới khi hết retention, HDFS khoảng 12,8 GB).

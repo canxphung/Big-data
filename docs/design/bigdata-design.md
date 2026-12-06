@@ -347,7 +347,7 @@ Dữ liệu nằm ở 3 kho, chia theo tần suất truy cập. Redis giữ giá
 ├── gold/
 │   ├── daily_stats/  hourly_features/  features_5m/
 │   ├── correlation/  anomalies/  anomaly_evaluation/  _reports/b2/
-├── models/soil_moisture_gbt/{version}/
+├── models/soil_moisture/{version}/   (Pipeline LR/RF/GBT, predictions/, report.json)
 └── checkpoints/{query}/
 ```
 
@@ -408,7 +408,7 @@ Có 4 job batch chạy bằng `spark-submit`, đọc HDFS bronze/silver và ghi 
 | B0 `compact_and_clean.py` | Mỗi 15 phút trước B1, xét lại 3 ngày gần nhất, bỏ qua ngày bronze không đổi | bronze ngày D | silver/sensor\_readings | Loại trùng toàn phần theo `message_id`, bỏ invalid, `repartition` gộp file (đã chạy, [ADR-0007](../adr/0007-b0-silver-and-b1-source.md)) |
 | B1 `daily_stats.py` | Hôm nay mỗi 15 phút (số tạm), chốt hôm qua sau 00:10 | silver ngày D | Cassandra `sensor_daily_stats` (chưa ghi gold) | `groupBy`, `percentile_approx`, % thời gian trong ngưỡng, completeness (đã chạy, ADR-0005, ADR-0007) |
 | B2 `correlation_anomaly.py` | 01:00 hằng ngày, cho hôm qua | silver 7 ngày gần nhất | gold/hourly\_features, gold/correlation, gold/anomalies, gold/anomaly\_evaluation | Pivot dài → rộng, `corr` theo cặp, `KMeans`, z-score theo window function (đã chạy, [ADR-0010](../adr/0010-b2-correlation-anomaly.md)) |
-| B3 `train_soil_moisture.py` | Hằng tuần hoặc thủ công | silver ≥ 14 ngày | models/soil\_moisture\_gbt/{version} + file metrics | MLlib Pipeline: `VectorAssembler`, `GBTRegressor`, `TrainValidationSplit` |
+| B3 `train_soil_moisture.py` | Thủ công (`make b3`), hằng tuần sau A06-07 | silver ≥ 14 ngày (backfill) | gold/features\_5m, models/soil\_moisture/{version}: 3 Pipeline, dự báo trên test, báo cáo | MLlib Pipeline: `Imputer`, `VectorAssembler`, `StandardScaler`, `LinearRegression`/`RandomForestRegressor`/`GBTRegressor`; chọn tham số trên validation theo ngày (đã chạy, [ADR-0012](../adr/0012-b3-soil-moisture-forecast.md)) |
 
 **Completeness** = số bản ghi thực nhận / số bản ghi kỳ vọng theo chu kỳ gửi ở mục 3. Chỉ số này cho thấy ảnh hưởng của lỗi dropout.
 
@@ -440,6 +440,18 @@ Mục tiêu là dự báo `soil_moisture` của mỗi zone sau 30 phút, để h
 5. **Mô hình so sánh:** baseline giữ nguyên giá trị hiện tại (persistence), LinearRegression, RandomForestRegressor, GBTRegressor.
 6. **Chỉ số báo cáo:** RMSE, MAE, R² trên tập test và mức cải thiện so với baseline, kèm feature importance của GBT.
 7. **Lưu model** lên HDFS theo phiên bản. Phần mở rộng: stream processor nạp model, dự báo mỗi 5 phút rồi ghi `soil_moisture_forecast` để `data_processor` dùng khi ra quyết định tưới.
+
+Đã chạy ([ADR-0012](../adr/0012-b3-soil-moisture-forecast.md)), có điều chỉnh:
+
+- **Nhãn theo thời gian:** nhãn là bin bắt đầu đúng 30 phút sau, lấy bằng khung `rangeBetween` trên giây của bin.
+  `lead(6)` lấy nhầm bin khi thiếu bin ở giữa.
+- **Chia tập:** train/validation/test theo ngày (test 20 % số ngày cuối, validation 15 %), purge 3 giờ trước và
+  35 phút sau mỗi dòng ở biên tập. Không dùng `TrainValidationSplit` vì nó chia ngẫu nhiên.
+- **Model học mức thay đổi 30 phút**, rồi cộng lại giá trị hiện tại. Học thẳng mức độ ẩm thì cây hồi quy sai hơn
+  persistence lúc không tưới.
+- **Đặc trưng:** thêm tỷ lệ bơm trong bin 5 phút hiện tại; bỏ `water_level`, `soil_ph`.
+- **Kết quả:** trên dữ liệu giả lập, RF và GBT có RMSE thấp hơn persistence khoảng một nửa. Phần lớn chênh lệch nằm ở
+  khoảng 2 % thời gian quanh lúc tưới; xem ADR-0012 về RMSE/MAE tách theo nhóm.
 
 Dữ liệu huấn luyện lấy từ chế độ backfill của simulator (30 ngày, khoảng 43 triệu bản ghi), nên không phải chờ hệ thống chạy thật đủ 2 tuần.
 

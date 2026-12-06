@@ -19,12 +19,15 @@
   mọi lần đổi trạng thái bơm → `/iot/bronze/irrigation_events`.
 - **Backfill** (job có điểm dừng, chạy tay): topic `backfill.{run_id}.*` → `/iot/backfills/{run_id}/` (bronze, silver
   qua B0, gold khi chạy B2 `--backfill`), đối chiếu với manifest của bên sinh.
+- **B3** (chạy tay hoặc hằng tuần): dự báo độ ẩm đất 30 phút tới của từng zone từ bin 5 phút
+  (`gold/features_5m`), so persistence, LinearRegression, RandomForest, GBT; model và báo cáo vào
+  `models/soil_moisture/{version}`. Chưa có serving.
 
 Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md); B1 và metrics:
 [ADR-0005](../../docs/adr/0005-daily-stats-and-pipeline-metrics.md); HDFS và Q1:
 [ADR-0006](../../docs/adr/0006-hdfs-lake-and-q1-bronze.md); B0 và silver: [ADR-0007](../../docs/adr/0007-b0-silver-and-b1-source.md);
 Q6: [ADR-0009](../../docs/adr/0009-q6-archive.md); B2: [ADR-0010](../../docs/adr/0010-b2-correlation-anomaly.md);
-backfill: [ADR-0011](../../docs/adr/0011-backfill.md).
+backfill: [ADR-0011](../../docs/adr/0011-backfill.md); B3: [ADR-0012](../../docs/adr/0012-b3-soil-moisture-forecast.md).
 Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-design.md) mục 6.
 
 | Thư mục | Nội dung |
@@ -47,6 +50,7 @@ Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-de
 | `batch/correlation_anomaly.py` | B2: feature theo giờ, tương quan, z-score/KMeans của một ngày địa phương → gold, báo cáo JSON |
 | `batch/anomaly_eval.py` | Đối chiếu cờ B2 và cảnh báo Q4 với ground truth: nhãn, phạm vi, tolerance, precision/recall (không cần Spark) |
 | `batch/backfill_ingest.py` | Nạp một lượt backfill: Kafka → bronze → B0 silver dưới `/iot/backfills/{run_id}`, đối chiếu manifest |
+| `batch/train_soil_moisture.py` | B3: silver → `gold/features_5m`, mẫu t → t + 30 phút, chia theo ngày + purge, persistence/LR/RF/GBT, model + báo cáo |
 | `batch/scheduler.py` | Lịch tối thiểu của `spark_batch`: B0 rồi B1 (hôm nay mỗi 15 phút, chốt hôm qua sau 00:10), B2 hôm qua sau 01:00 |
 | [infra/spark](../../infra/spark/) | Image `spark:3.5.7-python3` + connector Kafka (sha256 ghim trong `connectors.txt`) |
 
@@ -103,6 +107,40 @@ của thiết kế (so với trung bình 1 giờ), giữ làm mốc. Chỉ chấ
 bản): luật Q4 bắt 51/51 đơn vị nhãn, precision 0,87 (8 cảnh báo sai là `device_silent` lúc deploy simulator);
 `zscore_local` recall spike 204/206, 233 cờ đều khớp nhãn (spike precision 0,88); `zscore_level` spike precision 0,28;
 KMeans theo giờ 0/6 zone-giờ có lỗi kéo dài (lỗi chỉ 3–15 phút). Chạy 147 s, RAM container đỉnh 1,39 GB.
+
+## B3: dự báo độ ẩm đất 30 phút tới
+
+Chạy tay (lịch hằng tuần thuộc A06-07), trên một lượt backfill hoặc trên các ngày đã xong của lake realtime:
+
+```bash
+make b3 RUN_ID=bf-30d                                      # mọi ngày của lượt; ~4 phút
+make b3 TO=yesterday WINDOW=14                             # lake realtime: 14 ngày tới hôm qua
+docker compose --profile pipeline exec namenode hdfs dfs -ls /iot/backfills/bf-30d/models/soil_moisture
+```
+
+- **`gold/features_5m`:** mỗi (nhà kính, zone, bin 5 phút) một dòng, mean/n của 10 cảm biến và số bản có nước
+  chảy.
+- **Mẫu:**
+  - dự báo phát lúc cuối bin hiện tại; nhãn là độ ẩm của bin bắt đầu đúng 30 phút sau;
+  - thiếu bin thì không có nhãn, không trượt sang bin khác;
+  - feature chỉ từ quá khứ: lag 5/15/30 phút, khí hậu, giờ trong ngày, tỷ lệ bơm, số phút từ lần tưới gần nhất.
+- **Chia tập và chọn mô hình:**
+  - theo ngày: test 20 % số ngày cuối, validation 15 %; purge ở biên tập;
+  - persistence, LinearRegression, RandomForest, GBT. Ba mô hình học Δ 30 phút trong một Pipeline có Imputer;
+  - chọn tham số trên validation, fit lại train + validation, chấm test một lần.
+- **Đầu ra** `models/soil_moisture/{version}`: Pipeline, dự báo trên test và `report.json`.
+
+Trên `bf-30d` (giả lập, train 19 ngày, test 6 ngày), RMSE trên test:
+
+| Mô hình | RMSE |
+| --- | --- |
+| persistence | 2,128 |
+| LinearRegression | 1,768 |
+| RandomForest | 1,016 |
+| GBT | 0,992 |
+
+MAE giảm từ 0,406 xuống 0,168. Phần lớn chênh lệch RMSE nằm ở khoảng 2 % thời gian quanh lúc tưới. Lúc không tưới,
+MAE của cây bằng khoảng một nửa persistence, nhưng RMSE cao hơn (ADR-0012). Job chạy 240 s, RAM đỉnh 1.670 MiB.
 
 ## Xử lý mỗi micro-batch (5 s)
 
@@ -269,6 +307,9 @@ HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse 
 | `B2_RUN_AFTER`, `B2_TIMEOUT_S`, `B2_WINDOW_DAYS` | `01:00`, `2400`, `7` | B2 cho hôm qua sau giờ này (`off` để tắt); cửa sổ feature/tương quan/KMeans |
 | `B2_Z_THRESHOLD`, `B2_MIN_TRAILING`, `B2_SIGMA_FLOOR_FRAC` | `4`, `10`, `0.001` | Ngưỡng z; số bản tối thiểu trong 1 giờ trước; sàn độ lệch chuẩn theo độ rộng valid_range |
 | `B2_K_MIN`, `B2_K_MAX`, `B2_KMEANS_QUANTILE`, `B2_KMEANS_MIN_ROWS`, `B2_KMEANS_MIN_CLUSTER_FRAC`, `B2_SEED` | `4`, `8`, `0.99`, `100`, `0.02`, `42` | KMeans: k theo silhouette, ngưỡng phân vị khoảng cách, cụm nhỏ không làm chuẩn |
+| `B3_WINDOW_DAYS` | `14` | B3 trên lake realtime: số ngày tính tới `--to` (backfill: mọi ngày của lượt) |
+| `B3_TEST_FRACTION`, `B3_VALIDATION_FRACTION` | `0.2`, `0.15` | Tỷ lệ số ngày cuối cho test, rồi validation (làm tròn, mỗi tập ≥ 1 ngày) |
+| `B3_LOOKBACK_S`, `B3_IRRIGATING_FRACTION`, `B3_SEED` | `10800`, `0.5`, `42` | Trần `minutes_since_irrigation` và khoảng purge phía trước; bin đang tưới; seed RF/GBT |
 | `LAKE_URI`, `LAKE_REPLICATION` | `hdfs://namenode:8020/iot`, `1` | Lake của Q1 (`s3a://`, `gs://` cũng được nếu image có connector); số bản sao HDFS khi ghi |
 | `Q1_STARTING_OFFSETS`, `Q1_MAX_OFFSETS_PER_TRIGGER`, `Q1_TRIGGER_INTERVAL` | `earliest`, `200000`, `60 seconds` | Q1 bronze |
 | `Q1_FAIL_ON_DATA_LOSS` | `true` | Dừng khi offset đã hết retention |
@@ -291,6 +332,7 @@ docker rm -f redis-test
 - Archive `iot.irrigation.events` (chưa có ai ghi, chưa có contract); job xóa bronze theo retention và giảm file nhỏ của chính bronze;
   metrics của Q1 trên dashboard; khóa liên tiến trình trong scheduler (A06-07).
 - B2: KMeans theo giờ chưa bắt được lỗi 3–15 phút; chưa có bộ phát hiện cho stuck/dropout ngoài luật Q4.
+- B3: chưa có serving (stream nạp model, ghi `soil_moisture_forecast`, forecast API); chưa chạy theo lịch.
 - Aggregate tạm thời cho phút đang chạy (xem ADR-0004 vì sao chưa có).
 - Status `water_flow` ở Q5 vẫn `unknown`; luật bơm của Q4 đã dùng trạng thái bơm.
 - Chạy Spark cluster (master/worker) thay cho `local[4]` trong một container: 4 query đã dùng khoảng 4 s trong nhịp 5 s.
