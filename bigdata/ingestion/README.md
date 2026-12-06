@@ -169,6 +169,25 @@ docker compose --profile pipeline run --rm --no-deps --entrypoint python mqtt_br
   -m mqtt_bridge.verify --duration 150 --idle-timeout 90
 ```
 
+## Backfill
+
+`python -m mqtt_bridge.backfill` (service `backfill`, profile `backfill`, cùng image bridge, có thêm gói
+`greenhouse_sim`) sinh lịch sử bằng simulator theo giờ mô phỏng rồi ghi thẳng Kafka, bỏ qua MQTT, với cùng envelope
+(`build_envelope`, `ingest_channel = backfill`, `bridge_id = backfill-{run_id}`):
+
+| Topic | Nội dung |
+| --- | --- |
+| `backfill.{run_id}.sensor.raw` | Bản tin cảm biến (3 partition, key `device_id`) |
+| `backfill.{run_id}.sim.ground_truth` | Nhãn lỗi |
+| `backfill.{run_id}.manifest` | Một bản, ghi sau khi Kafka xác nhận mọi bản tin: spec, seed, số bản, silver kỳ vọng mỗi ngày, offset |
+
+Topic đã có dữ liệu thì dừng (không trộn hai lần sinh). Lỗi giao bất kỳ thì thoát 1, không có manifest, job nạp từ
+chối lượt đó. Trạng thái bơm không ghi (đếm trong manifest). Q1–Q6 không đọc các topic này.
+
+```bash
+make backfill RUN_ID=bf-1d-small START=2026-11-16 DAYS=1 GREENHOUSES=1 ZONES=2
+```
+
 ## Test
 
 ```bash

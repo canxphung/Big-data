@@ -133,6 +133,27 @@ khi bơm chạy, bồn giảm theo tổng lưu lượng và tự nạp khi còn 
 Nếu tiến trình bị trễ lâu (máy ngủ), simulator chỉ phát bù 60 giây cuối thay vì xả dồn
 dữ liệu quá khứ.
 
+## Backfill (lịch sử theo giờ mô phỏng)
+
+`greenhouse_sim/backfill.py` chạy chính `Simulation` (mô hình, thiết bị, chèn lỗi theo seed) từ 00:00 giờ địa phương
+của một ngày qua N ngày, nhanh hết mức CPU (khoảng 28 nghìn bản/s) thay vì theo giờ thật:
+
+- Không zone nào nhận lệnh từ core, không nhận lệnh chèn lỗi: lịch sử không phát lệnh điều khiển thật.
+- `boot_id` = `dataset_id` = `backfill-{run_id}`. Cùng spec (run_id, ngày, số ngày, topology, seed, cấu hình lỗi)
+  cho cùng bản tin và cùng `message_id`.
+- Hết khoảng thời gian thì đóng lượt: bản tin late/duplicate còn giữ được gửi kèm nhãn, lỗi kéo dài có bản `end`.
+- `BackfillTally` đếm số dòng silver kỳ vọng mỗi ngày UTC cho manifest.
+
+Ghi Kafka ở `mqtt_bridge/backfill.py` (image bridge), nạp lake ở `bigdata/spark/batch/backfill_ingest.py`:
+
+```bash
+make backfill RUN_ID=bf-1d-small START=2026-11-16 DAYS=1 GREENHOUSES=1 ZONES=2   # nhỏ trước
+make backfill RUN_ID=bf-14d START=2026-11-17 DAYS=14                             # 3 × 4, ~20 triệu bản
+make backfill-b2 RUN_ID=bf-14d                                                   # B2 + precision/recall gộp
+```
+
+Chi tiết và số đo: [ADR-0011](../../docs/adr/0011-backfill.md).
+
 ## Test
 
 ```bash
@@ -141,6 +162,5 @@ make test-bigdata   # python3 -m unittest discover -s bigdata/tests -v
 
 ## Chưa làm
 
-- Job đo precision/recall của cảnh báo theo `bronze/ground_truth` (A06-04).
-- Profile medium/load và backfill (A02-06).
+- Profile medium/load (A02-06); CLI replay dataset ngoài (Intel Lab).
 - Trạng thái vật lý (độ ẩm đất, bồn) khởi tạo lại mỗi lần restart.

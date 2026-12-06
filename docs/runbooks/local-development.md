@@ -96,6 +96,11 @@ docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:late
 docker compose --profile pipeline exec namenode hdfs dfs -du -h /iot/bronze/sensor_readings   # dung lượng theo ngày
 make verify-bronze                                          # bronze ↔ Kafka theo offset, số file, byte/dòng
 make verify-archive                                         # Q6 ↔ Kafka; nhãn ground truth ↔ bản tin trong bronze
+# Backfill (ADR-0011): topic backfill.<run_id>.* và /iot/backfills/<run_id>, không đụng dữ liệu live. Nhỏ trước:
+make backfill RUN_ID=bf-1d-small START=2026-11-16 DAYS=1 GREENHOUSES=1 ZONES=2   # ~40 s
+make backfill RUN_ID=bf-14d START=2026-11-17 DAYS=14       # 3 × 4, ~20 triệu bản: sinh ~12 phút + nạp ~12 phút
+make backfill-b2 RUN_ID=bf-14d                              # B2 mọi ngày của lượt + báo cáo gộp
+docker compose --profile pipeline exec namenode hdfs dfs -cat /iot/backfills/bf-14d/_manifest.json
 # Dashboard: http://localhost:${WEB_PUBLISH_PORT:-5173}/bigdata (đăng nhập; điều khiển bơm cần role admin/manager)
 #   bảng cảnh báo (đang mở / 24 giờ qua), lịch sử 24 giờ–7 ngày và so sánh zone đọc aggregates 1 phút,
 #   thống kê 7 ngày của cảm biến đang chọn, khối "Sức khỏe pipeline" cuối trang

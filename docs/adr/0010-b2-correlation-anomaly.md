@@ -201,5 +201,7 @@ Toàn bộ dữ liệu do simulator sinh. Phần có nhãn chỉ gồm ba lượ
   này, nhưng precision vẫn tính chúng là sai.
 - **Ground truth cũ** (trước bản sửa simulator) chỉ đọc đúng khi định danh bằng (`boot_id`, `fault_id`). Mọi chỗ đọc
   nhãn phải làm như vậy.
+- **RAM:** một ngày live đủ 24 giờ (1,44 triệu bản) ban đầu đẩy B2 lên 2.007 MiB trên giới hạn 2 GB. ADR-0011
+  (quyết định 9) bỏ Python UDF và worker Python, đỉnh còn 1.572 MiB.
 - **Chưa có khóa liên tiến trình:** `make batch JOB=anomaly` chạy đúng lúc scheduler đang chạy B2 có thể ghi chồng
   `hourly_features` (A06-07).

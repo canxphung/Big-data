@@ -17,11 +17,14 @@
   trên HDFS `/iot/bronze/sensor_readings`.
 - **Q6 archive** (cùng `spark_bronze`): ground truth của simulator → `/iot/bronze/ground_truth`; lệnh bơm, kết quả lệnh,
   mọi lần đổi trạng thái bơm → `/iot/bronze/irrigation_events`.
+- **Backfill** (job có điểm dừng, chạy tay): topic `backfill.{run_id}.*` → `/iot/backfills/{run_id}/` (bronze, silver
+  qua B0, gold khi chạy B2 `--backfill`), đối chiếu với manifest của bên sinh.
 
 Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md); B1 và metrics:
 [ADR-0005](../../docs/adr/0005-daily-stats-and-pipeline-metrics.md); HDFS và Q1:
 [ADR-0006](../../docs/adr/0006-hdfs-lake-and-q1-bronze.md); B0 và silver: [ADR-0007](../../docs/adr/0007-b0-silver-and-b1-source.md);
-Q6: [ADR-0009](../../docs/adr/0009-q6-archive.md); B2: [ADR-0010](../../docs/adr/0010-b2-correlation-anomaly.md).
+Q6: [ADR-0009](../../docs/adr/0009-q6-archive.md); B2: [ADR-0010](../../docs/adr/0010-b2-correlation-anomaly.md);
+backfill: [ADR-0011](../../docs/adr/0011-backfill.md).
 Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-design.md) mục 6.
 
 | Thư mục | Nội dung |
@@ -43,6 +46,7 @@ Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-de
 | `batch/daily_stats.py` | B1: một ngày địa phương → `iot.sensor_daily_stats` (count, completeness, p95, tỷ lệ trong ngưỡng) |
 | `batch/correlation_anomaly.py` | B2: feature theo giờ, tương quan, z-score/KMeans của một ngày địa phương → gold, báo cáo JSON |
 | `batch/anomaly_eval.py` | Đối chiếu cờ B2 và cảnh báo Q4 với ground truth: nhãn, phạm vi, tolerance, precision/recall (không cần Spark) |
+| `batch/backfill_ingest.py` | Nạp một lượt backfill: Kafka → bronze → B0 silver dưới `/iot/backfills/{run_id}`, đối chiếu manifest |
 | `batch/scheduler.py` | Lịch tối thiểu của `spark_batch`: B0 rồi B1 (hôm nay mỗi 15 phút, chốt hôm qua sau 00:10), B2 hôm qua sau 01:00 |
 | [infra/spark](../../infra/spark/) | Image `spark:3.5.7-python3` + connector Kafka (sha256 ghim trong `connectors.txt`) |
 

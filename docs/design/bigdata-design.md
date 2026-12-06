@@ -175,6 +175,11 @@ Giá trị khởi điểm: k\_ET ≈ 1,5 %/giờ, r\_pump ≈ 1,5 %/phút (tư�
 - **Realtime:** `event_time` là giờ thật.
 - **Backfill:** `simulator/backfill.py` sinh N ngày lịch sử với `event_time` trong quá khứ và ghi thẳng vào Kafka (bỏ qua MQTT cho nhanh). 30 ngày ở profile demo là khoảng 43 triệu bản ghi, đủ cho batch và ML (mô hình cần ít nhất 14 ngày).
 
+  Đã chạy ([ADR-0011](../adr/0011-backfill.md)):
+  - Bên sinh là `greenhouse_sim/backfill.py`; `mqtt_bridge.backfill` ghi vào topic riêng `backfill.<run_id>.*` (không vào `iot.sensor.raw`), kèm manifest.
+  - Job Spark `backfill_ingest.py` nạp vào `/iot/backfills/<run_id>/` rồi đối chiếu số lượng.
+  - Lượt 14 ngày ở profile demo: 20,25 triệu bản, sinh 11,5 phút, nạp 11,7 phút.
+
 ### Replay dataset Intel Berkeley Lab
 
 - [Intel Berkeley Research Lab dataset](http://db.csail.mit.edu/labdata/labdata.html) gồm 54 cảm biến Mica2Dot đo từ 28/02 đến 05/04/2004, khoảng 2,3 triệu bản ghi. Các cột gồm nhiệt độ, độ ẩm, ánh sáng và điện áp. File gzip nặng 34 MB, giải nén ra 150 MB.
