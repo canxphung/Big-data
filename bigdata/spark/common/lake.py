@@ -58,6 +58,13 @@ def b2_report_path(uri: str, day) -> str:
     return f"{uri}/gold/_reports/b2/day={day}.json"
 
 
+def model_path(uri: str, name: str, version: str) -> str:
+    """Một phiên bản model (lake.json models/{name}/{version})."""
+    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]{0,63}", version or ""):
+        raise ValueError(f"version {version!r} không hợp lệ")
+    return f"{uri}/models/{name}/{version}"
+
+
 def _fs(spark, path: str):
     jvm = spark.sparkContext._jvm
     p = jvm.org.apache.hadoop.fs.Path(path)
