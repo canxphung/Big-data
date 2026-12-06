@@ -2,7 +2,7 @@
 
 Field theo packages/contracts/schemas/raw_envelope.v1.schema.json và sensor_event.v1.schema.json.
 """
-from pyspark.sql.types import (BooleanType, DoubleType, IntegerType, LongType, StringType, StructField,
+from pyspark.sql.types import (ArrayType, BooleanType, DoubleType, IntegerType, LongType, StringType, StructField,
                                StructType)
 
 ENVELOPE_SCHEMA = StructType([
@@ -89,3 +89,44 @@ ALERT_EVENT_SCHEMA = StructType([
 ])
 
 ALERT_STATE_SCHEMA = StructType([StructField("json", StringType())])
+
+# ground_truth.v1 (packages/contracts/schemas/ground_truth.v1.schema.json) cho Q6. `details` là object tùy loại lỗi:
+# khai báo StringType để Spark giữ nguyên văn JSON của object đó.
+GROUND_TRUTH_SCHEMA = StructType([
+    StructField("schema_version", IntegerType()),
+    StructField("run_id", StringType()),
+    StructField("boot_id", StringType()),
+    StructField("fault_id", StringType()),
+    StructField("fault", StringType()),
+    StructField("phase", StringType()),
+    StructField("trigger", StringType()),
+    StructField("greenhouse_id", StringType()),
+    StructField("zone_id", StringType()),
+    StructField("sensor_type", StringType()),
+    StructField("device_ids", ArrayType(StringType())),
+    StructField("message_ids", ArrayType(StringType())),
+    StructField("start", StringType()),
+    StructField("end", StringType()),
+    StructField("expected", ArrayType(StringType())),
+    StructField("details", StringType()),
+    StructField("emitted_at", StringType()),
+])
+
+# Hợp các field của pump_command.v1, pump_command_result.v1 và pump_state.v1: Q6 parse cả ba topic bằng một schema.
+IRRIGATION_PAYLOAD_SCHEMA = StructType([
+    StructField("command_id", StringType()),
+    StructField("greenhouse_id", StringType()),
+    StructField("zone_id", StringType()),
+    StructField("action", StringType()),
+    StructField("duration_s", IntegerType()),
+    StructField("issued_at", StringType()),
+    StructField("expires_at", StringType()),
+    StructField("actor", StringType()),
+    StructField("correlation_id", StringType()),
+    StructField("state", StringType()),
+    StructField("result", StringType()),
+    StructField("reason", StringType()),
+    StructField("event_time", StringType()),
+    StructField("boot_id", StringType()),
+    StructField("seq", LongType()),
+])

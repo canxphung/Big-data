@@ -206,11 +206,41 @@ class StorageContractTest(unittest.TestCase):
         b0_columns = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
                           and any(getattr(t, 'id', None) == 'SILVER_COLUMNS' for t in node.targets))
         self.assertEqual(list(b0_columns), silver_names)
+        # Q6: cột của hai dataset archive khớp Spark; danh sách lỗi khớp enum của ground_truth.v1.
+        for dataset, constant in (('bronze/ground_truth', 'GROUND_TRUTH_COLUMNS'),
+                                  ('bronze/irrigation_events', 'IRRIGATION_COLUMNS')):
+            spec = lake['datasets'][dataset]
+            names_q6 = [c['name'] for c in spec['columns']]
+            self.assertEqual(names_q6[-len(spec['partition_by']):], spec['partition_by'], dataset)
+            self.assertEqual(spec['row_identity'], ['kafka_topic', 'kafka_partition', 'kafka_offset'])
+            self.assertEqual(names_q6, self._spark_constant(repo, constant), dataset)
+        gt_schema = json.loads((ROOT / 'schemas' / 'ground_truth.v1.schema.json').read_text(encoding='utf-8'))
+        self.assertEqual(self._spark_constant(repo, 'GROUND_TRUTH_FAULTS'), gt_schema['properties']['fault']['enum'])
+        self.assertEqual(self._spark_constant(repo, 'GROUND_TRUTH_PHASES'), gt_schema['properties']['phase']['enum'])
         # Compose dùng cùng LAKE_URI mặc định và chủ thư mục (Q1 và spark_batch).
         compose = (repo / 'compose.yaml').read_text(encoding='utf-8')
         self.assertEqual(compose.count('LAKE_URI: ${LAKE_URI:-%s}' % lake['default_lake_uri']), 2)
         self.assertIn('LAKE_OWNER: %s' % lake['owner'], compose)
         self.assertEqual(compose.count('HADOOP_USER_NAME: %s' % lake['owner']), 2)
+
+    @staticmethod
+    def _spark_constant(repo, name):
+        """Giá trị một hằng tuple trong transforms.py (đọc bằng ast vì file import pyspark). Biểu thức `A + (...)` được
+        cộng từ các hằng đã gặp trước đó."""
+        tree = ast.parse((repo / 'bigdata/spark/common/transforms.py').read_text(encoding='utf-8'))
+        known = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                value = node.value
+                try:
+                    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+                        left = known[value.left.id] if isinstance(value.left, ast.Name) else ast.literal_eval(value.left)
+                        known[node.targets[0].id] = tuple(left) + tuple(ast.literal_eval(value.right))
+                    else:
+                        known[node.targets[0].id] = ast.literal_eval(value)
+                except (ValueError, KeyError, AttributeError):
+                    continue
+        return list(known[name])
 
     def test_openapi_contract_endpoints(self):
         api_text = (ROOT / 'openapi' / 'bigdata-api.yaml').read_text(encoding='utf-8')

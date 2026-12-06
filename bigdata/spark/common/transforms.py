@@ -10,7 +10,8 @@ from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from .catalog import CATALOG_COLUMNS, catalog_rows
-from .schemas import CATALOG_SCHEMA, ENVELOPE_SCHEMA, SENSOR_EVENT_SCHEMA
+from .schemas import (CATALOG_SCHEMA, ENVELOPE_SCHEMA, GROUND_TRUTH_SCHEMA, IRRIGATION_PAYLOAD_SCHEMA,
+                      SENSOR_EVENT_SCHEMA)
 
 # Định dạng cố định độ rộng: so sánh chuỗi cũng là so sánh thời gian (Redis Lua dựa vào điều này).
 EVENT_TIME_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
@@ -190,6 +191,124 @@ def bronze_rows(kafka: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_fu
         F.to_date(F.coalesce(event_ts, ingest_ts, F.col("kafka_timestamp"))).alias("date"),
         F.coalesce(F.col("c_sensor_type"), F.lit(UNKNOWN_SENSOR_TYPE)).alias("sensor_type"),
     )
+
+
+# --- Q6: archive ground truth và lịch sử tưới ------------------------------------------------------
+
+_PROVENANCE = ("kafka_topic", "kafka_partition", "kafka_offset", "kafka_timestamp", "kafka_key", "raw_value")
+
+# Cột của bronze/ground_truth và bronze/irrigation_events, đúng thứ tự trong packages/contracts/lake.json.
+GROUND_TRUTH_COLUMNS = _PROVENANCE + (
+    "envelope_version", "ingest_time", "mqtt_topic", "parse_error", "schema_version", "run_id", "boot_id", "fault_id",
+    "fault", "phase", "trigger", "greenhouse_id", "zone_id", "sensor_type", "device_ids", "message_ids", "start_time",
+    "end_time", "expected", "details", "emitted_at", "quality", "error_reason", "processed_at", "date")
+IRRIGATION_COLUMNS = _PROVENANCE + (
+    "envelope_version", "ingest_time", "mqtt_topic", "parse_error", "greenhouse_id", "zone_id", "command_id", "action",
+    "duration_s", "actor", "correlation_id", "issued_at", "expires_at", "state", "result", "reason", "boot_id", "seq",
+    "event_time", "quality", "error_reason", "processed_at", "date", "kind")
+IRRIGATION_PARTITIONS = ("date", "kind")
+# Theo enum của ground_truth.v1.
+GROUND_TRUTH_FAULTS = ("spike", "duplicate", "late", "malformed", "stuck", "dropout", "pump_fault", "leak")
+GROUND_TRUTH_PHASES = ("instant", "start", "end")
+ACTUATOR_TOPIC_RE = r"^greenhouse/(gh[0-9]{2})/(z[0-9]+)/actuator/pump/(state|result)$"
+
+
+def _provenance(kafka: DataFrame) -> DataFrame:
+    return kafka.select(F.col("value"),
+                        F.col("topic").alias("kafka_topic"), F.col("partition").alias("kafka_partition"),
+                        F.col("offset").alias("kafka_offset"), F.col("timestamp").alias("kafka_timestamp"),
+                        F.col("key").cast("string").alias("kafka_key"), F.col("value").alias("raw_value"))
+
+
+def _utc(col: Column) -> Column:
+    """Chuỗi ISO-8601 có timezone → timestamp; thiếu timezone hoặc không đọc được → null."""
+    return F.when(col.rlike(TZ_SUFFIX), F.to_timestamp(col))
+
+
+def _quality(reason: Column) -> Column:
+    return F.when(reason.isNull(), F.lit("valid")).otherwise(F.lit("invalid"))
+
+
+def ground_truth_rows(kafka: DataFrame) -> DataFrame:
+    """Kafka `iot.sim.ground_truth` (raw_envelope.v1 + ground_truth.v1) → dòng bronze/ground_truth (Q6).
+
+    Mỗi record một dòng, kể cả hỏng: `raw_value` giữ nguyên byte nên nhãn không mất vì lỗi schema. `quality = invalid`
+    khi envelope hỏng, bridge báo lỗi parse, hoặc thiếu field bắt buộc/sai enum.
+    """
+    e = F.from_json(F.col("value").cast("string"), ENVELOPE_SCHEMA)
+    df = (_provenance(kafka).select(*_PROVENANCE, e.alias("e"))
+          .withColumn("p", F.when(F.col("e.payload_encoding") == "text",
+                                  F.from_json(F.col("e.payload"), GROUND_TRUTH_SCHEMA))))
+    start, end = _utc(F.col("p.start")), _utc(F.col("p.end"))
+    missing = (F.col("p.schema_version").isNull() | _blank(F.col("p.fault_id")) | _blank(F.col("p.run_id"))
+               | _blank(F.col("p.greenhouse_id")) | start.isNull())
+    reason = (F.when(F.col("e.envelope_version").isNull(), F.lit("invalid_envelope"))
+              .when(F.col("e.parse_error").isNotNull(), F.col("e.parse_error"))
+              .when(missing | (F.col("p.schema_version") != 1) | ~F.col("p.fault").isin(*GROUND_TRUTH_FAULTS)
+                    | ~F.col("p.phase").isin(*GROUND_TRUTH_PHASES), F.lit("invalid_schema")))
+    ingest = F.to_timestamp(F.col("e.ingest_time"))
+    return df.select(
+        *_PROVENANCE,
+        F.col("e.envelope_version").alias("envelope_version"), ingest.alias("ingest_time"),
+        F.col("e.mqtt_topic").alias("mqtt_topic"), F.col("e.parse_error").alias("parse_error"),
+        *[F.col(f"p.{c}").alias(c) for c in ("schema_version", "run_id", "boot_id", "fault_id", "fault", "phase",
+                                             "trigger", "greenhouse_id", "zone_id", "sensor_type", "device_ids",
+                                             "message_ids")],
+        start.alias("start_time"), end.alias("end_time"), F.col("p.expected").alias("expected"),
+        F.col("p.details").alias("details"), _utc(F.col("p.emitted_at")).alias("emitted_at"),
+        _quality(reason).alias("quality"), reason.alias("error_reason"),
+        F.current_timestamp().alias("processed_at"),
+        F.to_date(F.coalesce(start, ingest, F.col("kafka_timestamp"))).alias("date"))
+
+
+def irrigation_rows(kafka: DataFrame, kind_by_topic: dict) -> DataFrame:
+    """Kafka lệnh bơm, kết quả lệnh và trạng thái bơm → dòng bronze/irrigation_events (Q6).
+
+    `kind_by_topic`: topic → command | result | state. Lệnh là pump_command.v1 core ghi thẳng (không envelope); kết quả
+    và trạng thái là raw_envelope.v1 của bridge, nhà kính/zone lấy từ MQTT topic. Mỗi record một dòng, kể cả hỏng.
+    """
+    kind = F.lit(None).cast("string")
+    for topic, name in kind_by_topic.items():
+        kind = F.when(F.col("kafka_topic") == topic, F.lit(name)).otherwise(kind)
+    df = (_provenance(kafka).select(*_PROVENANCE, F.col("value").cast("string").alias("text"), kind.alias("kind"))
+          .withColumn("e", F.when(F.col("kind") != "command", F.from_json(F.col("text"), ENVELOPE_SCHEMA)))
+          .withColumn("payload", F.when(F.col("kind") == "command", F.col("text"))
+                      .when(F.col("e.payload_encoding") == "text", F.col("e.payload")))
+          .withColumn("p", F.from_json(F.col("payload"), IRRIGATION_PAYLOAD_SCHEMA)))
+    gh = F.when(F.col("kind") == "command", F.col("p.greenhouse_id")).otherwise(
+        F.nullif(F.regexp_extract(F.col("e.mqtt_topic"), ACTUATOR_TOPIC_RE, 1), F.lit("")))
+    zone = F.when(F.col("kind") == "command", F.col("p.zone_id")).otherwise(
+        F.nullif(F.regexp_extract(F.col("e.mqtt_topic"), ACTUATOR_TOPIC_RE, 2), F.lit("")))
+    issued, expires, event = _utc(F.col("p.issued_at")), _utc(F.col("p.expires_at")), _utc(F.col("p.event_time"))
+    command_bad = (_blank(F.col("p.command_id")) | _blank(F.col("p.greenhouse_id")) | _blank(F.col("p.zone_id"))
+                   | ~F.coalesce(F.col("p.action").isin("on", "off"), F.lit(False))
+                   | issued.isNull() | expires.isNull() | ~F.coalesce(F.col("p.actor").isin("user", "schedule", "auto"),
+                                                                     F.lit(False))
+                   | _blank(F.col("p.correlation_id")))
+    device_bad = gh.isNull() | zone.isNull() | event.isNull() | _blank(F.col("p.boot_id")) | F.col("p.seq").isNull()
+    state_bad = device_bad | ~F.coalesce(F.col("p.state").isin("on", "off"), F.lit(False))
+    result_bad = (device_bad | _blank(F.col("p.command_id"))
+                  | ~F.coalesce(F.col("p.result").isin("applied", "rejected", "expired", "failed"), F.lit(False)))
+    reason = (F.when(F.col("kind") == "command", F.when(command_bad, F.lit("invalid_schema")))
+              .when(F.col("e.envelope_version").isNull(), F.lit("invalid_envelope"))
+              .when(F.col("e.parse_error").isNotNull(), F.col("e.parse_error"))
+              .when((F.col("kind") == "state") & state_bad, F.lit("invalid_schema"))
+              .when((F.col("kind") == "result") & result_bad, F.lit("invalid_schema")))
+    ingest = F.to_timestamp(F.col("e.ingest_time"))
+    when_happened = F.when(F.col("kind") == "command", issued).otherwise(event)
+    return df.select(
+        *_PROVENANCE,
+        F.col("e.envelope_version").alias("envelope_version"), ingest.alias("ingest_time"),
+        F.col("e.mqtt_topic").alias("mqtt_topic"), F.col("e.parse_error").alias("parse_error"),
+        gh.alias("greenhouse_id"), zone.alias("zone_id"),
+        *[F.col(f"p.{c}").alias(c) for c in ("command_id", "action", "duration_s", "actor", "correlation_id")],
+        issued.alias("issued_at"), expires.alias("expires_at"),
+        *[F.col(f"p.{c}").alias(c) for c in ("state", "result", "reason", "boot_id", "seq")],
+        event.alias("event_time"),
+        _quality(reason).alias("quality"), reason.alias("error_reason"),
+        F.current_timestamp().alias("processed_at"),
+        F.to_date(F.coalesce(when_happened, ingest, F.col("kafka_timestamp"))).alias("date"),
+        F.coalesce(F.col("kind"), F.lit("unknown")).alias("kind"))
 
 
 def latest_per_key(readings: DataFrame) -> DataFrame:
