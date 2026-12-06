@@ -162,7 +162,7 @@ Giá trị khởi điểm: k\_ET ≈ 1,5 %/giờ, r\_pump ≈ 1,5 %/phút (tư�
 | malformed | JSON hỏng, thiếu trường, sai đơn vị | 0,05 % bản ghi | Đẩy sang `iot.sensor.deadletter` |
 | pump\_fault | Bơm bật nhưng lưu lượng = 0 | Theo kịch bản demo | Rule chéo bơm–lưu lượng báo nguy hiểm |
 
-Mọi lỗi được chèn đều ghi vào topic `iot.sim.ground_truth`. Đây là nhãn đúng để đo precision/recall của cảnh báo và phát hiện bất thường (mục 8).
+Đã chạy ([ADR-0008](../adr/0008-simulator-fault-injection.md)): tỷ lệ như bảng; stuck mặc định 15 phút để luật cửa sổ 10 phút thấy được; malformed nằm trong bronze kèm `error_reason` (chưa có topic deadletter riêng); thêm lỗi `leak`; chèn bằng lệnh MQTT `sim/fault/inject`. Mọi lỗi được chèn đều ghi vào topic `iot.sim.ground_truth`. Đây là nhãn đúng để đo precision/recall của cảnh báo và phát hiện bất thường (mục 8).
 
 ### Quy mô và chế độ thời gian
 

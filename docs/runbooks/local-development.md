@@ -76,7 +76,7 @@ Q1 (`spark_bronze`) → HDFS `/iot/bronze/sensor_readings`: mọi record của K
 | kafka | `kafka:9092`, host `localhost:${KAFKA_PUBLISH_PORT:-9094}` | KRaft một node, heap 512 MB, volume `kafka_data` |
 | kafka_init | chạy một lần rồi thoát 0 | `infra/kafka/create-topics.sh`, idempotent |
 | mqtt_bridge | `mqtt_bridge:9108` (`/metrics`, `/healthz`), không publish ra host | At-least-once, ACK MQTT sau khi Kafka xác nhận; [bigdata/ingestion/README.md](../../bigdata/ingestion/README.md) |
-| simulator | — | 111 luồng ≈ 16,7 msg/s; cấu hình ở [bigdata/simulator/README.md](../../bigdata/simulator/README.md) |
+| simulator | — | 111 luồng ≈ 16,7 msg/s; chèn lỗi ngẫu nhiên bật (`SIM_FAULTS=off` để tắt), lệnh `sim/fault/inject`, ground truth → `iot.sim.ground_truth` (ADR-0008); cấu hình ở [bigdata/simulator/README.md](../../bigdata/simulator/README.md) |
 | cassandra | `cassandra:9042`, host `localhost:${CASSANDRA_PUBLISH_PORT:-9042}` | 4.1.9, heap 768 MB, volume `cassandra_data` |
 | cassandra_init | chạy một lần rồi thoát 0 | Tạo keyspace `iot` từ `packages/contracts/cql/schema.cql`, rồi chạy `cql/migrations/*.cql` |
 | spark_streaming | UI host `localhost:${SPARK_UI_PUBLISH_PORT:-4040}` | Q5 → Redis latest, Q2 → Cassandra, Q3, Q4, metrics mỗi 10 s; checkpoint ở volume `spark_checkpoints`; [bigdata/spark/README.md](../../bigdata/spark/README.md) |

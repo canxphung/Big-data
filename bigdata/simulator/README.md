@@ -36,6 +36,11 @@ docker compose --profile pipeline exec mosquitto mosquitto_sub -v -t 'greenhouse
 | `SIM_TANK_AUTO_REFILL` | `true` | Tắt để demo cảnh báo hết nước |
 | `SENSOR_CATALOG_PATH` | tự tìm | Đường dẫn `sensor_catalog.json` |
 | `SIM_STATE_FILE` | trống (compose: `/data/simulator-state.json`) | File lưu bền trạng thái lệnh bơm; trống thì chống trùng chỉ trong bộ nhớ |
+| `SIM_FAULTS` | `off` (compose: `on`) | Chèn lỗi ngẫu nhiên theo tỷ lệ bên dưới |
+| `SIM_FAULT_COMMANDS` | `true` | Nhận lệnh chèn lỗi qua MQTT `sim/fault/inject` |
+| `SIM_RUN_ID` | `boot_id` | `run_id` trong ground truth |
+| `SIM_FAULT_SPIKE_RATE`, `_DUPLICATE_RATE`, `_LATE_RATE`, `_MALFORMED_RATE` | `0.001`, `0.005`, `0.01`, `0.0005` | Tỷ lệ trên mỗi bản tin |
+| `SIM_FAULT_STUCK_PER_DAY`, `_DROPOUT_PER_DAY`, `_PUMP_FAULT_PER_DAY`, `_LEAK_PER_DAY` | `1`, `1`, `0`, `0` | Số lần mỗi ngày cho mỗi zone (dropout: mỗi node) |
 
 ## Giao thức
 
@@ -74,6 +79,44 @@ docker compose --profile pipeline exec mosquitto mosquitto_pub -q 1 -t greenhous
     "issued_at":"2026-01-01T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","actor":"user","correlation_id":"demo"}'
 ```
 
+## Chèn lỗi và ground truth
+
+Quyết định: [ADR-0008](../../docs/adr/0008-simulator-fault-injection.md). Lỗi áp lên bản tin sau mô hình vật lý, với RNG
+riêng theo seed (bật lỗi theo bản ghi không làm lệch mô hình); chỉ `pump_fault` và `leak` đổi mô hình.
+
+| Lỗi | Cách chèn | Pipeline nên thấy |
+| --- | --- | --- |
+| `spike` | ±5σ biến thiên tự nhiên; 10% vượt hẳn khoảng hợp lệ | z-score (B2); bản vượt khoảng: cảnh báo `out_of_range` |
+| `duplicate` | gửi lại nguyên byte sau 0–10 s | loại trùng theo `message_id` (Q3 trong watermark, B0) |
+| `late` | giữ bản tin 30–300 s, event_time giữ nguyên | ≤ 120 s vẫn vào aggregate; trễ hơn chỉ bronze/silver có |
+| `malformed` | JSON cắt đôi, thiếu `value`, hoặc sai đơn vị | invalid trong bronze (`invalid_json`, `invalid_schema`, `unit_mismatch`) |
+| `stuck` | đóng băng giá trị (mặc định 15 phút) | `stuck_sensor` (cần cửa sổ 10 phút đứng yên) |
+| `dropout` | cả node im lặng 2–5 phút | `device_silent` cho thiết bị có `stale_after_s` nhỏ hơn thời lượng |
+| `pump_fault` | bơm chạy, lưu lượng 0 (zone tự điều khiển: bơm được bật chạy khô) | `pump_no_flow` |
+| `leak` | 1,2 L/min khi bơm tắt | `leak` |
+
+Mỗi lỗi sinh một bản ghi `ground_truth.v1` trên MQTT `sim/ground_truth`; bridge ghi vào Kafka `iot.sim.ground_truth`.
+Lỗi theo bản ghi có một bản `instant` mang `message_id`; lỗi kéo dài có bản `start` và `end` cùng `fault_id`.
+
+Chèn bằng lệnh (lỗi theo bản ghi gắn vào bản tin kế tiếp của thiết bị; lỗi kéo dài bắt đầu ngay):
+
+```bash
+pub() { docker compose --profile pipeline exec -T mosquitto mosquitto_pub -q 1 -t sim/fault/inject -m "$1"; }
+pub '{"fault":"pump_fault","greenhouse_id":"gh02","zone_id":"z3","duration_s":300}'
+pub '{"fault":"leak","greenhouse_id":"gh02","zone_id":"z2","duration_s":300}'
+pub '{"fault":"stuck","greenhouse_id":"gh03","zone_id":"z1","sensor_type":"humidity"}'      # 15 phút
+pub '{"fault":"dropout","greenhouse_id":"gh03","zone_id":"z2","duration_s":180}'            # bỏ zone_id: node bồn nước
+pub '{"fault":"spike","greenhouse_id":"gh01","zone_id":"z4","sensor_type":"temperature","extreme":true}'
+pub '{"fault":"malformed","greenhouse_id":"gh01","zone_id":"z4","sensor_type":"co2","variant":"truncated"}'
+pub '{"fault":"late","greenhouse_id":"gh01","sensor_type":"water_level","delay_s":150}'
+docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic iot.sim.ground_truth --from-beginning --max-messages 5
+```
+
+Tham số: `fault`, `greenhouse_id`, `zone_id`, `sensor_type` (lỗi theo bản ghi và stuck), `duration_s` (1–3600),
+`delay_s` (duplicate, late), `variant` (`truncated`, `missing_field`, `wrong_unit`), `extreme` (spike). Lệnh sai chỉ
+ghi log; cùng loại lỗi đang chạy trên cùng đối tượng thì lệnh mới bị bỏ.
+
 ## Mô hình
 
 Mỗi zone có một trạng thái vi khí hậu chung; các cảm biến đọc từ đó và cộng nhiễu đo riêng.
@@ -95,6 +138,6 @@ make test-bigdata   # python3 -m unittest discover -s bigdata/tests -v
 
 ## Chưa làm
 
-- Chèn lỗi spike/stuck/dropout/duplicate/late/malformed/pump_fault và ground truth (A02-03).
+- Lưu ground truth vào bronze (Q6, A03-06) và job đo precision/recall của cảnh báo (A06-04).
 - Profile medium/load và backfill (A02-06).
 - Trạng thái vật lý (độ ẩm đất, bồn) khởi tạo lại mỗi lần restart.

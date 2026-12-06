@@ -2,7 +2,7 @@
 
 Uplink: bản tin cảm biến `greenhouse/+/+/sensor/+` → Kafka `iot.sensor.raw`; trạng thái bơm
 `…/actuator/pump/state` → `iot.actuator.state` (compacted); kết quả lệnh `…/actuator/pump/result` →
-`iot.actuator.results`.
+`iot.actuator.results`; ground truth của simulator `sim/ground_truth` → `iot.sim.ground_truth` (ADR-0008).
 Bridge không validate nghiệp vụ: mọi payload, kể cả JSON hỏng, được bọc nguyên byte trong một
 envelope rồi ghi Kafka; Spark chịu trách nhiệm kiểm tra schema, khoảng giá trị, trùng, trễ.
 Thiết kế gốc: [bigdata-design.md mục 5](../../docs/design/bigdata-design.md), kế hoạch mục 5.3–5.4.
@@ -40,6 +40,7 @@ phục hồi được. Trong cả hai trường hợp nó không ACK tin nào ch
 | `BRIDGE_KAFKA_TOPIC` | `iot.sensor.raw` | Topic đích của bản tin cảm biến |
 | `BRIDGE_ACTUATOR_UPLINK` | `true` | Subscribe thêm `greenhouse/+/+/actuator/pump/{state,result}` (QoS 1) |
 | `BRIDGE_KAFKA_STATE_TOPIC`, `BRIDGE_KAFKA_RESULT_TOPIC` | `iot.actuator.state`, `iot.actuator.results` | Topic đích của state/result |
+| `BRIDGE_GROUND_TRUTH_UPLINK` | `true` | Subscribe thêm `sim/ground_truth` (QoS 1) → `iot.sim.ground_truth`; key là topic (topic 1 partition, giữ thứ tự) |
 | `BRIDGE_DOWNLINK` | `true` | Chuyển lệnh bơm Kafka → MQTT |
 | `BRIDGE_KAFKA_COMMAND_TOPIC`, `BRIDGE_DOWNLINK_GROUP` | `iot.actuator.commands`, `bridge-downlink` | Nguồn lệnh và consumer group |
 | `KAFKA_SECURITY_PROTOCOL` / `KAFKA_SASL_*` | trống | Cho Kafka cloud (`SASL_SSL`, `PLAIN`, user, password) |
