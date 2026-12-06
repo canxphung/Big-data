@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0",
-  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục và schema bronze. ADR-0006.",
+  "version": "1.1.0",
+  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục, schema bronze và silver. ADR-0006, ADR-0007.",
   "lake_uri_env": "LAKE_URI",
   "default_lake_uri": "hdfs://namenode:8020/iot",
   "owner": "spark",
   "layout": {
     "bronze": "Bản ghi thô đọc từ Kafka, kể cả hỏng, invalid, trùng, trễ (Q1, Q6)",
-    "silver": "Đã loại trùng và invalid, gộp file (B0, chưa có)",
+    "silver": "Bản valid đã loại trùng theo message_id, gộp file (B0)",
     "gold": "Bảng phân tích và feature (B1–B3)",
     "models": "Model theo phiên bản (A06)",
     "checkpoints": "Checkpoint của query streaming ghi vào lake (cùng hệ thống file với output)",
@@ -62,6 +62,46 @@
         {"name": "processed_at", "type": "timestamp", "nullable": false, "description": "Thời điểm batch Q1 xử lý"},
         {"name": "date", "type": "date", "nullable": false, "description": "Partition, xem partition_rules"},
         {"name": "sensor_type", "type": "string", "nullable": false, "description": "Partition, xem partition_rules"}
+      ]
+    },
+    "silver/sensor_readings": {
+      "path": "{lake_uri}/silver/sensor_readings",
+      "manifest": "{lake_uri}/silver/_manifests/sensor_readings/date={date}.json",
+      "writer": "Spark B0 (bigdata/spark/batch/compact_and_clean.py), từ bronze/sensor_readings cùng ngày",
+      "format": "parquet",
+      "compression": "snappy",
+      "partition_by": ["date", "greenhouse_id"],
+      "row_identity": ["message_id"],
+      "rules": {
+        "filter": "Chỉ bản quality = valid của bronze. Bản invalid ở lại bronze kèm error_reason.",
+        "dedup": "Mỗi message_id một dòng trong ngày: giữ lần nhận đầu tiên theo (kafka_timestamp, kafka_partition, kafka_offset). copies = số dòng bronze cùng message_id.",
+        "date": "Cùng partition date của bronze (ngày UTC của event_time). Bản valid luôn có event_time dùng được nên một message_id chỉ nằm ở một ngày.",
+        "zone_id": "Cảm biến scope nhà kính lưu zone_id = topology.greenhouse_scope_key (_greenhouse), như Cassandra.",
+        "overwrite": "Ghi đè động theo partition: chỉ thay các (date, greenhouse_id) của ngày đang xử lý. Chạy lại cùng bronze cho cùng kết quả.",
+        "reprocess": "Mỗi lần chạy xét lại B0_LOOKBACK_DAYS ngày gần nhất; ngày có tập file bronze không đổi so với manifest thì bỏ qua."
+      },
+      "retention": "Không xóa (thiết kế: giữ vĩnh viễn).",
+      "columns": [
+        {"name": "message_id", "type": "string", "nullable": false, "description": "Định danh sự kiện, duy nhất trong silver"},
+        {"name": "device_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "zone_id", "type": "string", "nullable": false, "description": "_greenhouse với cảm biến scope nhà kính"},
+        {"name": "scope", "type": "string", "nullable": false, "description": "zone | greenhouse"},
+        {"name": "sensor_type", "type": "string", "nullable": false, "description": ""},
+        {"name": "event_time", "type": "timestamp", "nullable": false, "description": ""},
+        {"name": "value", "type": "double", "nullable": false, "description": ""},
+        {"name": "unit", "type": "string", "nullable": false, "description": ""},
+        {"name": "status", "type": "string", "nullable": false, "description": "normal | warning | critical | unknown"},
+        {"name": "seq", "type": "bigint", "nullable": false, "description": ""},
+        {"name": "boot_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "source", "type": "string", "nullable": false, "description": "source của payload; thiếu thì device (như Q2/Q5)"},
+        {"name": "dataset_id", "type": "string", "nullable": true, "description": ""},
+        {"name": "ingest_time", "type": "timestamp", "nullable": true, "description": "Lúc bridge nhận bản được giữ"},
+        {"name": "kafka_topic", "type": "string", "nullable": false, "description": "Bản bronze được giữ"},
+        {"name": "kafka_partition", "type": "int", "nullable": false, "description": ""},
+        {"name": "kafka_offset", "type": "bigint", "nullable": false, "description": ""},
+        {"name": "copies", "type": "int", "nullable": false, "description": "Số dòng bronze cùng message_id trong ngày (≥ 1)"},
+        {"name": "date", "type": "date", "nullable": false, "description": "Partition: ngày UTC của event_time"},
+        {"name": "greenhouse_id", "type": "string", "nullable": false, "description": "Partition"}
       ]
     }
   }

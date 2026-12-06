@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Greenhouse Big Data Operations API
-  version: 1.5.0
+  version: 1.5.1
   description: Unified Big Data REST API exposed by core-operations and proxied via API Gateway.
 servers:
   - url: /api/v1/core-operations
@@ -461,8 +461,9 @@ paths:
     get:
       summary: Thống kê theo ngày (batch B1) — số mẫu, completeness, min/avg/max/p95, tỷ lệ trong ngưỡng
       description: >-
-        Từ iot.sensor_daily_stats, do job batch B1 (Spark, bigdata/spark/batch/daily_stats.py) tính từ
-        iot.sensor_readings, dataset "live" (ADR-0005). `day` là ngày theo giờ địa phương của `timezone`
+        Từ iot.sensor_daily_stats, do job batch B1 (Spark, bigdata/spark/batch/daily_stats.py) tính từ silver
+        trên data lake (B0 loại trùng từ bronze, ADR-0007), dataset "live" (ADR-0005). `day` là ngày theo giờ địa
+        phương của `timezone`
         (topology.timezone của catalog). Ngày hôm nay là số tạm (`is_partial = true`) được tính lại định kỳ; ngày đã
         qua được chốt sau nửa đêm. Mỗi zone của nhà kính có dữ liệu trong ngày đều có một dòng, kể cả zone không gửi
         gì (count = 0); ngày không có dòng nào nghĩa là cả nhà kính không có dữ liệu hôm đó hoặc job chưa chạy.
