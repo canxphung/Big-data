@@ -1,0 +1,68 @@
+{
+  "version": "1.0.0",
+  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục và schema bronze. ADR-0006.",
+  "lake_uri_env": "LAKE_URI",
+  "default_lake_uri": "hdfs://namenode:8020/iot",
+  "owner": "spark",
+  "layout": {
+    "bronze": "Bản ghi thô đọc từ Kafka, kể cả hỏng, invalid, trùng, trễ (Q1, Q6)",
+    "silver": "Đã loại trùng và invalid, gộp file (B0, chưa có)",
+    "gold": "Bảng phân tích và feature (B1–B3)",
+    "models": "Model theo phiên bản (A06)",
+    "checkpoints": "Checkpoint của query streaming ghi vào lake (cùng hệ thống file với output)",
+    "backfills": "Dữ liệu backfill theo run_id, tách khỏi realtime (kế hoạch mục 9)"
+  },
+  "datasets": {
+    "bronze/sensor_readings": {
+      "path": "{lake_uri}/bronze/sensor_readings",
+      "checkpoint": "{lake_uri}/checkpoints/q1_bronze",
+      "writer": "Spark Q1 (bigdata/spark/streaming/bronze_stream.py, service spark_bronze), Kafka iot.sensor.raw từ earliest",
+      "format": "parquet",
+      "compression": "snappy",
+      "commit_protocol": "File sink của Spark: chỉ file có trong _spark_metadata là đã commit. Đọc bằng spark.read.parquet(path) để không thấy file của batch lỗi.",
+      "row_identity": ["kafka_topic", "kafka_partition", "kafka_offset"],
+      "partition_by": ["date", "sensor_type"],
+      "unknown_sensor_type": "_unknown",
+      "partition_rules": {
+        "date": "Ngày UTC của event_time khi event_time đọc được, có timezone và không sau ingest_time quá 60 s; ngược lại ngày UTC của ingest_time; envelope hỏng thì ngày UTC của kafka_timestamp.",
+        "sensor_type": "sensor_type của payload nếu có trong catalog; ngược lại _unknown (JSON hỏng, thiếu field, loại lạ). Giá trị gốc vẫn nằm trong raw_value."
+      },
+      "retention": "1 năm theo thiết kế; chưa có job xóa (B0/A06-02).",
+      "columns": [
+        {"name": "kafka_topic", "type": "string", "nullable": false, "description": "Topic Kafka nguồn"},
+        {"name": "kafka_partition", "type": "int", "nullable": false, "description": "Partition Kafka"},
+        {"name": "kafka_offset", "type": "bigint", "nullable": false, "description": "Offset; (topic, partition, offset) xác định duy nhất một dòng"},
+        {"name": "kafka_timestamp", "type": "timestamp", "nullable": false, "description": "Timestamp của record Kafka (CreateTime do bridge gắn)"},
+        {"name": "kafka_key", "type": "string", "nullable": true, "description": "Record key (device_id, hoặc suy từ topic khi payload hỏng)"},
+        {"name": "raw_value", "type": "binary", "nullable": true, "description": "Nguyên byte value của record (raw_envelope.v1, payload gốc nằm trong trường payload). Lưu bản này nên bronze không mất thông tin, kể cả envelope hỏng."},
+        {"name": "envelope_version", "type": "int", "nullable": true, "description": "null: value không phải raw_envelope.v1 (error_reason = invalid_envelope)"},
+        {"name": "ingest_time", "type": "timestamp", "nullable": true, "description": "Lúc bridge nhận bản tin (envelope)"},
+        {"name": "ingest_channel", "type": "string", "nullable": true, "description": "mqtt | replay | backfill"},
+        {"name": "bridge_id", "type": "string", "nullable": true, "description": "Tiến trình ghi record vào Kafka"},
+        {"name": "mqtt_topic", "type": "string", "nullable": true, "description": "MQTT topic gốc"},
+        {"name": "parse_error", "type": "string", "nullable": true, "description": "Lỗi parse tối thiểu do bridge ghi"},
+        {"name": "payload_encoding", "type": "string", "nullable": true, "description": "text | base64"},
+        {"name": "payload_truncated", "type": "boolean", "nullable": true, "description": "Payload bị cắt ở bridge (quá giới hạn kích thước)"},
+        {"name": "schema_version", "type": "int", "nullable": true, "description": "sensor_event.v1"},
+        {"name": "message_id", "type": "string", "nullable": true, "description": "Định danh sự kiện; cùng message_id ở nhiều offset là bản trùng"},
+        {"name": "device_id", "type": "string", "nullable": true, "description": ""},
+        {"name": "greenhouse_id", "type": "string", "nullable": true, "description": ""},
+        {"name": "zone_id", "type": "string", "nullable": true, "description": "null với cảm biến scope nhà kính"},
+        {"name": "scope", "type": "string", "nullable": true, "description": "zone | greenhouse"},
+        {"name": "value", "type": "double", "nullable": true, "description": "Giá trị thiết bị gửi, kể cả ngoài khoảng hợp lệ"},
+        {"name": "unit", "type": "string", "nullable": true, "description": ""},
+        {"name": "event_time", "type": "timestamp", "nullable": true, "description": "event_time của payload; null khi không đọc được hoặc thiếu timezone"},
+        {"name": "seq", "type": "bigint", "nullable": true, "description": ""},
+        {"name": "boot_id", "type": "string", "nullable": true, "description": ""},
+        {"name": "source", "type": "string", "nullable": true, "description": "source của payload, giữ nguyên (không điền mặc định)"},
+        {"name": "dataset_id", "type": "string", "nullable": true, "description": ""},
+        {"name": "quality", "type": "string", "nullable": false, "description": "valid | invalid, cùng luật với Q2–Q5"},
+        {"name": "status", "type": "string", "nullable": true, "description": "normal | warning | critical | unknown; null khi invalid"},
+        {"name": "error_reason", "type": "string", "nullable": true, "description": "Lỗi đầu tiên gặp phải (ERROR_REASONS trong common/transforms.py); null khi valid"},
+        {"name": "processed_at", "type": "timestamp", "nullable": false, "description": "Thời điểm batch Q1 xử lý"},
+        {"name": "date", "type": "date", "nullable": false, "description": "Partition, xem partition_rules"},
+        {"name": "sensor_type", "type": "string", "nullable": false, "description": "Partition, xem partition_rules"}
+      ]
+    }
+  }
+}
