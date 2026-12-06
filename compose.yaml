@@ -303,6 +303,11 @@ services:
       SIM_TANK_AUTO_REFILL: ${SIM_TANK_AUTO_REFILL:-true}
       # Lệnh đã xử lý và timer bơm, bền qua restart (như flash của thiết bị).
       SIM_STATE_FILE: /data/simulator-state.json
+      # Chèn lỗi (ADR-0008): ngẫu nhiên theo tỷ lệ của thiết kế mục 4, ground truth → MQTT sim/ground_truth →
+      # Kafka iot.sim.ground_truth. off: dữ liệu sạch. Lệnh MQTT sim/fault/inject chèn lỗi theo kịch bản demo.
+      SIM_FAULTS: ${SIM_FAULTS:-on}
+      SIM_FAULT_COMMANDS: ${SIM_FAULT_COMMANDS:-true}
+      SIM_RUN_ID: ${SIM_RUN_ID:-}
     volumes:
       - simulator_data:/data
     depends_on:
