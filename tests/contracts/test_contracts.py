@@ -214,6 +214,31 @@ class StorageContractTest(unittest.TestCase):
             self.assertEqual(names_q6[-len(spec['partition_by']):], spec['partition_by'], dataset)
             self.assertEqual(spec['row_identity'], ['kafka_topic', 'kafka_partition', 'kafka_offset'])
             self.assertEqual(names_q6, self._spark_constant(repo, constant), dataset)
+        # B2: cột gold khớp hằng của correlation_anomaly.py; hourly_features mở rộng theo catalog.
+        b2 = self._module_constants(repo / 'bigdata/spark/batch/correlation_anomaly.py')
+        catalog = json.loads((ROOT / 'sensor_catalog.json').read_text(encoding='utf-8'))
+        hourly = lake['datasets']['gold/hourly_features']
+        stats = [s['stat'] for s in hourly['per_sensor_columns']['stats']]
+        self.assertEqual(stats, list(b2['HOURLY_STATS']))
+        expanded = []
+        for column in hourly['columns']:
+            if column['name'] == '{sensor_type}_{stat}':
+                expanded += [f"{s['sensor_type']}_{stat}" for s in catalog['sensors'] for stat in stats]
+            else:
+                expanded.append(column['name'])
+        self.assertEqual(expanded, list(b2['HOURLY_KEY_COLUMNS'])
+                         + [f"{s['sensor_type']}_{stat}" for s in catalog['sensors'] for stat in b2['HOURLY_STATS']]
+                         + list(b2['HOURLY_TAIL_COLUMNS']))
+        for dataset, constant in (('gold/correlation', 'CORRELATION_COLUMNS'), ('gold/anomalies', 'ANOMALY_COLUMNS'),
+                                  ('gold/anomaly_evaluation', 'EVALUATION_COLUMNS')):
+            spec = lake['datasets'][dataset]
+            self.assertEqual([c['name'] for c in spec['columns']], list(b2[constant]), dataset)
+        for dataset in ('gold/hourly_features', 'gold/correlation', 'gold/anomalies', 'gold/anomaly_evaluation'):
+            spec = lake['datasets'][dataset]
+            self.assertEqual(spec['partition_by'], ['day'], dataset)
+            self.assertEqual(spec['columns'][-1]['name'], 'day', dataset)
+            self.assertEqual(spec['path'], '{lake_uri}/' + dataset)
+        self.assertEqual(list(lake['datasets']['gold/anomalies']['methods']), list(b2['POINT_METHODS']) + ['kmeans'])
         gt_schema = json.loads((ROOT / 'schemas' / 'ground_truth.v1.schema.json').read_text(encoding='utf-8'))
         self.assertEqual(self._spark_constant(repo, 'GROUND_TRUTH_FAULTS'), gt_schema['properties']['fault']['enum'])
         self.assertEqual(self._spark_constant(repo, 'GROUND_TRUTH_PHASES'), gt_schema['properties']['phase']['enum'])
@@ -222,6 +247,18 @@ class StorageContractTest(unittest.TestCase):
         self.assertEqual(compose.count('LAKE_URI: ${LAKE_URI:-%s}' % lake['default_lake_uri']), 2)
         self.assertIn('LAKE_OWNER: %s' % lake['owner'], compose)
         self.assertEqual(compose.count('HADOOP_USER_NAME: %s' % lake['owner']), 2)
+
+    @staticmethod
+    def _module_constants(path):
+        """Các hằng tuple khai báo trực tiếp ở đầu một module (đọc bằng ast, không import)."""
+        constants = {}
+        for node in ast.parse(path.read_text(encoding='utf-8')).body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                try:
+                    constants[node.targets[0].id] = ast.literal_eval(node.value)
+                except ValueError:
+                    continue
+        return constants
 
     @staticmethod
     def _spark_constant(repo, name):

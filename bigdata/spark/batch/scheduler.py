@@ -1,23 +1,26 @@
-"""Lịch chạy tối thiểu B0 → B1 (ADR-0005, ADR-0007), service `spark_batch`.
+"""Lịch chạy tối thiểu B0 → B1 → B2 (ADR-0005, ADR-0007, ADR-0010), service `spark_batch`.
 
     python3 batch/scheduler.py
 
-Mỗi chu kỳ có ngày B1 đến hạn:
+Mỗi chu kỳ có việc đến hạn:
 
 1. **B0** (`compact_and_clean.py`): bronze → silver cho `B0_LOOKBACK_DAYS` ngày UTC gần nhất; ngày có bronze không đổi
-   được bỏ qua, nên lặp lại rẻ. Lỗi thì không chạy B1 ở chu kỳ này (B1 không đọc silver cũ hay dở dang).
+   được bỏ qua, nên lặp lại rẻ. Lỗi thì không chạy B1 và B2 ở chu kỳ này (không đọc silver cũ hay dở dang).
 2. **B1** (`daily_stats.py`): các ngày đến hạn, cộng các ngày địa phương (trong cùng khoảng lookback) có ngày UTC vừa
    được B0 ghi lại, tức có bản ghi tới trễ. Ngày như vậy được giữ trong hàng chờ tới khi B1 chạy thành công.
+3. **B2** (`correlation_anomaly.py`): hôm qua (ngày địa phương), một lần sau `B2_RUN_AFTER` (mặc định 01:00;
+   `off` để tắt). Lỗi thì thử lại sau `DAILY_STATS_INTERVAL_S`. B2 không phụ thuộc kết quả B1.
 
 Ngày đến hạn của B1:
 
 - Hôm nay (số tạm, `is_partial`): chạy ngay khi khởi động, rồi mỗi `DAILY_STATS_INTERVAL_S` giây (mặc định 900).
 - Hôm qua (số chốt): một lần sau `DAILY_STATS_FINALIZE_AFTER` giờ địa phương (mặc định 00:10), để bản ghi tới muộn
-  của những phút cuối ngày kịp vào bronze. Khởi động lại thì chốt lại hôm qua một lần (upsert, cùng kết quả).
+  của những phút cuối ngày kịp vào bronze. Khởi động lại thì chốt lại hôm qua một lần (upsert, cùng kết quả); B2 cũng
+  chạy lại hôm qua một lần (ghi đè partition, cùng kết quả).
 
 Mỗi job là một tiến trình `spark-submit` riêng: JVM thoát sau khi xong, lúc chờ không giữ bộ nhớ. Không chạy hai job
-chồng nhau. Chưa có khóa liên tiến trình và B2 (A06-07): chạy tay (`make batch ...`) lúc scheduler đang chạy job có thể
-ghi chồng. Không import pyspark.
+chồng nhau. Chưa có khóa liên tiến trình (A06-07): chạy tay (`make batch ...`) lúc scheduler đang chạy job có thể ghi
+chồng. Không import pyspark.
 """
 import json
 import logging
@@ -28,7 +31,7 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
-from typing import Dict, Iterable, List, Set
+from typing import Dict, Iterable, List, Optional, Set
 from zoneinfo import ZoneInfo
 
 if __package__ in (None, ""):
@@ -56,13 +59,16 @@ def local_days_touching(changed_utc: Iterable[str], tz: ZoneInfo, today_local: d
 class Plan:
     """Quyết định ngày nào cần chạy; giữ trạng thái giữa các tick. Thuần, test bằng đồng hồ giả."""
 
-    def __init__(self, interval_s: int, finalize_after: dtime):
+    def __init__(self, interval_s: int, finalize_after: dtime, b2_after: Optional[dtime] = None):
         self.interval_s = interval_s
         self.finalize_after = finalize_after
         self.last_attempt: Dict[date, datetime] = {}
         self.finalized: set = set()
         # Ngày đã qua có bản ghi tới trễ (B0 vừa ghi lại silver), chờ B1 tính lại.
         self.pending: Set[date] = set()
+        self.b2_after = b2_after
+        self.b2_last: Dict[date, datetime] = {}
+        self.b2_done: Set[date] = set()
 
     def due(self, now_local: datetime) -> List[date]:
         today = now_local.date()
@@ -87,6 +93,24 @@ class Plan:
         if ok:
             self.pending.clear()
 
+    def b2_due(self, now_local: datetime) -> Optional[date]:
+        """Hôm qua, khi đã qua `b2_after` và chưa chạy thành công; lỗi thì chờ `interval_s` rồi thử lại."""
+        if self.b2_after is None or now_local.time() < self.b2_after:
+            return None
+        day = now_local.date() - timedelta(days=1)
+        last = self.b2_last.get(day)
+        if day in self.b2_done or (last is not None and (now_local - last).total_seconds() < self.interval_s):
+            return None
+        return day
+
+    def b2_record(self, day: date, now_local: datetime, ok: bool) -> None:
+        self.b2_last[day] = now_local
+        if ok:
+            self.b2_done.add(day)
+        cutoff = now_local.date() - timedelta(days=3)
+        self.b2_last = {d: t for d, t in self.b2_last.items() if d >= cutoff}
+        self.b2_done = {d for d in self.b2_done if d >= cutoff}
+
     def record(self, day: date, now_local: datetime, ok: bool) -> None:
         self.last_attempt[day] = now_local
         if ok and day < now_local.date():
@@ -106,6 +130,10 @@ def b1_command(days: List[date], env=os.environ) -> List[str]:
     for day in days:
         args += ["--date", day.isoformat()]
     return submit_command("daily_stats.py", args, env)
+
+
+def b2_command(day: date, env=os.environ) -> List[str]:
+    return submit_command("correlation_anomaly.py", ["--date", day.isoformat()], env)
 
 
 def run_job(command: List[str], timeout_s: int, heartbeat: pathlib.Path) -> bool:
@@ -136,15 +164,19 @@ def main() -> int:
     status_file = pathlib.Path(os.environ.get("STATUS_FILE", "/tmp/batch-scheduler.status.json"))
     lookback = int(os.environ.get("B0_LOOKBACK_DAYS", "2"))
     b0_result = pathlib.Path(os.environ.get("B0_RESULT_FILE", "/tmp/b0-result.json"))
-    plan = Plan(interval_s, finalize_after)
-    log.info("B0 → B1: hôm nay mỗi %d s, chốt hôm qua sau %s (%s); B0 xét lại %d ngày UTC gần nhất", interval_s,
-             finalize_after, tz.key, lookback)
+    b2_after = os.environ.get("B2_RUN_AFTER", "01:00").strip()
+    b2_timeout_s = int(os.environ.get("B2_TIMEOUT_S", "2400"))
+    plan = Plan(interval_s, finalize_after, None if b2_after in ("", "off") else dtime.fromisoformat(b2_after))
+    log.info("B0 → B1 → B2: B1 hôm nay mỗi %d s, chốt hôm qua sau %s; B2 hôm qua sau %s (%s); B0 xét lại %d ngày UTC "
+             "gần nhất", interval_s, finalize_after, plan.b2_after or "tắt", tz.key, lookback)
 
     while True:
         heartbeat.touch()
-        due = plan.due(datetime.now(tz))
-        if due:
-            status = {"due": [d.isoformat() for d in due]}
+        now = datetime.now(tz)
+        due = plan.due(now)
+        b2_day = plan.b2_due(now)
+        if due or b2_day:
+            status = {"due": [d.isoformat() for d in due], "b2_due": b2_day.isoformat() if b2_day else None}
             started = time.monotonic()
             b0_result.unlink(missing_ok=True)
             b0_ok = run_job(submit_command("compact_and_clean.py", ["--result-file", str(b0_result)]), timeout_s,
@@ -154,7 +186,7 @@ def main() -> int:
             (log.info if b0_ok else log.error)("B0 %s sau %.0f s, ghi lại %s", "xong" if b0_ok else "LỖI",
                                                 status["b0"]["duration_s"], changed or "không ngày nào")
             b1_ok = False
-            if b0_ok:
+            if b0_ok and due:
                 days = plan.b1_days(due, local_days_touching(changed, tz, datetime.now(tz).date(), lookback))
                 started = time.monotonic()
                 b1_ok = run_job(b1_command(days), timeout_s, heartbeat)
@@ -163,6 +195,14 @@ def main() -> int:
                                 "duration_s": round(time.monotonic() - started, 1)}
                 (log.info if b1_ok else log.error)("B1 %s %s sau %.0f s", status["b1"]["days"],
                                                     "xong" if b1_ok else "LỖI", status["b1"]["duration_s"])
+            if b2_day is not None:
+                started = time.monotonic()
+                b2_ok = b0_ok and run_job(b2_command(b2_day), b2_timeout_s, heartbeat)
+                plan.b2_record(b2_day, datetime.now(tz), b2_ok)
+                status["b2"] = {"ok": b2_ok, "day": b2_day.isoformat(), "skipped": not b0_ok,
+                                "duration_s": round(time.monotonic() - started, 1)}
+                (log.info if b2_ok else log.error)("B2 %s %s sau %.0f s", b2_day, "xong" if b2_ok else (
+                    "LỖI" if b0_ok else "bỏ qua vì B0 lỗi"), status["b2"]["duration_s"])
             now = datetime.now(tz)
             for day in due:
                 plan.record(day, now, b1_ok)

@@ -142,7 +142,8 @@ def main() -> int:
     truth = spark.read.parquet(truth_path).cache()
     irrigation = spark.read.parquet(irrigation_path).cache()
 
-    open_episodes = (truth.filter("quality = 'valid' AND phase IN ('start', 'end')").groupBy("fault_id")
+    # (boot_id, fault_id): simulator trước ADR-0010 lặp lại cùng dãy fault_id ở mọi lượt chạy cùng seed.
+    open_episodes = (truth.filter("quality = 'valid' AND phase IN ('start', 'end')").groupBy("boot_id", "fault_id")
                      .agg(F.collect_set("phase").alias("phases")).filter(~F.array_contains("phases", "end")).count())
     report = {
         "ground_truth": {

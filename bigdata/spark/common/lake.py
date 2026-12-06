@@ -41,6 +41,14 @@ def silver_manifest_path(uri: str, day) -> str:
     return f"{uri}/silver/_manifests/sensor_readings/date={day}.json"
 
 
+def gold_path(uri: str, table: str) -> str:
+    return f"{uri}/gold/{table}"
+
+
+def b2_report_path(uri: str, day) -> str:
+    return f"{uri}/gold/_reports/b2/day={day}.json"
+
+
 def _fs(spark, path: str):
     jvm = spark.sparkContext._jvm
     p = jvm.org.apache.hadoop.fs.Path(path)
@@ -94,9 +102,9 @@ def list_files(spark, root: str, suffix: str = ".parquet") -> Dict[str, int]:
     return files
 
 
-def delete(spark, path: str) -> bool:
+def delete(spark, path: str, recursive: bool = False) -> bool:
     p, fs = _fs(spark, path)
-    return bool(fs.delete(p, False))
+    return bool(fs.delete(p, recursive))
 
 
 def size_of(spark, path: str) -> Dict[str, int]:
