@@ -84,7 +84,7 @@ Q1 (`spark_bronze`) → HDFS `/iot/bronze/sensor_readings`: mọi record của K
 | datanode | `datanode:9866` | Heap 256 MB, giới hạn 768 MB, volume `hdfs_datanode`, một bản sao |
 | hdfs_init | chạy một lần rồi thoát 0 | Chờ safe mode tắt và datanode sống, tạo `/iot/{bronze,silver,gold,models,checkpoints,backfills}` thuộc `spark`, ghi thử một block; idempotent |
 | spark_bronze | UI host `localhost:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}` | Q1: Kafka từ earliest → Parquet partition `date`/`sensor_type`, trigger 60 s, checkpoint `/iot/checkpoints/q1_bronze`. Q6: ground truth → `/iot/bronze/ground_truth`, lệnh/kết quả/trạng thái bơm → `/iot/bronze/irrigation_events`, trigger 5 phút |
-| spark_batch | — | B0 bronze → silver rồi B1 daily stats: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10; B2 feature/tương quan/bất thường cho hôm qua sau 01:00 → `/iot/gold/`; B0 lỗi thì B1, B2 không chạy. Ngày cũ: `make batch JOB=compact DATE=YYYY-MM-DD` (ngày UTC), `make batch JOB=daily DATE=YYYY-MM-DD`, `make batch JOB=anomaly DATE=YYYY-MM-DD` (ngày địa phương; báo cáo `/iot/gold/_reports/b2/day=...json`) |
+| spark_batch | — | Lịch batch (ADR-0013): B0 bronze → silver rồi B1 daily stats, hôm nay mỗi 15 phút, chốt hôm qua sau 00:10; B2 cho hôm qua sau 01:00 khi B1 đã chốt → `/iot/gold/`; B3 mỗi thứ Hai 02:00. B0 lỗi thì job sau không chạy; thử lại rồi backoff. Volume `batch_state` giữ khóa dùng chung với job chạy tay, trạng thái, lịch sử. Ngày cũ: `make rerun-day DATE=YYYY-MM-DD` (B0 → B1 → B2), hoặc từng job `make batch JOB=compact\|daily\|anomaly DATE=...`; xem `make batch-status` |
 
 ```bash
 make up MODE=pipeline

@@ -51,7 +51,8 @@ Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-de
 | `batch/anomaly_eval.py` | Đối chiếu cờ B2 và cảnh báo Q4 với ground truth: nhãn, phạm vi, tolerance, precision/recall (không cần Spark) |
 | `batch/backfill_ingest.py` | Nạp một lượt backfill: Kafka → bronze → B0 silver dưới `/iot/backfills/{run_id}`, đối chiếu manifest |
 | `batch/train_soil_moisture.py` | B3: silver → `gold/features_5m`, mẫu t → t + 30 phút, chia theo ngày + purge, persistence/LR/RF/GBT, model + báo cáo |
-| `batch/scheduler.py` | Lịch tối thiểu của `spark_batch`: B0 rồi B1 (hôm nay mỗi 15 phút, chốt hôm qua sau 00:10), B2 hôm qua sau 01:00 |
+| `batch/scheduler.py` | Lịch của `spark_batch`: DAG B0 → B1 → B2 hằng ngày, B3 hằng tuần, retry/backoff, trạng thái lưu lại; CLI `run-day`, `run`, `status` |
+| `batch/joblock.py` | Khóa batch (`flock` trên volume `batch_state`) dùng chung giữa scheduler và mọi job chạy tay |
 | [infra/spark](../../infra/spark/) | Image `spark:3.5.7-python3` + connector Kafka (sha256 ghim trong `connectors.txt`) |
 
 ## Chạy
@@ -69,11 +70,22 @@ Spark UI: `http://localhost:${SPARK_UI_PUBLISH_PORT:-4040}` (tab Structured Stre
 
 ```bash
 docker compose --profile pipeline logs -f spark_batch     # mỗi 15 phút: B0 rồi B1; chốt hôm qua sau 00:10; B2 sau 01:00
+make batch-status                                          # khóa, trạng thái, chu kỳ cuối, 15 job gần nhất
+make rerun-day DATE=2026-12-05 [FORCE=1 JOBS=b0,b1,b2]     # chạy lại một ngày địa phương theo DAG
 make batch JOB=compact DATE=2026-12-05 [FORCE=1]           # B0 một ngày UTC; FORCE=1 ghi lại dù bronze không đổi
 make batch JOB=daily DATE=2026-12-05                       # B1 một ngày địa phương (today/yesterday cũng được)
 docker compose --profile pipeline exec namenode hdfs dfs -cat /iot/silver/_manifests/sensor_readings/date=2026-12-05.json
 curl "localhost:8001/api/bigdata/daily-stats?gh=gh01&sensor_type=temperature&zone=z1&days=7"
 ```
+
+**Lịch** ([ADR-0013](../../docs/adr/0013-batch-dag-lock.md)):
+
+- B2 cho hôm qua chỉ chạy khi B0 của chu kỳ thành công và B1 đã chốt hôm qua. B3 chạy mỗi thứ Hai 02:00; chưa đủ
+  14 ngày có dữ liệu thì tuần đó ghi `insufficient_data`.
+- **Retry:** job lỗi được thử lại trong chu kỳ, rồi chờ 15 phút × 2^(lần lỗi − 1), tối đa 4 giờ.
+- **Khóa:** scheduler và mọi `make batch`, `make b3`, `make rerun-day`, nạp backfill, B2 backfill dùng chung một khóa
+  (`flock` trên volume `batch_state`). Job tay chờ khóa; scheduler thấy khóa bận thì thử lại sau 30 s.
+- **Trạng thái:** lưu trong volume, nên khởi động lại không chạy lại việc đã xong, và lần chạy tay cũng được tính.
 
 **B0** (ngày UTC, partition `date` của bronze): giữ bản valid, mỗi `message_id` giữ lần nhận đầu tiên (`copies` = số
 bản trong bronze), ghi đè động `(date, greenhouse_id)`, mỗi partition một file. Mỗi lần chạy xét lại
@@ -307,7 +319,10 @@ HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse 
 | `B2_RUN_AFTER`, `B2_TIMEOUT_S`, `B2_WINDOW_DAYS` | `01:00`, `2400`, `7` | B2 cho hôm qua sau giờ này (`off` để tắt); cửa sổ feature/tương quan/KMeans |
 | `B2_Z_THRESHOLD`, `B2_MIN_TRAILING`, `B2_SIGMA_FLOOR_FRAC` | `4`, `10`, `0.001` | Ngưỡng z; số bản tối thiểu trong 1 giờ trước; sàn độ lệch chuẩn theo độ rộng valid_range |
 | `B2_K_MIN`, `B2_K_MAX`, `B2_KMEANS_QUANTILE`, `B2_KMEANS_MIN_ROWS`, `B2_KMEANS_MIN_CLUSTER_FRAC`, `B2_SEED` | `4`, `8`, `0.99`, `100`, `0.02`, `42` | KMeans: k theo silhouette, ngưỡng phân vị khoảng cách, cụm nhỏ không làm chuẩn |
-| `B3_WINDOW_DAYS` | `14` | B3 trên lake realtime: số ngày tính tới `--to` (backfill: mọi ngày của lượt) |
+| `B3_RUN_AT`, `B3_TIMEOUT_S` | `mon 02:00`, `3600` | Lịch tuần của B3 trong scheduler (`off` để tắt) |
+| `B3_WINDOW_DAYS`, `B3_MIN_DAYS_WITH_DATA` | `14`, `14` | B3 trên lake realtime: số ngày tính tới `--to` (backfill: mọi ngày của lượt); ít ngày có dữ liệu hơn thì không học (mã thoát 3) |
+| `BATCH_RETRIES`, `BATCH_RETRY_DELAY_S`, `BATCH_MAX_BACKOFF_S` | `1`, `60`, `14400` | Số lần thử lại trong chu kỳ và khoảng cách; trần backoff giữa các chu kỳ của B2/B3 |
+| `BATCH_LOCK_WAIT_S`, `BATCH_STATE_DIR` | `7200`, `/var/lib/batch` | Thời gian job tay chờ khóa (hết thì mã 75); thư mục khóa, `state.json`, `status.json`, `history.jsonl` |
 | `B3_TEST_FRACTION`, `B3_VALIDATION_FRACTION` | `0.2`, `0.15` | Tỷ lệ số ngày cuối cho test, rồi validation (làm tròn, mỗi tập ≥ 1 ngày) |
 | `B3_LOOKBACK_S`, `B3_IRRIGATING_FRACTION`, `B3_SEED` | `10800`, `0.5`, `42` | Trần `minutes_since_irrigation` và khoảng purge phía trước; bin đang tưới; seed RF/GBT |
 | `LAKE_URI`, `LAKE_REPLICATION` | `hdfs://namenode:8020/iot`, `1` | Lake của Q1 (`s3a://`, `gs://` cũng được nếu image có connector); số bản sao HDFS khi ghi |
@@ -330,7 +345,9 @@ docker rm -f redis-test
 ## Chưa làm
 
 - Archive `iot.irrigation.events` (chưa có ai ghi, chưa có contract); job xóa bronze theo retention và giảm file nhỏ của chính bronze;
-  metrics của Q1 trên dashboard; khóa liên tiến trình trong scheduler (A06-07).
+  metrics của Q1 trên dashboard.
+- Khóa batch chỉ có tác dụng trên một máy (cùng volume); lake dùng chung giữa nhiều máy cần khóa ở mức lake. Lỗi job chỉ
+  hiện trong log, `make batch-status` và `history.jsonl`, chưa có cảnh báo.
 - B2: KMeans theo giờ chưa bắt được lỗi 3–15 phút; chưa có bộ phát hiện cho stuck/dropout ngoài luật Q4.
 - B3: chưa có serving (stream nạp model, ghi `soil_moisture_forecast`, forecast API); chưa chạy theo lịch.
 - Aggregate tạm thời cho phút đang chạy (xem ADR-0004 vì sao chưa có).

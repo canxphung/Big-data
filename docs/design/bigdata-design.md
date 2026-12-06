@@ -460,6 +460,15 @@ Dữ liệu huấn luyện lấy từ chế độ backfill của simulator (30 n
 - **Mặc định:** `scripts/run_batch.sh <job> [date]` gọi `spark-submit` vào Spark master, đặt trong cron của container `batch-scheduler`. Chạy tay được cho demo.
 - **Mở rộng:** Airflow với DAG `B0 → B1 → B2` hằng ngày và `B3` hằng tuần. Airflow tốn thêm khoảng 2 GB RAM, nên chỉ bật khi máy còn dư.
 
+Đã làm ([ADR-0013](../adr/0013-batch-dag-lock.md)), thay cho cron và Airflow: tiến trình Python `batch/scheduler.py`
+trong service `spark_batch`.
+
+- **DAG:** B0 → B1 → B2 hằng ngày (B2 chỉ chạy khi B1 đã chốt ngày đó), B3 hằng tuần.
+- **Retry và backoff:** thử lại trong chu kỳ, rồi chờ lâu dần giữa các chu kỳ.
+- **Trạng thái:** lưu lại, khởi động lại không chạy lại việc đã xong.
+- **Khóa:** một `flock` dùng chung với mọi job chạy tay, nên không có hai job batch chạy chồng.
+- **Chạy lại một ngày:** `make rerun-day DATE=...`.
+
 ## 9. Tích hợp với hệ thống hiện tại
 
 Web app cũ giữ nguyên giao diện và API. `data_processor` có thêm chế độ `DATA_SOURCE=bigdata`: Adafruit IO và Firebase được thay bằng adapter có cùng interface, đọc Redis/Cassandra và gửi lệnh qua Kafka. Nhờ vậy các lớp nghiệp vụ `DataManager`, `IrrigationManager` và `Scheduler` gần như không phải sửa.

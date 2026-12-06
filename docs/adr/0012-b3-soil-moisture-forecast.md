@@ -99,6 +99,9 @@ nhiên).
 8. **Chạy tay** (`make b3 RUN_ID=...` hoặc `make b3 TO=... WINDOW=14`). Lịch hằng tuần thuộc A06-07. Lake realtime
    chỉ học trên ngày đã xong (`--to` trước hôm nay).
 
+   A06-07 (ADR-0013) thêm cho job này `--result-file`, ngưỡng `B3_MIN_DAYS_WITH_DATA` (14) và mã thoát 3 khi chưa đủ
+   ngày. Các version bên dưới do code của commit `3b21e14` tạo ra; code sau đó cho version mới với cùng metrics.
+
 ## Bằng chứng (stack thật, 2026-12-07)
 
 Toàn bộ là dữ liệu giả lập: 3 nhà kính × 4 zone, tỷ lệ lỗi mặc định của ADR-0011.
