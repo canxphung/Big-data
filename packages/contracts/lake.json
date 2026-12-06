@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục, schema bronze và silver. ADR-0006, ADR-0007, ADR-0009.",
+  "version": "1.3.0",
+  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục, schema bronze, silver và gold. ADR-0006, ADR-0007, ADR-0009, ADR-0010.",
   "lake_uri_env": "LAKE_URI",
   "default_lake_uri": "hdfs://namenode:8020/iot",
   "owner": "spark",
@@ -197,6 +197,144 @@
         {"name": "processed_at", "type": "timestamp", "nullable": false, "description": ""},
         {"name": "date", "type": "date", "nullable": false, "description": "Partition"},
         {"name": "kind", "type": "string", "nullable": false, "description": "Partition: command | result | state"}
+      ]
+    },
+    "gold/hourly_features": {
+      "path": "{lake_uri}/gold/hourly_features",
+      "writer": "Spark B2 (bigdata/spark/batch/correlation_anomaly.py), từ silver/sensor_readings; mỗi lần chạy ghi lại mọi ngày của cửa sổ B2_WINDOW_DAYS",
+      "format": "parquet",
+      "compression": "snappy",
+      "partition_by": ["day"],
+      "row_identity": ["greenhouse_id", "zone_id", "hour_start"],
+      "per_sensor_columns": {
+        "sensors": "Mọi sensor_type của packages/contracts/sensor_catalog.json, theo thứ tự catalog",
+        "name": "{sensor_type}_{stat}",
+        "order": "Sau các cột khóa, trước computed_at: lần lượt từng cảm biến, mỗi cảm biến đủ các stat theo thứ tự của stats",
+        "stats": [
+          {"stat": "mean", "type": "double", "nullable": true, "description": "Trung bình trong giờ; null khi n = 0 (không điền 0)"},
+          {"stat": "std", "type": "double", "nullable": true, "description": "Độ lệch chuẩn mẫu; null khi n < 2"},
+          {"stat": "min", "type": "double", "nullable": true, "description": ""},
+          {"stat": "max", "type": "double", "nullable": true, "description": ""},
+          {"stat": "n", "type": "bigint", "nullable": false, "description": "Số bản tin silver trong giờ (0: thiếu)"},
+          {"stat": "coverage", "type": "double", "nullable": true, "description": "n / floor(covered_s / period_s của catalog); có thể > 1 khi thiết bị gửi dày hơn chu kỳ"}
+        ]
+      },
+      "rules": {
+        "grid": "Mọi zone của topology trong các giờ nhà kính có ít nhất một bản tin; zone hay cảm biến im lặng có n = 0.",
+        "greenhouse_scope": "Cảm biến scope nhà kính (water_level) được join vào mọi zone của nhà kính.",
+        "day": "Ngày địa phương topology.timezone của hour_start (như B1), khác date UTC của bronze/silver."
+      },
+      "retention": "Không xóa (thiết kế: giữ vĩnh viễn).",
+      "columns": [
+        {"name": "greenhouse_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "zone_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "hour_start", "type": "timestamp", "nullable": false, "description": "Đầu giờ (UTC; trùng ranh giờ địa phương vì lệch giờ nguyên)"},
+        {"name": "hour_local", "type": "int", "nullable": false, "description": "Giờ địa phương 0–23"},
+        {"name": "covered_s", "type": "int", "nullable": false, "description": "Số giây của giờ đã có dữ liệu tính tới event time mới nhất của silver (mẫu số coverage)"},
+        {"name": "complete", "type": "boolean", "nullable": false, "description": "covered_s = 3600; giờ đang chạy là false"},
+        {"name": "sensors_present", "type": "int", "nullable": false, "description": "Số cảm biến có n > 0"},
+        {"name": "{sensor_type}_{stat}", "type": "per_sensor_columns", "nullable": true, "description": "Xem per_sensor_columns"},
+        {"name": "computed_at", "type": "timestamp", "nullable": false, "description": ""},
+        {"name": "day", "type": "date", "nullable": false, "description": "Partition: ngày địa phương"}
+      ]
+    },
+    "gold/correlation": {
+      "path": "{lake_uri}/gold/correlation",
+      "writer": "Spark B2, từ gold/hourly_features của cửa sổ kết thúc ở day",
+      "format": "parquet",
+      "compression": "snappy",
+      "partition_by": ["day"],
+      "row_identity": ["day", "greenhouse_id", "zone_id", "sensor_a", "sensor_b"],
+      "rules": {
+        "method": "Pearson trên mean theo giờ, chỉ giờ complete; mỗi cặp dùng các giờ có cả hai giá trị (pairwise complete).",
+        "pairs": "sensor_a đứng trước sensor_b trong catalog; không lưu đường chéo.",
+        "scope": "Mỗi (greenhouse_id, zone_id), và gộp mọi zone với greenhouse_id = zone_id = '*'."
+      },
+      "retention": "Không xóa.",
+      "columns": [
+        {"name": "window_start_day", "type": "date", "nullable": false, "description": "Ngày địa phương đầu cửa sổ"},
+        {"name": "window_end_day", "type": "date", "nullable": false, "description": "Ngày địa phương cuối cửa sổ (= day)"},
+        {"name": "greenhouse_id", "type": "string", "nullable": false, "description": "'*': gộp mọi nhà kính"},
+        {"name": "zone_id", "type": "string", "nullable": false, "description": "'*': gộp mọi zone"},
+        {"name": "sensor_a", "type": "string", "nullable": false, "description": ""},
+        {"name": "sensor_b", "type": "string", "nullable": false, "description": ""},
+        {"name": "pearson", "type": "double", "nullable": true, "description": "null khi ít hơn 2 giờ hoặc một cột hằng trong cửa sổ"},
+        {"name": "n_hours", "type": "bigint", "nullable": false, "description": "Số giờ có cả hai giá trị"},
+        {"name": "computed_at", "type": "timestamp", "nullable": false, "description": ""},
+        {"name": "day", "type": "date", "nullable": false, "description": "Partition: ngày chạy (ngày địa phương)"}
+      ]
+    },
+    "gold/anomalies": {
+      "path": "{lake_uri}/gold/anomalies",
+      "writer": "Spark B2: cờ của ngày day, ghi đè cả partition mỗi lần chạy",
+      "format": "parquet",
+      "compression": "snappy",
+      "partition_by": ["day"],
+      "row_identity": ["anomaly_id"],
+      "methods": {
+        "zscore_local": "Theo bản tin: lệch khỏi cả hai bản kề (cùng chiều, lấy độ lệch nhỏ hơn) / độ lệch chuẩn sai phân bậc một trong [t − 1 h, t) của thiết bị, > B2_Z_THRESHOLD",
+        "zscore_level": "Theo bản tin: |value − trung bình [t − 1 h, t)| / độ lệch chuẩn [t − 1 h, t), > B2_Z_THRESHOLD (cách của thiết kế, giữ làm mốc so sánh)",
+        "kmeans": "Theo zone-giờ: khoảng cách tới tâm cụm KMeans (mean/std/coverage chuẩn hóa) > phân vị B2_KMEANS_QUANTILE của cửa sổ"
+      },
+      "rules": {
+        "ground_truth": "gt_* là kết quả đối chiếu sau khi phát hiện, không phải feature: event_id (message_id của lỗi tức thời), interval (thiết bị/zone trong khoảng lỗi kéo dài), null (không khớp nhãn nào: cờ sai), out_of_scope (lượt simulator không có nhãn)."
+      },
+      "retention": "Không xóa.",
+      "columns": [
+        {"name": "anomaly_id", "type": "string", "nullable": false, "description": "sha256(method|thiết bị hoặc zone|event_time), 24 ký tự hex"},
+        {"name": "method", "type": "string", "nullable": false, "description": "zscore_local | zscore_level | kmeans"},
+        {"name": "greenhouse_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "zone_id", "type": "string", "nullable": false, "description": "_greenhouse với cảm biến scope nhà kính"},
+        {"name": "sensor_type", "type": "string", "nullable": true, "description": "null với kmeans"},
+        {"name": "device_id", "type": "string", "nullable": true, "description": "null với kmeans"},
+        {"name": "message_id", "type": "string", "nullable": true, "description": "null với kmeans"},
+        {"name": "boot_id", "type": "string", "nullable": true, "description": "Lượt chạy simulator của bản tin; null với kmeans"},
+        {"name": "event_time", "type": "timestamp", "nullable": false, "description": "Bản tin bị đánh dấu, hoặc đầu giờ (kmeans)"},
+        {"name": "window_end", "type": "timestamp", "nullable": true, "description": "Cuối giờ (kmeans)"},
+        {"name": "value", "type": "double", "nullable": true, "description": "Giá trị bản tin"},
+        {"name": "baseline", "type": "double", "nullable": true, "description": "zscore_local: trung bình hai bản kề; zscore_level: trung bình 1 giờ trước"},
+        {"name": "scale", "type": "double", "nullable": true, "description": "Độ lệch chuẩn đã dùng (sau khi áp sàn)"},
+        {"name": "score", "type": "double", "nullable": false, "description": "Điểm z, hoặc khoảng cách tới tâm cụm"},
+        {"name": "threshold", "type": "double", "nullable": false, "description": "Ngưỡng đã dùng"},
+        {"name": "cluster", "type": "int", "nullable": true, "description": "kmeans"},
+        {"name": "gt_fault_id", "type": "string", "nullable": true, "description": "fault_id của nhãn khớp"},
+        {"name": "gt_fault", "type": "string", "nullable": true, "description": "Loại lỗi của nhãn khớp"},
+        {"name": "gt_match", "type": "string", "nullable": true, "description": "event_id | interval | out_of_scope | null"},
+        {"name": "computed_at", "type": "timestamp", "nullable": false, "description": ""},
+        {"name": "day", "type": "date", "nullable": false, "description": "Partition: ngày địa phương"}
+      ]
+    },
+    "gold/anomaly_evaluation": {
+      "path": "{lake_uri}/gold/anomaly_evaluation",
+      "report": "{lake_uri}/gold/_reports/b2/day={day}.json",
+      "writer": "Spark B2 (đối chiếu trong bigdata/spark/batch/anomaly_eval.py)",
+      "format": "parquet",
+      "compression": "snappy",
+      "partition_by": ["day"],
+      "row_identity": ["day", "method", "target"],
+      "rules": {
+        "scope": "Chỉ các lượt simulator (boot_id) có nhãn trong bronze/ground_truth, tới event time cuối cùng đã vào silver; nhãn định danh bằng (boot_id, fault_id).",
+        "units": "reading (z-score), zone_hour (kmeans, có mẫu âm và FPR), alert|label_unit (realtime: precision theo cảnh báo, recall theo (nhãn, thiết bị kỳ vọng, luật)).",
+        "null": "Chỉ số null khi mẫu số bằng 0 hoặc không áp dụng (không ghi 0)."
+      },
+      "retention": "Không xóa.",
+      "columns": [
+        {"name": "method", "type": "string", "nullable": false, "description": "zscore_local | zscore_level | kmeans | realtime"},
+        {"name": "target", "type": "string", "nullable": false, "description": "spike, any_label (z-score); episode hoặc loại lỗi (kmeans); tên luật hoặc all (realtime)"},
+        {"name": "unit", "type": "string", "nullable": false, "description": "reading | zone_hour | alert|label_unit"},
+        {"name": "positives", "type": "bigint", "nullable": true, "description": "Số nhãn (mẫu số recall)"},
+        {"name": "detected", "type": "bigint", "nullable": true, "description": "Số nhãn được phát hiện"},
+        {"name": "flags", "type": "bigint", "nullable": true, "description": "Số cờ/cảnh báo trong phạm vi (mẫu số precision)"},
+        {"name": "flags_matched", "type": "bigint", "nullable": true, "description": "Số cờ khớp nhãn"},
+        {"name": "false_positives", "type": "bigint", "nullable": true, "description": "flags − flags_matched"},
+        {"name": "negatives", "type": "bigint", "nullable": true, "description": "Mẫu âm (kmeans: zone-giờ không giao lỗi nào)"},
+        {"name": "precision", "type": "double", "nullable": true, "description": ""},
+        {"name": "recall", "type": "double", "nullable": true, "description": ""},
+        {"name": "f1", "type": "double", "nullable": true, "description": ""},
+        {"name": "fpr", "type": "double", "nullable": true, "description": "false_positives / negatives"},
+        {"name": "tolerance", "type": "string", "nullable": false, "description": "JSON: cách khớp và tolerance đã dùng"},
+        {"name": "computed_at", "type": "timestamp", "nullable": false, "description": ""},
+        {"name": "day", "type": "date", "nullable": false, "description": "Partition: ngày địa phương"}
       ]
     }
   }

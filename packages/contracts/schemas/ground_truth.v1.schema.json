@@ -11,7 +11,7 @@
     "schema_version": {"const": 1},
     "run_id": {"type": "string", "minLength": 1, "description": "SIM_RUN_ID, mặc định boot_id của simulator"},
     "boot_id": {"type": "string", "minLength": 1},
-    "fault_id": {"type": "string", "minLength": 1, "description": "Giống nhau giữa start và end của một lỗi kéo dài"},
+    "fault_id": {"type": "string", "minLength": 1, "description": "Giống nhau giữa start và end của một lỗi kéo dài; khác nhau giữa các lỗi và giữa các lượt chạy (ADR-0010). Bản ghi trước ADR-0010 có thể trùng giữa các lượt: định danh bằng (boot_id, fault_id)"},
     "fault": {"enum": ["spike", "duplicate", "late", "malformed", "stuck", "dropout", "pump_fault", "leak"]},
     "phase": {"enum": ["instant", "start", "end"]},
     "trigger": {"enum": ["random", "command"]},
