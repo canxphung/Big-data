@@ -8,7 +8,7 @@ PIPELINE ?= 0
 SERVER ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze verify-archive backfill backfill-b2
+.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze verify-archive backfill backfill-b2 b3
 
 help:
 	@echo "Available commands:"
@@ -34,6 +34,7 @@ help:
 	@echo "  make backfill RUN_ID=bf-1d START=YYYY-MM-DD [DAYS=1 GREENHOUSES= ZONES= SEED=42 FAULTS=on]"
 	@echo "                       - Sinh lịch sử vào topic backfill.<run_id>.*, nạp vào /iot/backfills/<run_id> (bronze, silver), đối chiếu manifest"
 	@echo "  make backfill-b2 RUN_ID=... - B2 cho mọi ngày của lượt backfill, báo cáo precision/recall gộp"
+	@echo "  make b3 RUN_ID=... | make b3 [TO=yesterday WINDOW=14] - B3 dự báo độ ẩm đất 30 phút, so persistence/LR/RF/GBT"
 	@echo "  make down            - Stop local Docker Compose services"
 
 bootstrap:
@@ -115,3 +116,13 @@ backfill-b2:
 	@test -n "$(RUN_ID)" || { echo "cần RUN_ID=..."; exit 2; }
 	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
 		python3 /opt/app/batch/correlation_anomaly.py --backfill $(RUN_ID)
+
+# B3 (ADR-0012): chạy tay hoặc hằng tuần; lượt backfill (mọi ngày của lượt) hoặc WINDOW ngày silver realtime tới TO.
+# SerialGC: cấu trúc của G1 tốn thêm ~117 MB ngoài heap, đủ đẩy RAM đỉnh của RF sâu 12 sát giới hạn 2 GB.
+WINDOW ?= 14
+TO ?= yesterday
+b3:
+	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
+		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g --driver-java-options '-XX:+UseSerialGC' \
+		/opt/app/batch/train_soil_moisture.py \
+		$(if $(RUN_ID),--backfill $(RUN_ID),--to $(TO) --days $(WINDOW))
