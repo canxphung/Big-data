@@ -429,10 +429,14 @@ class ConfigTest(unittest.TestCase):
     def test_actuator_subscriptions_and_switch(self):
         cfg = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH)})
         self.assertEqual(cfg.subscriptions, ["greenhouse/+/+/sensor/+", "greenhouse/+/+/actuator/pump/state",
-                                             "greenhouse/+/+/actuator/pump/result"])
-        self.assertEqual(cfg.kafka_topics, ["iot.sensor.raw", "iot.actuator.state", "iot.actuator.results"])
-        off = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_ACTUATOR_UPLINK": "false"})
-        self.assertEqual((off.subscriptions, off.kafka_topic_for(STATE_TOPIC)), (["greenhouse/+/+/sensor/+"], "iot.sensor.raw"))
+                                             "greenhouse/+/+/actuator/pump/result", "sim/ground_truth"])
+        self.assertEqual(cfg.kafka_topics, ["iot.sensor.raw", "iot.actuator.state", "iot.actuator.results",
+                                            "iot.sim.ground_truth"])
+        self.assertEqual(cfg.kafka_topic_for("sim/ground_truth"), "iot.sim.ground_truth")
+        off = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_ACTUATOR_UPLINK": "false",
+                        "BRIDGE_GROUND_TRUTH_UPLINK": "false"})
+        self.assertEqual((off.subscriptions, off.kafka_topic_for(STATE_TOPIC), off.kafka_topic_for("sim/ground_truth")),
+                         (["greenhouse/+/+/sensor/+"], "iot.sensor.raw", "iot.sensor.raw"))
         shared = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_SHARE_GROUP": "b"})
         self.assertTrue(all(f.startswith("$share/b/") for f in shared.subscriptions))
 

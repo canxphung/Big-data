@@ -54,6 +54,10 @@ class BridgeConfig:
     actuator_result_topic: str = "greenhouse/+/+/actuator/pump/result"
     kafka_state_topic: str = "iot.actuator.state"
     kafka_result_topic: str = "iot.actuator.results"
+    # Ground truth của simulator (ground_truth.v1, ADR-0008); tắt bằng BRIDGE_GROUND_TRUTH_UPLINK=false.
+    ground_truth_uplink: bool = True
+    ground_truth_topic: str = "sim/ground_truth"
+    kafka_ground_truth_topic: str = "iot.sim.ground_truth"
     # Downlink lệnh bơm Kafka → MQTT; tắt bằng BRIDGE_DOWNLINK=false.
     downlink: bool = True
     kafka_command_topic: str = "iot.actuator.commands"
@@ -78,10 +82,12 @@ class BridgeConfig:
 
     @property
     def subscriptions(self) -> List[str]:
-        """Mọi filter dữ liệu (QoS 1, bắt buộc): cảm biến, rồi trạng thái bơm và kết quả lệnh."""
+        """Mọi filter dữ liệu (QoS 1, bắt buộc): cảm biến, trạng thái bơm và kết quả lệnh, ground truth."""
         filters = [self.mqtt_topic]
         if self.actuator_uplink:
             filters += [self.actuator_state_topic, self.actuator_result_topic]
+        if self.ground_truth_uplink:
+            filters.append(self.ground_truth_topic)
         return [self._shared(f) for f in filters]
 
     @property
@@ -89,6 +95,8 @@ class BridgeConfig:
         topics = [self.kafka_topic]
         if self.actuator_uplink:
             topics += [self.kafka_state_topic, self.kafka_result_topic]
+        if self.ground_truth_uplink:
+            topics.append(self.kafka_ground_truth_topic)
         return topics
 
     def consumer_config(self) -> Dict[str, object]:
@@ -110,6 +118,8 @@ class BridgeConfig:
             return self.kafka_state_topic
         if self.actuator_uplink and mqtt_topic.endswith("/actuator/pump/result"):
             return self.kafka_result_topic
+        if self.ground_truth_uplink and mqtt_topic == self.ground_truth_topic:
+            return self.kafka_ground_truth_topic
         return self.kafka_topic
 
     def producer_config(self) -> Dict[str, object]:
@@ -169,6 +179,9 @@ def from_env(env: Mapping[str, str] = os.environ) -> BridgeConfig:
         actuator_uplink=_bool(env.get("BRIDGE_ACTUATOR_UPLINK"), True),
         kafka_state_topic=get("BRIDGE_KAFKA_STATE_TOPIC", "iot.actuator.state"),
         kafka_result_topic=get("BRIDGE_KAFKA_RESULT_TOPIC", "iot.actuator.results"),
+        ground_truth_uplink=_bool(env.get("BRIDGE_GROUND_TRUTH_UPLINK"), True),
+        ground_truth_topic=get("BRIDGE_GROUND_TRUTH_TOPIC", "sim/ground_truth"),
+        kafka_ground_truth_topic=get("BRIDGE_KAFKA_GROUND_TRUTH_TOPIC", "iot.sim.ground_truth"),
         downlink=_bool(env.get("BRIDGE_DOWNLINK"), True),
         kafka_command_topic=get("BRIDGE_KAFKA_COMMAND_TOPIC", "iot.actuator.commands"),
         downlink_group=get("BRIDGE_DOWNLINK_GROUP", "bridge-downlink"),
