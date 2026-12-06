@@ -60,6 +60,14 @@ def _require_utc(df: DataFrame) -> None:
         raise ValueError(f"spark.sql.session.timeZone phải là UTC (đang là {tz})")
 
 
+def _future_event(max_future_s: int) -> Column:
+    """event_time sau lúc bridge nhận (`ingest_time`) quá `max_future_s`. So với ingest_time chứ không với giờ chạy,
+    nên đọc lại cùng record (đọc bù backlog, bronze, batch) cho cùng kết quả; envelope thiếu ingest_time thì so với
+    giờ chạy."""
+    reference = F.coalesce(F.to_timestamp("ingest_time"), F.current_timestamp())
+    return F.col("event_ts") > reference + F.expr(f"INTERVAL {int(max_future_s)} SECONDS")
+
+
 def parse_readings(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future_s: int = 60) -> DataFrame:
     """`raw` có cột `value` (binary/string) là Kafka record value theo raw_envelope.v1.
 
@@ -88,7 +96,7 @@ def parse_readings(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_f
                  | ((F.col("c_scope") == "greenhouse") & F.col("zone_id").isNotNull())
                  | ((F.col("c_scope") == "zone") & _blank(F.col("zone_id"))))
     out_of_range = F.isnan(value) | (value < F.col("c_valid_min")) | (value > F.col("c_valid_max"))
-    future = F.col("event_ts") > F.expr(f"current_timestamp() + INTERVAL {int(max_future_s)} SECONDS")
+    future = _future_event(max_future_s)
 
     reason = (F.when(F.col("envelope_version").isNull(), F.lit("invalid_envelope"))
               .when(F.col("parse_error").isNotNull(), F.col("parse_error"))
@@ -194,10 +202,16 @@ ALERT_INPUT_COLUMNS = ("greenhouse_id", "zone_id", "sensor_type", "kind", "ts", 
                        "error_reason", "pump_state")
 
 
+# event_time không tin được: luật cảnh báo xếp bản ghi theo event_time và bỏ bản cũ hơn bản đã xử lý, nên một bản ghi
+# năm 2099 sẽ làm mọi bản ghi thật sau đó của thiết bị bị coi là trễ.
+UNTRUSTED_EVENT_TIME = ("future_event", "naive_timestamp", "invalid_timestamp")
+
+
 def alert_inputs_from_readings(readings: DataFrame) -> DataFrame:
-    """Mọi bản ghi (cả invalid) có đủ thiết bị và thời điểm → đầu vào luật cảnh báo, ts là epoch ms."""
+    """Bản ghi (cả invalid) có đủ thiết bị và event_time tin được → đầu vào luật cảnh báo, ts là epoch ms."""
+    trusted_time = ~F.coalesce(F.col("error_reason"), F.lit("")).isin(*UNTRUSTED_EVENT_TIME)
     return (readings.filter(F.col("greenhouse_id").isNotNull() & F.col("sensor_type").isNotNull()
-                            & F.col("event_ts").isNotNull())
+                            & F.col("event_ts").isNotNull() & trusted_time)
             .select("greenhouse_id", "zone_id", "sensor_type", F.lit("reading").alias("kind"),
                     F.unix_millis("event_ts").alias("ts"), "value", "status", "quality", "error_reason",
                     F.lit(None).cast("string").alias("pump_state")))

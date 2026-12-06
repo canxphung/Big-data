@@ -227,6 +227,33 @@ class SparkTransformTest(unittest.TestCase):
                            int(datetime(2026, 11, 5, 10, 0, 0, 250000, tzinfo=timezone.utc).timestamp() * 1000))])
         self.assertEqual(tuple(rows[0]), ALERT_INPUT_COLUMNS)
 
+    def test_alert_inputs_skip_untrusted_event_time(self):
+        # Bản năm 2099 lọt vào luật cảnh báo sẽ làm mọi bản thật sau đó của thiết bị bị coi là trễ.
+        from common.transforms import alert_inputs_from_readings, parse_readings
+
+        values = [kafka_value(event(event_time="2026-11-05T01:00:00Z")),
+                  kafka_value(event(value=999.0, event_time="2026-11-05T01:00:05Z")),  # out_of_range: vẫn vào
+                  kafka_value(event(event_time="2099-01-01T00:00:00Z")),               # future_event
+                  kafka_value(event(event_time="2026-11-05T01:00:10")),                # naive_timestamp
+                  kafka_value(b"{broken")]
+        readings = parse_readings(self.spark.createDataFrame([(v,) for v in values], "value string"), self.catalog, TZ)
+        rows = alert_inputs_from_readings(readings).orderBy("ts").collect()
+        self.assertEqual([(r["quality"], r["error_reason"]) for r in rows],
+                         [("valid", None), ("invalid", "out_of_range")])
+
+    def test_future_event_is_relative_to_ingest_time(self):
+        # So với ingest_time của bridge, không với giờ chạy: đọc lại (đọc bù backlog, batch) lúc nào cũng cùng kết quả.
+        ingest = datetime(2026, 11, 5, 1, 0, 0, tzinfo=timezone.utc)
+
+        def value(event_time):
+            env = build_envelope("greenhouse/gh01/z1/sensor/temperature", json.dumps(event(event_time=event_time)).encode(),
+                                 qos=1, retain=False, dup=False, ingest_time=ingest, ingest_channel="mqtt",
+                                 bridge_id="test", greenhouse_scope_key="_greenhouse", max_payload_bytes=65536)
+            return env.value.decode()
+
+        rows = self.parse([value("2026-11-05T01:00:59Z"), value("2026-11-05T01:01:01Z")])
+        self.assertEqual([r["error_reason"] for r in rows], [None, "future_event"])
+
     def test_alert_rows_keep_last_transition_per_alert(self):
         from common.schemas import ALERT_EVENT_SCHEMA
         from common.transforms import ALERT_EVENT_FIELDS, ALERTS_COLUMNS, alert_rows
