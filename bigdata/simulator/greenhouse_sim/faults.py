@@ -153,7 +153,10 @@ class Episode:
 class FaultInjector:
     def __init__(self, config: FaultConfig, seed: int):
         self.config = config
+        self.seed = seed
         self.rng = random.Random(f"{seed}:faults")
+        self._id_rng: Optional[random.Random] = None
+        self._id_boot: Optional[str] = None
         self.episodes: Dict[Tuple[str, str], Episode] = {}
         self.armed: Dict[str, List[dict]] = {}          # device_id → lỗi theo bản ghi chờ bản tin kế tiếp
         # (giờ gửi, thứ tự, bản tin, tham số ground truth phát cùng lúc gửi hoặc None)
@@ -163,8 +166,12 @@ class FaultInjector:
 
     # --- Tiện ích ---------------------------------------------------------------------------
 
-    def _fault_id(self) -> str:
-        return str(uuid.UUID(int=self.rng.getrandbits(128), version=4))
+    def _fault_id(self, sim: "Simulation") -> str:
+        """fault_id duy nhất giữa các lượt chạy: RNG riêng theo boot_id (như message_id). Không lấy số từ RNG chèn lỗi,
+        nên cùng seed vẫn cho cùng chuỗi lỗi; trước đây mọi lượt cùng seed lặp lại cùng dãy fault_id."""
+        if self._id_rng is None or self._id_boot != sim.boot_id:
+            self._id_rng, self._id_boot = random.Random(f"{self.seed}:{sim.boot_id}:fault_id"), sim.boot_id
+        return str(uuid.UUID(int=self._id_rng.getrandbits(128), version=4))
 
     def _record(self, sim: "Simulation", fault: str, phase: str, trigger: str, *, fault_id: str,
                 greenhouse_id: str, zone_id: Optional[str], sensor_type: Optional[str], device_ids: List[str],
@@ -246,7 +253,7 @@ class FaultInjector:
             devices = [d.device_id for d in sim.devices if d.node == node_key]
         if (fault, target) in self.episodes:
             return None, []  # đã có cùng lỗi đang chạy trên đối tượng này
-        ep = Episode(self._fault_id(), fault, trigger, target, gh, zone_id, sensor_type, devices, t,
+        ep = Episode(self._fault_id(sim), fault, trigger, target, gh, zone_id, sensor_type, devices, t,
                      t + timedelta(seconds=duration_s), details={"duration_s": round(duration_s, 1)})
         out: List["Outgoing"] = []
         expected: List[str] = []
@@ -340,7 +347,7 @@ class FaultInjector:
             return [Outgoing(device.node, device.topic, _dumps(payload))]
         fault, trigger = spec["fault"], spec["trigger"]
         sensor = device.sensor
-        common = dict(fault_id=self._fault_id(), greenhouse_id=device.greenhouse_id, zone_id=device.zone_id,
+        common = dict(fault_id=self._fault_id(sim), greenhouse_id=device.greenhouse_id, zone_id=device.zone_id,
                       sensor_type=sensor.sensor_type, device_ids=[device.device_id],
                       message_ids=[payload["message_id"]], start=t, end=t)
 

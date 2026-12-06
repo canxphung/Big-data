@@ -268,6 +268,19 @@ class RandomFaultTest(unittest.TestCase):
         kinds = {f for f, *_ in first}
         self.assertLessEqual({"spike", "duplicate", "late", "malformed", "stuck", "dropout"}, kinds)
 
+    def test_fault_ids_unique_across_runs_with_same_seed(self):
+        """Hai lượt cùng seed: cùng chuỗi lỗi nhưng fault_id khác nhau (trước ADR-0010 dãy fault_id lặp lại, nên nhãn của
+        lượt sau trùng khóa với lượt trước)."""
+        first = truths(run(make_sim(faults=self.HIGH, boot_id="boot-a"), 1800, step_s=5))
+        second = truths(run(make_sim(faults=self.HIGH, boot_id="boot-b"), 1800, step_s=5))
+        key = lambda g: (g["fault"], g["phase"], g["start"], tuple(g["device_ids"]))  # noqa: E731
+        self.assertEqual([key(g) for g in first], [key(g) for g in second])
+        ids_a = {g["fault_id"] for g in first}
+        ids_b = {g["fault_id"] for g in second}
+        self.assertFalse(ids_a & ids_b)
+        # Trong một lượt: mỗi lỗi một fault_id (start và end của lỗi kéo dài dùng chung).
+        self.assertEqual(len(ids_a), len({g["fault_id"] for g in first if g["phase"] in ("instant", "start")}))
+
     def test_point_faults_do_not_change_the_physics(self):
         point_only = FaultConfig(random_enabled=True, spike_rate=0.05, duplicate_rate=0.05, late_rate=0.05,
                                  malformed_rate=0.05, stuck_per_day=0, dropout_per_day=0)
