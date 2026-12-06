@@ -237,6 +237,7 @@ class BackfillB2Test(unittest.TestCase):
 class SchedulerB2Test(unittest.TestCase):
     def test_b2_runs_yesterday_once_after_its_time(self):
         plan = Plan(900, dtime(0, 10), dtime(1, 0))
+        plan.finalized.add(date(2026, 12, 6))           # B1 đã chốt hôm qua (DAG B0 → B1 → B2, ADR-0013)
         self.assertIsNone(plan.b2_due(datetime(2026, 12, 7, 0, 50, tzinfo=TZ)))
         now = datetime(2026, 12, 7, 1, 5, tzinfo=TZ)
         self.assertEqual(plan.b2_due(now), date(2026, 12, 6))
@@ -246,6 +247,8 @@ class SchedulerB2Test(unittest.TestCase):
         self.assertEqual(plan.b2_due(retry), date(2026, 12, 6))
         plan.b2_record(date(2026, 12, 6), retry, ok=True)
         self.assertIsNone(plan.b2_due(datetime(2026, 12, 7, 23, 0, tzinfo=TZ)))
+        self.assertIsNone(plan.b2_due(datetime(2026, 12, 8, 1, 0, tzinfo=TZ)))   # 07/12 chưa được B1 chốt
+        plan.finalized.add(date(2026, 12, 7))
         self.assertEqual(plan.b2_due(datetime(2026, 12, 8, 1, 0, tzinfo=TZ)), date(2026, 12, 7))
         self.assertIsNone(Plan(900, dtime(0, 10)).b2_due(now))  # B2_RUN_AFTER=off
 

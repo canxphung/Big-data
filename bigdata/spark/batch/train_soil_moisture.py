@@ -2,8 +2,11 @@
 
     spark-submit --master 'local[2]' batch/train_soil_moisture.py --backfill RUN_ID
     spark-submit --master 'local[2]' batch/train_soil_moisture.py [--to YYYY-MM-DD|yesterday] [--days N]
+        [--result-file F]
 
-Chạy tay hoặc hằng tuần, không nằm trong scheduler. Dữ liệu là silver (B0); với simulator mọi số liệu là giả lập.
+Chạy tay (`make b3`) hoặc hằng tuần trong scheduler (ADR-0013). Dữ liệu là silver (B0); với simulator mọi số liệu là
+giả lập. Ít hơn `B3_MIN_DAYS_WITH_DATA` ngày có dữ liệu thì chỉ ghi `features_5m`, không học (`insufficient_data`,
+mã thoát 3). `--result-file`: JSON `status`, version, số ngày, RMSE test, cho scheduler.
 
 1. **gold/features_5m** (ghi đè theo `day` địa phương): mỗi (nhà kính, zone, bin 5 phút UTC) một dòng, mỗi cảm biến
    của catalog có `mean` (làm tròn 6 chữ số) và `n`; `water_flow_on_n` đếm bản lưu lượng ≥ ngưỡng có nước của catalog
@@ -51,6 +54,7 @@ from batch.daily_stats import day_window, parse_day  # noqa: E402
 log = logging.getLogger("train_soil_moisture")
 
 MODEL_NAME = "soil_moisture"
+EXIT_INSUFFICIENT_DATA = 3   # chưa đủ ngày có dữ liệu: không học, không phải lỗi (scheduler ghi insufficient_data)
 BIN_S = 300                # bin 5 phút
 HORIZON_S = 1800           # nhãn: bin bắt đầu b + 30 phút
 PUMP_WINDOW_S = 1800       # pump_fraction_30m: 6 bin [t − 30 phút, t)
@@ -87,6 +91,7 @@ class B3Config:
     lookback_s: int = 10800            # trần của minutes_since_irrigation, cũng là khoảng purge phía trước
     irrigating_fraction: float = 0.5   # bin đang tưới: tỷ lệ bản lưu lượng có nước ≥ mức này
     seed: int = 42
+    min_days_with_data: int = 14       # nghiệm thu: ít nhất 14 ngày dữ liệu (lượt 14 ngày cho 9 ngày train)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> "B3Config":
@@ -96,14 +101,16 @@ class B3Config:
                   validation_fraction=float(env.get("B3_VALIDATION_FRACTION", d.validation_fraction)),
                   lookback_s=int(env.get("B3_LOOKBACK_S", d.lookback_s)),
                   irrigating_fraction=float(env.get("B3_IRRIGATING_FRACTION", d.irrigating_fraction)),
-                  seed=int(env.get("B3_SEED", d.seed)))
+                  seed=int(env.get("B3_SEED", d.seed)),
+                  min_days_with_data=int(env.get("B3_MIN_DAYS_WITH_DATA", d.min_days_with_data)))
         cfg.validate()
         return cfg
 
     def validate(self) -> None:
         if (self.window_days < 3 or not 0 < self.test_fraction < 1 or not 0 < self.validation_fraction < 1
                 or self.test_fraction + self.validation_fraction >= 1 or self.lookback_s % BIN_S
-                or self.lookback_s < max(LAGS_S) + BIN_S or not 0 < self.irrigating_fraction <= 1):
+                or self.lookback_s < max(LAGS_S) + BIN_S or not 0 < self.irrigating_fraction <= 1
+                or self.min_days_with_data < 3):
             raise ValueError(f"cấu hình B3 không hợp lệ: {self}")
 
 
@@ -382,8 +389,9 @@ def train(spark, catalog: dict, uri: str, days: Sequence[date], cfg: B3Config, l
         days_with_data = write_features(spark, features_5m(stats, catalog, computed_at), features_path, days)
     finally:
         stats.unpersist()
-    if not days_with_data:
-        return {"status": "empty", "days": [d.isoformat() for d in days]}
+    if len(days_with_data) < cfg.min_days_with_data:
+        return {"status": "insufficient_data", "days": [d.isoformat() for d in days],
+                "days_with_data": [d.isoformat() for d in days_with_data], "required": cfg.min_days_with_data}
     t = lap("features_5m", t)
 
     # 2. Mẫu, chia tập, purge.
@@ -457,7 +465,7 @@ def train(spark, catalog: dict, uri: str, days: Sequence[date], cfg: B3Config, l
         return {m: {k: (_round(v, 6) if isinstance(v, float) else v) for k, v in metrics[m].items()} for m in MODELS}
 
     report = {
-        "job": "B3 train_soil_moisture", "model": MODEL_NAME, "model_version": version, "model_path": model_dir,
+        "job": "B3 train_soil_moisture", "status": "ok", "model": MODEL_NAME, "model_version": version, "model_path": model_dir,
         "lake_root": uri, "lake_contract": lake_version, "catalog_version": catalog["catalog_version"],
         "computed_at": _iso(computed_at), "data": "giả lập (simulator), không phải dữ liệu đo thật",
         "source": {"run_id": run["generator"]["run_id"] if run else None, "days": [d.isoformat() for d in days],
@@ -502,6 +510,17 @@ def train(spark, catalog: dict, uri: str, days: Sequence[date], cfg: B3Config, l
     return report
 
 
+def result_summary(report: Mapping) -> Dict[str, object]:
+    """Phần báo cáo cho scheduler (file --result-file)."""
+    if report["status"] != "ok":
+        return {"status": report["status"], "days": len(report["days"]),
+                "days_with_data": len(report["days_with_data"]), "required": report["required"]}
+    return {"status": "ok", "model_version": report["model_version"], "model_path": report["model_path"],
+            "days_with_data": len(report["source"]["days_with_data"]),
+            "rows": {k: v["rows_used"] for k, v in report["split"].items()},
+            "test_rmse": {m: v["rmse"] for m, v in report["test"]["overall"].items()}}
+
+
 def _fmt(value) -> str:
     return "-" if value is None else f"{value:.4f}"
 
@@ -515,6 +534,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     parser.add_argument("--backfill", metavar="RUN_ID", help="học trên mọi ngày của một lượt backfill (ADR-0011)")
     parser.add_argument("--to", default="yesterday", help="lake realtime: ngày địa phương cuối (mặc định yesterday)")
     parser.add_argument("--days", type=int, help="lake realtime: số ngày tính tới --to (mặc định B3_WINDOW_DAYS)")
+    parser.add_argument("--result-file", help="ghi kết quả JSON (cho scheduler)")
     args = parser.parse_args(list(argv) if argv is not None else None)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -543,9 +563,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             n = args.days or cfg.window_days
             days = [last - timedelta(days=back) for back in range(n - 1, -1, -1)]
         report = train(spark, catalog, uri, days, cfg, contract["version"], run=run)
-        if report.get("status") == "empty":
-            log.error("B3: không có silver trong %s → %s", days[0], days[-1])
-            return 2
+        if args.result_file:
+            pathlib.Path(args.result_file).write_text(json.dumps(result_summary(report), ensure_ascii=False))
+        if report["status"] == "insufficient_data":
+            log.warning("B3: %d/%d ngày có dữ liệu trong %s → %s, cần ít nhất %d: không học",
+                        len(report["days_with_data"]), len(days), days[0], days[-1], report["required"])
+            return EXIT_INSUFFICIENT_DATA
         split = report["split"]
         log.info("B3 %s: train %d ngày/%d dòng, validation %d/%d, test %d/%d; dataset %s", report["model_version"],
                  len(split["train"]["days"]), split["train"]["rows_used"], len(split["validation"]["days"]),

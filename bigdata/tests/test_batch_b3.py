@@ -112,8 +112,9 @@ class ContractTest(unittest.TestCase):
     def test_config_from_env(self):
         cfg = b3.B3Config.from_env({"B3_SEED": "7", "B3_LOOKBACK_S": "3600"})
         self.assertEqual((cfg.seed, cfg.lookback_s), (7, 3600))
+        self.assertEqual(b3.B3Config.from_env({}).min_days_with_data, 14)
         for bad in ({"B3_LOOKBACK_S": "1000"}, {"B3_LOOKBACK_S": "1800"}, {"B3_TEST_FRACTION": "0.9"},
-                    {"B3_WINDOW_DAYS": "2"}):
+                    {"B3_WINDOW_DAYS": "2"}, {"B3_MIN_DAYS_WITH_DATA": "2"}):
             with self.assertRaises(ValueError):
                 b3.B3Config.from_env(bad)
 

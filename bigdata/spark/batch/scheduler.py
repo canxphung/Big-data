@@ -1,27 +1,38 @@
-"""Lịch chạy tối thiểu B0 → B1 → B2 (ADR-0005, ADR-0007, ADR-0010), service `spark_batch`.
+"""Lịch batch: B0 → B1 → B2 hằng ngày, B3 hằng tuần, có khóa, retry và trạng thái lưu lại (A06-07, ADR-0013).
 
-    python3 batch/scheduler.py
+    python3 batch/scheduler.py                                    # service spark_batch (vòng lặp)
+    python3 batch/scheduler.py run-day 2026-12-05 [--force] [--jobs b0,b1,b2]
+    python3 batch/scheduler.py run [--name N] [--wait S] -- CMD ...  # một job bất kỳ dưới khóa
+    python3 batch/scheduler.py status
 
-Mỗi chu kỳ có việc đến hạn:
+**Khóa** (`batch/joblock.py`): một `flock` trên `BATCH_LOCK_FILE` trong volume `batch_state`. Scheduler giữ khóa cho
+cả một chu kỳ; `make batch`, `make b3`, `make rerun-day`, nạp backfill và B2 backfill đều chạy qua `run`/`run-day`,
+chờ khóa (tối đa `--wait`, mặc định `BATCH_LOCK_WAIT_S`). Nhờ vậy không có hai job batch ghi chồng, và container 2 GB
+chỉ có một JVM batch. Scheduler không chờ: khóa bận thì thử lại ở tick sau (`TICK_S`).
+
+**Một chu kỳ** (khi có việc đến hạn), đọc lại trạng thái dưới khóa:
 
 1. **B0** (`compact_and_clean.py`): bronze → silver cho `B0_LOOKBACK_DAYS` ngày UTC gần nhất; ngày có bronze không đổi
-   được bỏ qua, nên lặp lại rẻ. Lỗi thì không chạy B1 và B2 ở chu kỳ này (không đọc silver cũ hay dở dang).
-2. **B1** (`daily_stats.py`): các ngày đến hạn, cộng các ngày địa phương (trong cùng khoảng lookback) có ngày UTC vừa
-   được B0 ghi lại, tức có bản ghi tới trễ. Ngày như vậy được giữ trong hàng chờ tới khi B1 chạy thành công.
-3. **B2** (`correlation_anomaly.py`): hôm qua (ngày địa phương), một lần sau `B2_RUN_AFTER` (mặc định 01:00;
-   `off` để tắt). Lỗi thì thử lại sau `DAILY_STATS_INTERVAL_S`. B2 không phụ thuộc kết quả B1.
+   được bỏ qua. B0 lỗi thì B1, B2, B3 của chu kỳ không chạy và được tính là một lần lỗi (chờ backoff).
+2. **B1** (`daily_stats.py`): hôm nay (số tạm) mỗi `DAILY_STATS_INTERVAL_S`; hôm qua chốt một lần sau
+   `DAILY_STATS_FINALIZE_AFTER`; cộng các ngày đã qua có bản ghi trễ (B0 vừa ghi lại ngày UTC chạm ngày đó), giữ trong
+   hàng chờ tới khi B1 thành công.
+3. **B2** (`correlation_anomaly.py`): hôm qua, sau `B2_RUN_AFTER`, chỉ khi B1 đã chốt hôm qua (DAG B0 → B1 → B2).
+4. **B3** (`train_soil_moisture.py`): mỗi tuần một lần sau `B3_RUN_AT` (vd. `mon 02:00`; `off` để tắt), học trên
+   `B3_WINDOW_DAYS` ngày tới hôm qua. Chưa đủ ngày có dữ liệu (`B3_MIN_DAYS_WITH_DATA`) thì tuần đó ghi `insufficient_data`,
+   không tính là lỗi.
 
-Ngày đến hạn của B1:
+**Retry:** mỗi job thử thêm `BATCH_RETRIES` lần trong chu kỳ, cách nhau `BATCH_RETRY_DELAY_S` (quá timeout thì không thử
+lại). Hết lượt thì B1 chờ chu kỳ sau; B2/B3 chờ `DAILY_STATS_INTERVAL_S` × 2^(số lần lỗi − 1), tối đa
+`BATCH_MAX_BACKOFF_S`.
 
-- Hôm nay (số tạm, `is_partial`): chạy ngay khi khởi động, rồi mỗi `DAILY_STATS_INTERVAL_S` giây (mặc định 900).
-- Hôm qua (số chốt): một lần sau `DAILY_STATS_FINALIZE_AFTER` giờ địa phương (mặc định 00:10), để bản ghi tới muộn
-  của những phút cuối ngày kịp vào bronze. Khởi động lại thì chốt lại hôm qua một lần (upsert, cùng kết quả); B2 cũng
-  chạy lại hôm qua một lần (ghi đè partition, cùng kết quả).
+**Trạng thái** (`BATCH_STATE_FILE`): ngày B1 đã chốt, hàng chờ B1, kết quả B2 theo ngày, B3 theo tuần ISO. Lưu sau mỗi
+chu kỳ và sau mỗi `run-day`, nên khởi động lại không chạy lại việc đã xong và lần chạy tay được tính. Mỗi job ghi một dòng
+vào `BATCH_HISTORY_FILE`; chu kỳ cuối nằm ở `STATUS_FILE`.
 
-Mỗi job là một tiến trình `spark-submit` riêng: JVM thoát sau khi xong, lúc chờ không giữ bộ nhớ. Không chạy hai job
-chồng nhau. Chưa có khóa liên tiến trình (A06-07): chạy tay (`make batch ...`) lúc scheduler đang chạy job có thể ghi
-chồng. Không import pyspark.
+Mỗi job là một `spark-submit` riêng: JVM thoát sau khi xong, lúc chờ chỉ còn tiến trình Python. Không import pyspark.
 """
+import argparse
 import json
 import logging
 import os
@@ -29,47 +40,92 @@ import pathlib
 import subprocess
 import sys
 import time
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
-from typing import Dict, Iterable, List, Optional, Set
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from zoneinfo import ZoneInfo
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from batch.joblock import BatchLock  # noqa: E402
+from batch.train_soil_moisture import EXIT_INSUFFICIENT_DATA  # noqa: E402  (phần đầu module không cần Spark)
+
 log = logging.getLogger("batch_scheduler")
 
 TICK_S = 30
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+B3_SKIPPED = "insufficient_data"
+EXIT_LOCK_BUSY = 75          # EX_TEMPFAIL: không lấy được khóa trong thời gian chờ
+B3_JAVA_OPTIONS = "-XX:+UseSerialGC"   # ADR-0012: G1 tốn thêm ~117 MB ngoài heap
+HISTORY_KEEP = 2000
+UTC = ZoneInfo("UTC")
 
 
 def local_days_touching(changed_utc: Iterable[str], tz: ZoneInfo, today_local: date, lookback_days: int) -> Set[date]:
     """Ngày địa phương đã qua, trong `lookback_days` ngày gần nhất, có cửa sổ [00:00, 24:00) giao một ngày UTC đã đổi."""
     changed = {date.fromisoformat(d) for d in changed_utc}
-    days = set()
-    for back in range(1, lookback_days + 2):
-        day = today_local - timedelta(days=back)
-        start = datetime.combine(day, dtime.min, tzinfo=tz).astimezone(ZoneInfo("UTC"))
-        end = datetime.combine(day + timedelta(days=1), dtime.min, tzinfo=tz).astimezone(ZoneInfo("UTC"))
-        utc = {start.date(), (end - timedelta(microseconds=1)).date()}
-        if utc & changed:
-            days.add(day)
-    return days
+    return {day for day in (today_local - timedelta(days=back) for back in range(1, lookback_days + 2))
+            if set(utc_dates_of(day, tz)) & changed}
+
+
+def utc_dates_of(day: date, tz: ZoneInfo) -> List[date]:
+    """Các ngày UTC (partition `date` của bronze/silver) mà ngày địa phương `day` chạm tới."""
+    start = datetime.combine(day, dtime.min, tzinfo=tz).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), dtime.min, tzinfo=tz).astimezone(UTC)
+    return sorted({start.date(), (end - timedelta(microseconds=1)).date()})
+
+
+def parse_weekly(value: str) -> Optional[Tuple[int, dtime]]:
+    """`mon 02:00` → (0, 02:00); rỗng hoặc `off` → None."""
+    value = (value or "").strip().lower()
+    if value in ("", "off"):
+        return None
+    day, at = value.split()
+    return WEEKDAYS.index(day[:3]), dtime.fromisoformat(at)
+
+
+def iso_week(day: date) -> str:
+    year, week, _ = day.isocalendar()
+    return f"{year}-W{week:02d}"
+
+
+@dataclass
+class Attempts:
+    failures: int = 0
+    last: Optional[datetime] = None
+    done: bool = False
+    status: str = ""
+
+    def to_json(self) -> dict:
+        return {"failures": self.failures, "last": self.last.isoformat(timespec="seconds") if self.last else None,
+                "done": self.done, "status": self.status}
+
+    @classmethod
+    def from_json(cls, d: Mapping) -> "Attempts":
+        return cls(failures=int(d.get("failures", 0)),
+                   last=datetime.fromisoformat(d["last"]) if d.get("last") else None,
+                   done=bool(d.get("done")), status=str(d.get("status", "")))
 
 
 class Plan:
-    """Quyết định ngày nào cần chạy; giữ trạng thái giữa các tick. Thuần, test bằng đồng hồ giả."""
+    """Quyết định việc nào đến hạn; giữ trạng thái giữa các tick. Thuần, test bằng đồng hồ giả."""
 
-    def __init__(self, interval_s: int, finalize_after: dtime, b2_after: Optional[dtime] = None):
+    def __init__(self, interval_s: int, finalize_after: dtime, b2_after: Optional[dtime] = None,
+                 b3_at: Optional[Tuple[int, dtime]] = None, max_backoff_s: int = 14400):
         self.interval_s = interval_s
         self.finalize_after = finalize_after
-        self.last_attempt: Dict[date, datetime] = {}
-        self.finalized: set = set()
-        # Ngày đã qua có bản ghi tới trễ (B0 vừa ghi lại silver), chờ B1 tính lại.
-        self.pending: Set[date] = set()
         self.b2_after = b2_after
-        self.b2_last: Dict[date, datetime] = {}
-        self.b2_done: Set[date] = set()
+        self.b3_at = b3_at
+        self.max_backoff_s = max_backoff_s
+        self.last_attempt: Dict[date, datetime] = {}     # B1 theo ngày; chỉ trong RAM
+        self.finalized: Set[date] = set()                 # B1 đã chốt (ngày đã qua)
+        self.pending: Set[date] = set()                   # ngày đã qua có bản ghi trễ, chờ B1 tính lại
+        self.b2: Dict[date, Attempts] = {}
+        self.b3: Dict[str, Attempts] = {}
 
+    # B1 -------------------------------------------------------------------------------------------------
     def due(self, now_local: datetime) -> List[date]:
         today = now_local.date()
         yesterday = today - timedelta(days=1)
@@ -93,24 +149,6 @@ class Plan:
         if ok:
             self.pending.clear()
 
-    def b2_due(self, now_local: datetime) -> Optional[date]:
-        """Hôm qua, khi đã qua `b2_after` và chưa chạy thành công; lỗi thì chờ `interval_s` rồi thử lại."""
-        if self.b2_after is None or now_local.time() < self.b2_after:
-            return None
-        day = now_local.date() - timedelta(days=1)
-        last = self.b2_last.get(day)
-        if day in self.b2_done or (last is not None and (now_local - last).total_seconds() < self.interval_s):
-            return None
-        return day
-
-    def b2_record(self, day: date, now_local: datetime, ok: bool) -> None:
-        self.b2_last[day] = now_local
-        if ok:
-            self.b2_done.add(day)
-        cutoff = now_local.date() - timedelta(days=3)
-        self.b2_last = {d: t for d, t in self.b2_last.items() if d >= cutoff}
-        self.b2_done = {d for d in self.b2_done if d >= cutoff}
-
     def record(self, day: date, now_local: datetime, ok: bool) -> None:
         self.last_attempt[day] = now_local
         if ok and day < now_local.date():
@@ -119,97 +157,445 @@ class Plan:
         self.last_attempt = {d: t for d, t in self.last_attempt.items() if d >= cutoff}
         self.finalized = {d for d in self.finalized if d >= cutoff}
 
+    # B2, B3 ---------------------------------------------------------------------------------------------
+    def backoff_s(self, failures: int) -> int:
+        return min(self.max_backoff_s, self.interval_s * 2 ** max(0, failures - 1))
 
-def submit_command(script: str, args: List[str], env=os.environ) -> List[str]:
-    return [env.get("SPARK_SUBMIT", "/opt/spark/bin/spark-submit"), "--master", env.get("BATCH_MASTER", "local[2]"),
-            "--driver-memory", env.get("BATCH_DRIVER_MEMORY", "1g"), f"/opt/app/batch/{script}", *args]
+    def _ready(self, att: Optional[Attempts], now_local: datetime) -> bool:
+        if att is None or att.last is None:
+            return True
+        return not att.done and (now_local - att.last).total_seconds() >= self.backoff_s(att.failures)
+
+    def b2_due(self, now_local: datetime) -> Optional[date]:
+        """Hôm qua, khi đã qua `b2_after`, B1 đã chốt hôm qua, chưa xong và hết thời gian chờ sau lần lỗi."""
+        if self.b2_after is None or now_local.time() < self.b2_after:
+            return None
+        day = now_local.date() - timedelta(days=1)
+        if day not in self.finalized or not self._ready(self.b2.get(day), now_local):
+            return None
+        return day
+
+    def b2_record(self, day: date, now_local: datetime, ok: bool, status: str = "") -> None:
+        att = self.b2.setdefault(day, Attempts())
+        att.last, att.done = now_local, ok
+        att.failures = 0 if ok else att.failures + 1
+        att.status = status or ("ok" if ok else "failed")
+        cutoff = now_local.date() - timedelta(days=7)
+        self.b2 = {d: a for d, a in self.b2.items() if d >= cutoff}
+
+    def b3_due(self, now_local: datetime) -> Optional[str]:
+        """Tuần ISO hiện tại, khi đã qua mốc `b3_at` của tuần, chưa xong và hết thời gian chờ sau lần lỗi."""
+        if self.b3_at is None:
+            return None
+        weekday, at = self.b3_at
+        monday = now_local.date() - timedelta(days=now_local.weekday())
+        if now_local < datetime.combine(monday + timedelta(days=weekday), at, tzinfo=now_local.tzinfo):
+            return None
+        week = iso_week(now_local.date())
+        return week if self._ready(self.b3.get(week), now_local) else None
+
+    def b3_record(self, week: str, now_local: datetime, status: str) -> None:
+        att = self.b3.setdefault(week, Attempts())
+        ok = status in ("ok", B3_SKIPPED)
+        att.last, att.done, att.status = now_local, ok, status
+        att.failures = 0 if ok else att.failures + 1
+        self.b3 = {w: self.b3[w] for w in sorted(self.b3)[-8:]}
+
+    # Trạng thái lưu ra file -----------------------------------------------------------------------------
+    def to_state(self) -> dict:
+        return {"finalized": sorted(d.isoformat() for d in self.finalized),
+                "pending": sorted(d.isoformat() for d in self.pending),
+                "b2": {d.isoformat(): a.to_json() for d, a in sorted(self.b2.items())},
+                "b3": {w: a.to_json() for w, a in sorted(self.b3.items())}}
+
+    def load_state(self, state: Mapping) -> None:
+        """Thay phần trạng thái lưu được bằng `state`; giữ `last_attempt` (chỉ trong RAM)."""
+        self.finalized = {date.fromisoformat(d) for d in state.get("finalized", [])}
+        self.pending = {date.fromisoformat(d) for d in state.get("pending", [])}
+        self.b2 = {date.fromisoformat(d): Attempts.from_json(a) for d, a in state.get("b2", {}).items()}
+        self.b3 = {w: Attempts.from_json(a) for w, a in state.get("b3", {}).items()}
+
+
+# --- Cấu hình, lệnh, chạy job -------------------------------------------------------------------------
+
+@dataclass
+class Settings:
+    tz: ZoneInfo
+    interval_s: int = 900
+    finalize_after: dtime = dtime(0, 10)
+    timeout_s: int = 1200
+    b2_timeout_s: int = 2400
+    b3_timeout_s: int = 3600
+    lookback: int = 2
+    retries: int = 1
+    retry_delay_s: int = 60
+    max_backoff_s: int = 14400
+    lock_wait_s: int = 7200
+    b2_after: Optional[dtime] = dtime(1, 0)
+    b3_at: Optional[Tuple[int, dtime]] = (0, dtime(2, 0))
+    b3_window_days: int = 14
+    state_dir: pathlib.Path = pathlib.Path("/var/lib/batch")
+    heartbeat: pathlib.Path = pathlib.Path("/tmp/batch-scheduler.heartbeat")
+    env: Mapping[str, str] = field(default_factory=lambda: os.environ)
+
+    @property
+    def lock_file(self) -> pathlib.Path:
+        return pathlib.Path(self.env.get("BATCH_LOCK_FILE") or self.state_dir / "batch.lock")
+
+    @property
+    def state_file(self) -> pathlib.Path:
+        return pathlib.Path(self.env.get("BATCH_STATE_FILE") or self.state_dir / "state.json")
+
+    @property
+    def status_file(self) -> pathlib.Path:
+        return pathlib.Path(self.env.get("STATUS_FILE") or self.state_dir / "status.json")
+
+    @property
+    def history_file(self) -> pathlib.Path:
+        return pathlib.Path(self.env.get("BATCH_HISTORY_FILE") or self.state_dir / "history.jsonl")
+
+    @classmethod
+    def from_env(cls, tz: ZoneInfo, env: Mapping[str, str] = os.environ) -> "Settings":
+        b2_after = env.get("B2_RUN_AFTER", "01:00").strip()
+        return cls(tz=tz, interval_s=int(env.get("DAILY_STATS_INTERVAL_S", "900")),
+                   finalize_after=dtime.fromisoformat(env.get("DAILY_STATS_FINALIZE_AFTER", "00:10")),
+                   timeout_s=int(env.get("DAILY_STATS_TIMEOUT_S", "1200")),
+                   b2_timeout_s=int(env.get("B2_TIMEOUT_S", "2400")),
+                   b3_timeout_s=int(env.get("B3_TIMEOUT_S", "3600")),
+                   lookback=int(env.get("B0_LOOKBACK_DAYS", "2")),
+                   retries=int(env.get("BATCH_RETRIES", "1")),
+                   retry_delay_s=int(env.get("BATCH_RETRY_DELAY_S", "60")),
+                   max_backoff_s=int(env.get("BATCH_MAX_BACKOFF_S", "14400")),
+                   lock_wait_s=int(env.get("BATCH_LOCK_WAIT_S", "7200")),
+                   b2_after=None if b2_after in ("", "off") else dtime.fromisoformat(b2_after),
+                   b3_at=parse_weekly(env.get("B3_RUN_AT", "mon 02:00")),
+                   b3_window_days=int(env.get("B3_WINDOW_DAYS", "14")),
+                   state_dir=pathlib.Path(env.get("BATCH_STATE_DIR", "/var/lib/batch")),
+                   heartbeat=pathlib.Path(env.get("HEARTBEAT_FILE", "/tmp/batch-scheduler.heartbeat")), env=env)
+
+    def plan(self) -> Plan:
+        return Plan(self.interval_s, self.finalize_after, self.b2_after, self.b3_at, self.max_backoff_s)
+
+
+def submit_command(script: str, args: List[str], env=os.environ, java_options: Optional[str] = None) -> List[str]:
+    cmd = [env.get("SPARK_SUBMIT", "/opt/spark/bin/spark-submit"), "--master", env.get("BATCH_MASTER", "local[2]"),
+           "--driver-memory", env.get("BATCH_DRIVER_MEMORY", "1g")]
+    if java_options:
+        cmd += ["--driver-java-options", java_options]
+    return cmd + [f"{env.get('BATCH_APP_DIR', '/opt/app/batch')}/{script}", *args]
+
+
+def _dates(days: Iterable[date]) -> List[str]:
+    return [arg for day in days for arg in ("--date", day.isoformat())]
+
+
+def b0_command(result_file: pathlib.Path, env=os.environ, days: Sequence[date] = (), force: bool = False) -> List[str]:
+    return submit_command("compact_and_clean.py",
+                          ["--result-file", str(result_file), *_dates(days), *(["--force"] if force else [])], env)
 
 
 def b1_command(days: List[date], env=os.environ) -> List[str]:
-    args = []
-    for day in days:
-        args += ["--date", day.isoformat()]
-    return submit_command("daily_stats.py", args, env)
+    return submit_command("daily_stats.py", _dates(days), env)
 
 
 def b2_command(day: date, env=os.environ) -> List[str]:
     return submit_command("correlation_anomaly.py", ["--date", day.isoformat()], env)
 
 
-def run_job(command: List[str], timeout_s: int, heartbeat: pathlib.Path) -> bool:
-    """Chạy một job, chạm heartbeat mỗi 10 s trong lúc chờ (healthcheck không báo hỏng khi job chạy lâu)."""
-    proc = subprocess.Popen(command)
+def b3_command(last_day: date, window_days: int, result_file: pathlib.Path, env=os.environ) -> List[str]:
+    return submit_command("train_soil_moisture.py", ["--to", last_day.isoformat(), "--days", str(window_days),
+                                                     "--result-file", str(result_file)], env, B3_JAVA_OPTIONS)
+
+
+def run_job(command: List[str], timeout_s: int, heartbeat: pathlib.Path,
+            lock_fd: Optional[int] = None) -> Optional[int]:
+    """Chạy một job (job con giữ chung khóa qua `pass_fds`), chạm heartbeat mỗi 10 s. Trả mã thoát, None nếu quá
+    `timeout_s` (đã dừng job)."""
+    proc = subprocess.Popen(command, pass_fds=(lock_fd,) if lock_fd is not None else ())
     deadline = time.monotonic() + timeout_s
     while True:
         try:
-            return proc.wait(timeout=10) == 0
+            return proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             heartbeat.touch()
             if time.monotonic() > deadline:
                 proc.kill()
                 proc.wait()
                 log.error("Job quá %d s, đã dừng: %s", timeout_s, " ".join(command))
-                return False
+                return None
 
 
-def main() -> int:
+class Runner:
+    """Chạy job với retry trong chu kỳ, ghi lịch sử. `run_fn` thay được trong test."""
+
+    def __init__(self, settings: Settings, lock: Optional[BatchLock], by: str,
+                 run_fn: Callable[..., Optional[int]] = run_job, sleep: Callable[[float], None] = time.sleep):
+        self.s, self.lock, self.by, self.run_fn, self.sleep = settings, lock, by, run_fn, sleep
+
+    def run(self, name: str, command: List[str], timeout_s: int, ok_codes: Sequence[int] = (0,),
+            **extra) -> Dict[str, object]:
+        """`ok_codes`: mã thoát coi là đã chạy xong (B3 thêm mã "chưa đủ dữ liệu"); mã khác được thử lại."""
+        started = time.monotonic()
+        attempts, code = 0, None
+        while True:
+            attempts += 1
+            code = self.run_fn(command, timeout_s, self.s.heartbeat, self.lock.fd if self.lock else None)
+            if code in ok_codes or code is None or attempts > self.s.retries:
+                break
+            log.warning("%s lỗi (mã %s), thử lại sau %d s (lần %d/%d)", name, code, self.s.retry_delay_s,
+                        attempts + 1, self.s.retries + 1)
+            waited = 0.0
+            while waited < self.s.retry_delay_s:
+                self.s.heartbeat.touch()
+                step = min(10.0, self.s.retry_delay_s - waited)
+                self.sleep(step)
+                waited += step
+        result = {"ok": code in ok_codes, "returncode": code, "timed_out": code is None, "attempts": attempts,
+                  "duration_s": round(time.monotonic() - started, 1)}
+        append_history(self.s.history_file, {"job": name, "by": self.by, **extra, **result,
+                                             "finished_at": datetime.now(self.s.tz).isoformat(timespec="seconds")})
+        (log.info if result["ok"] else log.error)("%s %s: %s sau %.0f s, %d lần chạy", name, extra or "",
+                                                   "xong" if result["ok"] else "LỖI", result["duration_s"], attempts)
+        return result
+
+
+def append_history(path: pathlib.Path, entry: Mapping) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if len(lines) > 2 * HISTORY_KEEP:
+        write_atomic(path, "\n".join(lines[-HISTORY_KEEP:]) + "\n")
+
+
+def write_atomic(path: pathlib.Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_json(path: pathlib.Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def read_result(path: pathlib.Path) -> dict:
+    """File kết quả JSON của job (B0 `changed`, B3 `status`); thiếu hay hỏng thì {}."""
+    return read_json(path)
+
+
+# --- Chu kỳ của scheduler -----------------------------------------------------------------------------
+
+def cycle(plan: Plan, s: Settings, runner: Runner, now_fn: Callable[[], datetime]) -> Dict[str, object]:
+    """Một chu kỳ B0 → B1 → B2 → B3 (đã giữ khóa, trạng thái vừa đọc lại). Cập nhật `plan`, trả status."""
+    now = now_fn()
+    due = plan.due(now)
+    status: Dict[str, object] = {"started_at": now.isoformat(timespec="seconds"), "due": [d.isoformat() for d in due]}
+    b0_file = s.state_dir / "b0-result.json"
+    b0_file.unlink(missing_ok=True)
+    b0 = runner.run("b0", b0_command(b0_file, s.env), s.timeout_s, lookback_days=s.lookback)
+    changed = read_result(b0_file).get("changed", []) if b0["ok"] else []
+    status["b0"] = {**b0, "changed": changed}
+
+    if due:
+        b1_ok = False
+        if b0["ok"]:
+            days = plan.b1_days(due, local_days_touching(changed, s.tz, now_fn().date(), s.lookback))
+            b1 = runner.run("b1", b1_command(days, s.env), s.timeout_s, days=[d.isoformat() for d in days])
+            b1_ok = bool(b1["ok"])
+            plan.b1_done(b1_ok)
+            status["b1"] = {**b1, "days": [d.isoformat() for d in days]}
+        else:
+            status["b1"] = {"ok": False, "skipped": "b0 lỗi"}
+        for day in due:
+            plan.record(day, now_fn(), b1_ok)
+
+    b2_day = plan.b2_due(now_fn())
+    if b2_day is not None:
+        if b0["ok"]:
+            b2 = runner.run("b2", b2_command(b2_day, s.env), s.b2_timeout_s, day=b2_day.isoformat())
+            plan.b2_record(b2_day, now_fn(), bool(b2["ok"]))
+            status["b2"] = {**b2, "day": b2_day.isoformat()}
+        else:
+            plan.b2_record(b2_day, now_fn(), False, "bỏ qua: b0 lỗi")
+            status["b2"] = {"ok": False, "day": b2_day.isoformat(), "skipped": "b0 lỗi"}
+
+    week = plan.b3_due(now_fn())
+    if week is not None:
+        last_day = now_fn().date() - timedelta(days=1)
+        if b0["ok"]:
+            b3_file = s.state_dir / "b3-result.json"
+            b3_file.unlink(missing_ok=True)
+            b3 = runner.run("b3", b3_command(last_day, s.b3_window_days, b3_file, s.env), s.b3_timeout_s,
+                            ok_codes=(0, EXIT_INSUFFICIENT_DATA), week=week, to=last_day.isoformat())
+            result = read_result(b3_file) if b3["ok"] else {}
+            outcome = result.get("status") if result.get("status") in ("ok", B3_SKIPPED) else "failed"
+            (log.info if outcome != "failed" else log.error)("B3 tuần %s: %s %s", week, outcome, result)
+            plan.b3_record(week, now_fn(), outcome)
+            status["b3"] = {**b3, "week": week, "status": outcome, "result": result}
+        else:
+            plan.b3_record(week, now_fn(), "failed")
+            status["b3"] = {"ok": False, "week": week, "skipped": "b0 lỗi"}
+    status["finished_at"] = now_fn().isoformat(timespec="seconds")
+    return status
+
+
+def owner(job: str, **extra) -> Dict[str, object]:
+    return {"job": job, **extra}
+
+
+def serve(s: Settings) -> int:
+    lock = BatchLock(str(s.lock_file))
+    plan = s.plan()
+    now_fn = lambda: datetime.now(s.tz)  # noqa: E731
+    log.info("B0 → B1 → B2 → B3: B1 hôm nay mỗi %d s, chốt hôm qua sau %s; B2 hôm qua sau %s (sau khi B1 chốt); B3 %s; "
+             "retry %d lần cách %d s, backoff tối đa %d s; khóa %s (%s)", s.interval_s, s.finalize_after,
+             s.b2_after or "tắt", s.env.get("B3_RUN_AT", "mon 02:00") if s.b3_at else "tắt", s.retries,
+             s.retry_delay_s, s.max_backoff_s, s.lock_file, s.tz.key)
+    waiting_for = None
+    while True:
+        s.heartbeat.touch()
+        plan.load_state(read_json(s.state_file))
+        now = now_fn()
+        if plan.due(now) or plan.b2_due(now) or plan.b3_due(now):
+            if not lock.acquire(owner("scheduler")):
+                holder = lock.holder()
+                if holder != waiting_for:
+                    log.info("Có việc đến hạn nhưng khóa đang bận: %s; thử lại mỗi %d s", holder, TICK_S)
+                    waiting_for = holder
+                write_atomic(s.status_file, json.dumps({"waiting_for_lock": holder,
+                                                         "since": now.isoformat(timespec="seconds")}))
+            else:
+                waiting_for = None
+                try:
+                    plan.load_state(read_json(s.state_file))   # lần chạy tay có thể vừa xong
+                    status = cycle(plan, s, Runner(s, lock, "scheduler"), now_fn)
+                    write_atomic(s.state_file, json.dumps(plan.to_state(), indent=1))
+                    write_atomic(s.status_file, json.dumps(status, default=str))
+                finally:
+                    lock.release()
+                s.heartbeat.touch()
+        time.sleep(TICK_S)
+
+
+# --- CLI chạy tay ------------------------------------------------------------------------------------
+
+def acquire_or_report(lock: BatchLock, job: str, wait_s: int, **extra) -> bool:
+    last_log = [0.0]
+
+    def on_wait(holder):
+        if time.monotonic() - last_log[0] >= 60:
+            log.info("Đang chờ khóa batch (%s), giữ bởi: %s", lock.path, holder)
+            last_log[0] = time.monotonic()
+
+    if lock.acquire(owner(job, **extra), wait_s=wait_s, on_wait=on_wait):
+        return True
+    log.error("Không lấy được khóa batch sau %d s; đang giữ bởi: %s", wait_s, lock.holder())
+    return False
+
+
+def run_locked(s: Settings, name: str, command: List[str], wait_s: int) -> int:
+    """`run`: một lệnh bất kỳ dưới khóa; mã thoát của lệnh. Không retry (người chạy tay tự quyết)."""
+    lock = BatchLock(str(s.lock_file))
+    if not acquire_or_report(lock, name, wait_s, command=" ".join(command)[:300]):
+        return EXIT_LOCK_BUSY
+    try:
+        started = time.monotonic()
+        proc = subprocess.Popen(command, pass_fds=(lock.fd,))
+        code = proc.wait()
+        append_history(s.history_file, {"job": name, "by": "manual", "command": " ".join(command)[:300],
+                                        "ok": code == 0, "returncode": code, "attempts": 1,
+                                        "duration_s": round(time.monotonic() - started, 1),
+                                        "finished_at": datetime.now(s.tz).isoformat(timespec="seconds")})
+        return code
+    finally:
+        lock.release()
+
+
+def run_day(s: Settings, day: date, jobs: Sequence[str], force: bool, wait_s: int,
+            run_fn: Callable[..., Optional[int]] = run_job, now_fn: Optional[Callable[[], datetime]] = None) -> int:
+    """`run-day`: chạy lại một ngày địa phương theo DAG B0 (các ngày UTC của nó) → B1 → B2, dừng ở job lỗi đầu tiên.
+    Kết quả được ghi vào trạng thái của scheduler (B1 chốt ngày đã qua, B2 xong)."""
+    now_fn = now_fn or (lambda: datetime.now(s.tz))
+    lock = BatchLock(str(s.lock_file))
+    if not acquire_or_report(lock, "run-day", wait_s, day=day.isoformat(), jobs=",".join(jobs)):
+        return EXIT_LOCK_BUSY
+    try:
+        plan = s.plan()
+        plan.load_state(read_json(s.state_file))
+        runner = Runner(s, lock, "run-day", run_fn)
+        utc = utc_dates_of(day, s.tz)
+        for job in ("b0", "b1", "b2"):
+            if job not in jobs:
+                continue
+            if job == "b0":
+                r = runner.run("b0", b0_command(s.state_dir / "b0-result.json", s.env, utc, force), s.timeout_s,
+                               days=[d.isoformat() for d in utc], force=force)
+            elif job == "b1":
+                r = runner.run("b1", b1_command([day], s.env), s.timeout_s, days=[day.isoformat()])
+                if r["ok"] and day < now_fn().date():
+                    plan.finalized.add(day)
+                    plan.pending.discard(day)
+            else:
+                r = runner.run("b2", b2_command(day, s.env), s.b2_timeout_s, day=day.isoformat())
+                if day >= now_fn().date() - timedelta(days=7):
+                    plan.b2_record(day, now_fn(), bool(r["ok"]), "ok (run-day)" if r["ok"] else "failed (run-day)")
+            if not r["ok"]:
+                write_atomic(s.state_file, json.dumps(plan.to_state(), indent=1))
+                log.error("run-day %s dừng ở %s", day, job)
+                return 1
+        write_atomic(s.state_file, json.dumps(plan.to_state(), indent=1))
+        log.info("run-day %s xong: %s", day, ", ".join(j for j in ("b0", "b1", "b2") if j in jobs))
+        return 0
+    finally:
+        lock.release()
+
+
+def show_status(s: Settings, history: int = 15) -> Dict[str, object]:
+    lines = s.history_file.read_text(encoding="utf-8").splitlines() if s.history_file.exists() else []
+    return {"lock": {"file": str(s.lock_file), "holder": BatchLock(str(s.lock_file)).holder()},
+            "state": read_json(s.state_file), "last_cycle": read_json(s.status_file),
+            "history": [json.loads(line) for line in lines[-history:]]}
+
+
+def main(argv: Optional[Iterable[str]] = None) -> int:
+    from batch.daily_stats import parse_day
     from common.catalog import load_catalog
 
+    parser = argparse.ArgumentParser(description="Lịch batch B0 → B1 → B2 (ngày), B3 (tuần), có khóa và retry")
+    sub = parser.add_subparsers(dest="cmd")
+    p_day = sub.add_parser("run-day", help="chạy lại một ngày địa phương: B0 → B1 → B2")
+    p_day.add_argument("day", help="YYYY-MM-DD, today hoặc yesterday")
+    p_day.add_argument("--force", action="store_true", help="B0 ghi lại cả ngày UTC có bronze không đổi")
+    p_day.add_argument("--jobs", default="b0,b1,b2", help="tập con của b0,b1,b2 (mặc định cả ba)")
+    p_day.add_argument("--wait", type=int, help="giây chờ khóa (mặc định BATCH_LOCK_WAIT_S)")
+    p_run = sub.add_parser("run", help="chạy một lệnh dưới khóa batch")
+    p_run.add_argument("--name", default="manual")
+    p_run.add_argument("--wait", type=int, help="giây chờ khóa (mặc định BATCH_LOCK_WAIT_S)")
+    p_run.add_argument("command", nargs=argparse.REMAINDER)
+    sub.add_parser("status", help="khóa, trạng thái, chu kỳ cuối, lịch sử job")
+    args = parser.parse_args(list(argv) if argv is not None else None)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    tz = ZoneInfo(load_catalog()["topology"]["timezone"])
-    interval_s = int(os.environ.get("DAILY_STATS_INTERVAL_S", "900"))
-    finalize_after = dtime.fromisoformat(os.environ.get("DAILY_STATS_FINALIZE_AFTER", "00:10"))
-    timeout_s = int(os.environ.get("DAILY_STATS_TIMEOUT_S", "1200"))
-    heartbeat = pathlib.Path(os.environ.get("HEARTBEAT_FILE", "/tmp/batch-scheduler.heartbeat"))
-    status_file = pathlib.Path(os.environ.get("STATUS_FILE", "/tmp/batch-scheduler.status.json"))
-    lookback = int(os.environ.get("B0_LOOKBACK_DAYS", "2"))
-    b0_result = pathlib.Path(os.environ.get("B0_RESULT_FILE", "/tmp/b0-result.json"))
-    b2_after = os.environ.get("B2_RUN_AFTER", "01:00").strip()
-    b2_timeout_s = int(os.environ.get("B2_TIMEOUT_S", "2400"))
-    plan = Plan(interval_s, finalize_after, None if b2_after in ("", "off") else dtime.fromisoformat(b2_after))
-    log.info("B0 → B1 → B2: B1 hôm nay mỗi %d s, chốt hôm qua sau %s; B2 hôm qua sau %s (%s); B0 xét lại %d ngày UTC "
-             "gần nhất", interval_s, finalize_after, plan.b2_after or "tắt", tz.key, lookback)
 
-    while True:
-        heartbeat.touch()
-        now = datetime.now(tz)
-        due = plan.due(now)
-        b2_day = plan.b2_due(now)
-        if due or b2_day:
-            status = {"due": [d.isoformat() for d in due], "b2_due": b2_day.isoformat() if b2_day else None}
-            started = time.monotonic()
-            b0_result.unlink(missing_ok=True)
-            b0_ok = run_job(submit_command("compact_and_clean.py", ["--result-file", str(b0_result)]), timeout_s,
-                            heartbeat)
-            changed = json.loads(b0_result.read_text(encoding="utf-8"))["changed"] if b0_ok else []
-            status["b0"] = {"ok": b0_ok, "changed": changed, "duration_s": round(time.monotonic() - started, 1)}
-            (log.info if b0_ok else log.error)("B0 %s sau %.0f s, ghi lại %s", "xong" if b0_ok else "LỖI",
-                                                status["b0"]["duration_s"], changed or "không ngày nào")
-            b1_ok = False
-            if b0_ok and due:
-                days = plan.b1_days(due, local_days_touching(changed, tz, datetime.now(tz).date(), lookback))
-                started = time.monotonic()
-                b1_ok = run_job(b1_command(days), timeout_s, heartbeat)
-                plan.b1_done(b1_ok)
-                status["b1"] = {"ok": b1_ok, "days": [d.isoformat() for d in days],
-                                "duration_s": round(time.monotonic() - started, 1)}
-                (log.info if b1_ok else log.error)("B1 %s %s sau %.0f s", status["b1"]["days"],
-                                                    "xong" if b1_ok else "LỖI", status["b1"]["duration_s"])
-            if b2_day is not None:
-                started = time.monotonic()
-                b2_ok = b0_ok and run_job(b2_command(b2_day), b2_timeout_s, heartbeat)
-                plan.b2_record(b2_day, datetime.now(tz), b2_ok)
-                status["b2"] = {"ok": b2_ok, "day": b2_day.isoformat(), "skipped": not b0_ok,
-                                "duration_s": round(time.monotonic() - started, 1)}
-                (log.info if b2_ok else log.error)("B2 %s %s sau %.0f s", b2_day, "xong" if b2_ok else (
-                    "LỖI" if b0_ok else "bỏ qua vì B0 lỗi"), status["b2"]["duration_s"])
-            now = datetime.now(tz)
-            for day in due:
-                plan.record(day, now, b1_ok)
-            status["finished_at"] = now.isoformat(timespec="seconds")
-            status_file.write_text(json.dumps(status), encoding="utf-8")
-            heartbeat.touch()
-        time.sleep(TICK_S)
+    s = Settings.from_env(ZoneInfo(load_catalog()["topology"]["timezone"]))
+    if args.cmd == "run-day":
+        jobs = [j.strip() for j in args.jobs.split(",") if j.strip()]
+        if not jobs or set(jobs) - {"b0", "b1", "b2"}:
+            parser.error("--jobs chỉ gồm b0, b1, b2")
+        day = parse_day(args.day, datetime.now(s.tz).date())
+        return run_day(s, day, jobs, args.force, s.lock_wait_s if args.wait is None else args.wait)
+    if args.cmd == "run":
+        command = args.command[1:] if args.command[:1] == ["--"] else args.command
+        if not command:
+            parser.error("cần lệnh sau --")
+        return run_locked(s, args.name, command, s.lock_wait_s if args.wait is None else args.wait)
+    if args.cmd == "status":
+        print(json.dumps(show_status(s), ensure_ascii=False, indent=1, default=str))
+        return 0
+    return serve(s)
 
 
 if __name__ == "__main__":

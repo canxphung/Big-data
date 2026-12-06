@@ -192,7 +192,11 @@ class ForecastSparkTest(unittest.TestCase):
              .write.partitionBy("date", "greenhouse_id").parquet(f"{uri}/silver/sensor_readings"))
             grids = {"linear_regression": ({"regParam": 0.0}, {"regParam": 0.1}),
                      "random_forest": ({"numTrees": 5, "maxDepth": 4},), "gbt": ({"maxIter": 10, "maxDepth": 3},)}
-            cfg = B3Config(lookback_s=3600)
+            cfg = B3Config(lookback_s=3600, min_days_with_data=3)
+            short = train(self.spark, CATALOG, uri, DAYS, B3Config(lookback_s=3600, min_days_with_data=4), "1.5.0",
+                          grids=grids)
+            self.assertEqual((short["status"], len(short["days_with_data"]), short["required"]),
+                             ("insufficient_data", 3, 4))
             report = train(self.spark, CATALOG, uri, DAYS, cfg, "1.5.0", grids=grids,
                            computed_at=datetime(2026, 12, 7, tzinfo=timezone.utc))
             self.assertEqual({k: v["days"] for k, v in report["split"].items()},
