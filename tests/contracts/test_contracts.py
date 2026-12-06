@@ -97,6 +97,18 @@ class EnvelopeAndPumpFixtureTest(unittest.TestCase):
         fixtures = json.loads((ROOT / 'fixtures' / 'raw_envelopes.json').read_text(encoding='utf-8'))
         self._check('raw_envelope.v1.schema.json', fixtures, 'envelope')
 
+    def test_ground_truth_fixtures(self):
+        fixtures = json.loads((ROOT / 'fixtures' / 'ground_truth.json').read_text(encoding='utf-8'))
+        self._check('ground_truth.v1.schema.json', fixtures, 'event')
+        schema = json.loads((ROOT / 'schemas' / 'ground_truth.v1.schema.json').read_text(encoding='utf-8'))
+        # Tên luật trong expected phải là rule của alert.v1 (trừ các tầng không phải cảnh báo).
+        alert_rules = set(json.loads((ROOT / 'schemas' / 'alert.v1.schema.json').read_text(encoding='utf-8'))
+                          ['properties']['rule']['enum'])
+        layers = {'zscore', 'dedup', 'late_within_watermark', 'late_beyond_watermark'}
+        for item in schema['properties']['expected']['items']['enum']:
+            if not item.startswith('invalid:') and item not in layers:
+                self.assertIn(item, alert_rules)
+
     def test_alert_schema_is_valid(self):
         try:
             import jsonschema

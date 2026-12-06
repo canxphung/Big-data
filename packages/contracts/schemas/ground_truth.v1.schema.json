@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ground_truth.v1",
+  "title": "Ground truth v1 (lỗi do simulator chèn, ADR-0008)",
+  "description": "Simulator gửi trên MQTT sim/ground_truth, bridge chuyển vào Kafka iot.sim.ground_truth. Lỗi theo bản ghi có phase=instant; lỗi kéo dài có một bản start và một bản end cùng fault_id. Dùng làm nhãn đúng để đo cảnh báo và phát hiện bất thường; không dùng cho điều khiển.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run_id", "boot_id", "fault_id", "fault", "phase", "trigger", "greenhouse_id", "zone_id",
+               "sensor_type", "device_ids", "message_ids", "start", "end", "expected", "details", "emitted_at"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "run_id": {"type": "string", "minLength": 1, "description": "SIM_RUN_ID, mặc định boot_id của simulator"},
+    "boot_id": {"type": "string", "minLength": 1},
+    "fault_id": {"type": "string", "minLength": 1, "description": "Giống nhau giữa start và end của một lỗi kéo dài"},
+    "fault": {"enum": ["spike", "duplicate", "late", "malformed", "stuck", "dropout", "pump_fault", "leak"]},
+    "phase": {"enum": ["instant", "start", "end"]},
+    "trigger": {"enum": ["random", "command"]},
+    "greenhouse_id": {"type": "string", "pattern": "^gh[0-9]{2}$"},
+    "zone_id": {"type": ["string", "null"], "description": "null: node bồn nước của nhà kính (scope greenhouse)"},
+    "sensor_type": {"type": ["string", "null"], "description": "null: lỗi của cả node (dropout) hoặc của bơm"},
+    "device_ids": {"type": "array", "items": {"type": "string"}, "description": "Thiết bị bị ảnh hưởng"},
+    "message_ids": {
+      "type": "array", "items": {"type": "string"}, "maxItems": 500,
+      "description": "Bản tin bị tác động: instant thì một bản; stuck (end) là các bản bị đóng băng; dropout, bơm, start thì rỗng. JSON hỏng vẫn chứa message_id này trong payload gốc."
+    },
+    "start": {"type": "string", "pattern": "Z$"},
+    "end": {"type": ["string", "null"], "pattern": "Z$", "description": "null ở phase start; instant thì bằng start (event_time của bản tin)"},
+    "expected": {
+      "type": "array",
+      "items": {"enum": ["out_of_range", "stuck_sensor", "device_silent", "pump_no_flow", "leak", "zscore", "dedup",
+                         "late_within_watermark", "late_beyond_watermark", "invalid:out_of_range", "invalid:invalid_json",
+                         "invalid:invalid_schema", "invalid:unit_mismatch"]},
+      "description": "Luật Q4 (tên rule) hoặc tầng pipeline nên nhận ra lỗi. Rỗng: lỗi quá ngắn để luật phát hiện (ví dụ dropout ngắn hơn stale_after_s)."
+    },
+    "details": {"type": "object", "description": "Theo loại lỗi: true_value/sent_value/delta/extreme (spike), delay_s (duplicate, late), variant (malformed), value/samples (stuck), duration_s/silent_expected/suppressed (dropout), pump_on_at_start/pump_forced/leak_lpm (bơm)"},
+    "emitted_at": {"type": "string", "pattern": "Z$"}
+  },
+  "allOf": [
+    {"if": {"properties": {"phase": {"const": "start"}}}, "then": {"properties": {"end": {"const": null}}}},
+    {"if": {"properties": {"phase": {"const": "instant"}}},
+     "then": {"properties": {"fault": {"enum": ["spike", "duplicate", "late", "malformed"]}, "end": {"type": "string"}}}},
+    {"if": {"properties": {"phase": {"enum": ["start", "end"]}}},
+     "then": {"properties": {"fault": {"enum": ["stuck", "dropout", "pump_fault", "leak"]}}}}
+  ]
+}

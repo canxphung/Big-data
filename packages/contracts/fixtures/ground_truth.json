@@ -1,0 +1,300 @@
+[
+ {
+  "id": "spike_instant",
+  "expect": "valid",
+  "event": {
+   "schema_version": 1,
+   "run_id": "run-demo",
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "random",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-1",
+   "fault": "spike",
+   "phase": "instant",
+   "zone_id": "z1",
+   "sensor_type": "temperature",
+   "device_ids": [
+    "gh01-z1-temperature"
+   ],
+   "message_ids": [
+    "m-1"
+   ],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": "2026-12-06T09:00:00.000Z",
+   "expected": [
+    "zscore"
+   ],
+   "details": {
+    "true_value": 25.1,
+    "sent_value": 30.1,
+    "delta": 5.0,
+    "extreme": false
+   }
+  }
+ },
+ {
+  "id": "dropout_start_greenhouse_node",
+  "expect": "valid",
+  "note": "zone_id null: node bồn nước",
+  "event": {
+   "schema_version": 1,
+   "run_id": "run-demo",
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "random",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-2",
+   "fault": "dropout",
+   "phase": "start",
+   "zone_id": null,
+   "sensor_type": null,
+   "device_ids": [
+    "gh01-water_level"
+   ],
+   "message_ids": [],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": null,
+   "expected": [
+    "device_silent"
+   ],
+   "details": {
+    "duration_s": 180.0,
+    "silent_expected": [
+     "gh01-water_level"
+    ]
+   }
+  }
+ },
+ {
+  "id": "stuck_end_by_command",
+  "expect": "valid",
+  "event": {
+   "schema_version": 1,
+   "run_id": "run-demo",
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "command",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-3",
+   "fault": "stuck",
+   "phase": "end",
+   "zone_id": "z2",
+   "sensor_type": "humidity",
+   "device_ids": [
+    "gh01-z2-humidity"
+   ],
+   "message_ids": [
+    "m-10",
+    "m-11"
+   ],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": "2026-12-06T09:10:00.000Z",
+   "expected": [
+    "stuck_sensor"
+   ],
+   "details": {
+    "duration_s": 600.0,
+    "value": 61.5,
+    "samples": 120
+   }
+  }
+ },
+ {
+  "id": "malformed_truncated",
+  "expect": "valid",
+  "event": {
+   "schema_version": 1,
+   "run_id": "run-demo",
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "random",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-4",
+   "fault": "malformed",
+   "phase": "instant",
+   "zone_id": "z3",
+   "sensor_type": "co2",
+   "device_ids": [
+    "gh01-z3-co2"
+   ],
+   "message_ids": [
+    "m-20"
+   ],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": "2026-12-06T09:00:00.000Z",
+   "expected": [
+    "invalid:invalid_json"
+   ],
+   "details": {
+    "variant": "truncated"
+   }
+  }
+ },
+ {
+  "id": "instant_episode_fault",
+  "expect": "invalid",
+  "note": "dropout không có phase instant",
+  "event": {
+   "schema_version": 1,
+   "run_id": "run-demo",
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "random",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-2",
+   "fault": "dropout",
+   "phase": "instant",
+   "zone_id": null,
+   "sensor_type": null,
+   "device_ids": [
+    "gh01-water_level"
+   ],
+   "message_ids": [],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": "2026-12-06T09:00:00.000Z",
+   "expected": [
+    "device_silent"
+   ],
+   "details": {
+    "duration_s": 180.0,
+    "silent_expected": [
+     "gh01-water_level"
+    ]
+   }
+  }
+ },
+ {
+  "id": "start_with_end",
+  "expect": "invalid",
+  "event": {
+   "schema_version": 1,
+   "run_id": "run-demo",
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "random",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-2",
+   "fault": "dropout",
+   "phase": "start",
+   "zone_id": null,
+   "sensor_type": null,
+   "device_ids": [
+    "gh01-water_level"
+   ],
+   "message_ids": [],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": "2026-12-06T09:03:00.000Z",
+   "expected": [
+    "device_silent"
+   ],
+   "details": {
+    "duration_s": 180.0,
+    "silent_expected": [
+     "gh01-water_level"
+    ]
+   }
+  }
+ },
+ {
+  "id": "unknown_fault",
+  "expect": "invalid",
+  "event": {
+   "schema_version": 1,
+   "run_id": "run-demo",
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "random",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-1",
+   "fault": "flood",
+   "phase": "instant",
+   "zone_id": "z1",
+   "sensor_type": "temperature",
+   "device_ids": [
+    "gh01-z1-temperature"
+   ],
+   "message_ids": [
+    "m-1"
+   ],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": "2026-12-06T09:00:00.000Z",
+   "expected": [
+    "zscore"
+   ],
+   "details": {
+    "true_value": 25.1,
+    "sent_value": 30.1,
+    "delta": 5.0,
+    "extreme": false
+   }
+  }
+ },
+ {
+  "id": "unknown_expected",
+  "expect": "invalid",
+  "event": {
+   "schema_version": 1,
+   "run_id": "run-demo",
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "random",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-1",
+   "fault": "spike",
+   "phase": "instant",
+   "zone_id": "z1",
+   "sensor_type": "temperature",
+   "device_ids": [
+    "gh01-z1-temperature"
+   ],
+   "message_ids": [
+    "m-1"
+   ],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": "2026-12-06T09:00:00.000Z",
+   "expected": [
+    "threshold_maybe"
+   ],
+   "details": {
+    "true_value": 25.1,
+    "sent_value": 30.1,
+    "delta": 5.0,
+    "extreme": false
+   }
+  }
+ },
+ {
+  "id": "missing_run_id",
+  "expect": "invalid",
+  "event": {
+   "schema_version": 1,
+   "boot_id": "boot-1",
+   "greenhouse_id": "gh01",
+   "trigger": "random",
+   "emitted_at": "2026-12-06T09:00:00.000Z",
+   "fault_id": "f-1",
+   "fault": "spike",
+   "phase": "instant",
+   "zone_id": "z1",
+   "sensor_type": "temperature",
+   "device_ids": [
+    "gh01-z1-temperature"
+   ],
+   "message_ids": [
+    "m-1"
+   ],
+   "start": "2026-12-06T09:00:00.000Z",
+   "end": "2026-12-06T09:00:00.000Z",
+   "expected": [
+    "zscore"
+   ],
+   "details": {
+    "true_value": 25.1,
+    "sent_value": 30.1,
+    "delta": 5.0,
+    "extreme": false
+   }
+  }
+ }
+]
