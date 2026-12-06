@@ -1,13 +1,14 @@
-"""B1 — thống kê theo ngày (A06-03, ADR-0005): `iot.sensor_readings` → `iot.sensor_daily_stats`.
+"""B1 — thống kê theo ngày (A06-03, ADR-0005, ADR-0007): silver → `iot.sensor_daily_stats`.
 
-    spark-submit --master 'local[2]' batch/daily_stats.py [--date YYYY-MM-DD|today|yesterday ...]
+    spark-submit --master 'local[2]' batch/daily_stats.py [--date YYYY-MM-DD|today|yesterday ...] [--source silver|cassandra]
 
 Không có `--date`: hôm nay. `day` là ngày theo giờ địa phương `topology.timezone` của catalog. Với mỗi ngày:
 
-1. Đọc đúng các partition `(greenhouse, zone, sensor, day UTC)` phủ ngày địa phương (2 ngày UTC với UTC+7), lọc
-   event_time trong [00:00, 24:00) giờ địa phương. Bộ lọc IN trên đủ cột partition key được connector đẩy xuống
-   Cassandra, không quét cả bảng.
-2. Mỗi `message_id` đếm một lần (khóa Q2 đã có message_id; lọc thêm để completeness không tăng vì bản trùng).
+1. Đọc các ngày UTC phủ ngày địa phương (2 ngày với UTC+7), lọc event_time trong [00:00, 24:00) giờ địa phương.
+   Nguồn mặc định là silver (B0, `date`/`greenhouse_id` là partition nên chỉ đọc đúng thư mục, giữ vĩnh viễn).
+   `--source cassandra` đọc `iot.sensor_readings` (TTL 30 ngày; bộ lọc IN đủ partition key được đẩy xuống Cassandra),
+   dùng để đối chiếu hai nguồn.
+2. Mỗi `message_id` đếm một lần (silver đã loại trùng; lọc thêm để completeness không tăng vì bản trùng).
 3. Mỗi (nhà kính, zone, cảm biến) của topology: count, avg/min/max/stddev, p95 (`percentile_approx`), tỷ lệ status
    normal trên số bản có status đánh giá được, completeness = min(count / expected_count, 1) với
    expected_count = floor(số giây đã tính / period_s của catalog). Ngày đang chạy: số giây tính tới lúc chạy
@@ -16,7 +17,7 @@ Không có `--date`: hôm nay. `day` là ngày theo giờ địa phương `topol
 4. Upsert theo khóa `((greenhouse_id, sensor_type), day, zone_id)`: chạy lại cùng ngày cho cùng kết quả nếu raw không
    đổi, không cộng dồn.
 
-Nguồn là bảng raw của serving layer (TTL 30 ngày), dataset "live"; khi có bronze (Q1/HDFS) B1 chuyển sang đọc bronze.
+Dataset "live". B1 chỉ đọc silver đã có; scheduler chạy B0 trước B1 (`batch/scheduler.py`).
 """
 import argparse
 import logging
@@ -111,6 +112,16 @@ def read_readings(spark, keyspace: str, keys: Sequence[Tuple[str, str, str, int]
             .select("greenhouse_id", "zone_id", "sensor_type", "event_time", "message_id", "value", "status"))
 
 
+def read_silver(spark, path: str, keys: Sequence[Tuple[str, str, str, int]], start: datetime, end: datetime):
+    from pyspark.sql import functions as F
+
+    ghs = sorted({k[0] for k in keys})
+    return (spark.read.parquet(path)
+            .filter(F.col("date").isin(utc_days(start, end)) & F.col("greenhouse_id").isin(ghs)
+                    & (F.col("event_time") >= F.lit(start)) & (F.col("event_time") < F.lit(end)))
+            .select("greenhouse_id", "zone_id", "sensor_type", "event_time", "message_id", "value", "status"))
+
+
 def daily_stats(readings, keys_df, day: date, start: datetime, end: datetime, covered_s: int, is_partial: bool,
                 computed_at: datetime):
     """`readings`: greenhouse_id, zone_id, sensor_type, event_time (timestamp), message_id, value, status.
@@ -143,7 +154,8 @@ def daily_stats(readings, keys_df, day: date, start: datetime, end: datetime, co
         F.lit(is_partial).alias("is_partial"), F.lit(computed_at).cast("timestamp").alias("computed_at"))
 
 
-def run_day(spark, catalog: dict, day: date, keyspace: str, computed_at: Optional[datetime] = None) -> Dict[str, object]:
+def run_day(spark, catalog: dict, day: date, keyspace: str, computed_at: Optional[datetime] = None,
+            source: str = "silver", silver: Optional[str] = None) -> Dict[str, object]:
     from pyspark.sql import functions as F
 
     tz = catalog["topology"]["timezone"]
@@ -152,8 +164,9 @@ def run_day(spark, catalog: dict, day: date, keyspace: str, computed_at: Optiona
     start, end = day_window(day, tz)
     keys = topology_keys(catalog)
     keys_df = spark.createDataFrame(keys, "greenhouse_id string, zone_id string, sensor_type string, period_s int")
-    stats = daily_stats(read_readings(spark, keyspace, keys, start, end), keys_df, day, start, end, covered_s,
-                        is_partial, computed_at).persist()
+    readings = (read_silver(spark, silver, keys, start, end) if source == "silver"
+                else read_readings(spark, keyspace, keys, start, end))
+    stats = daily_stats(readings, keys_df, day, start, end, covered_s, is_partial, computed_at).persist()
     try:
         summary = stats.agg(F.count(F.lit(1)).alias("rows"), F.sum("count").alias("readings"),
                             F.sum("expected_count").alias("expected"),
@@ -163,7 +176,7 @@ def run_day(spark, catalog: dict, day: date, keyspace: str, computed_at: Optiona
              .options(keyspace=keyspace, table=STATS_TABLE).mode("append").save())
     finally:
         stats.unpersist()
-    summary.update(day=day.isoformat(), is_partial=is_partial, covered_s=covered_s)
+    summary.update(day=day.isoformat(), is_partial=is_partial, covered_s=covered_s, source=source)
     return summary
 
 
@@ -172,11 +185,14 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     from pyspark.sql import SparkSession
 
+    from common import lake
     from common.catalog import load_catalog
 
     parser = argparse.ArgumentParser(description="B1 daily stats → iot.sensor_daily_stats")
     parser.add_argument("--date", action="append", default=[],
                         help="YYYY-MM-DD, today hoặc yesterday (giờ địa phương); lặp lại được. Mặc định: today")
+    parser.add_argument("--source", choices=("silver", "cassandra"), default=os.environ.get("DAILY_STATS_SOURCE", "silver"),
+                        help="silver (mặc định, B0) hoặc cassandra (iot.sensor_readings, để đối chiếu)")
     args = parser.parse_args(list(argv) if argv is not None else None)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -195,10 +211,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     try:
         for day in days:
             started = time.monotonic()
-            s = run_day(spark, catalog, day, keyspace)
+            s = run_day(spark, catalog, day, keyspace, source=args.source, silver=lake.silver_path(lake.lake_uri()))
             completeness = (s["readings"] or 0) / s["expected"] if s["expected"] else 0
-            log.info("B1 %s (%s, %d s đã tính): %d dòng → %s.%s, %d nhà kính, %s bản / %s kỳ vọng (%.1f%%), %.1f s",
-                     s["day"], "tạm" if s["is_partial"] else "chốt", s["covered_s"], s["rows"], keyspace, STATS_TABLE,
+            log.info("B1 %s (%s, %d s đã tính, nguồn %s): %d dòng → %s.%s, %d nhà kính, %s bản / %s kỳ vọng (%.1f%%), "
+                     "%.1f s", s["day"], "tạm" if s["is_partial"] else "chốt", s["covered_s"], s["source"], s["rows"],
+                     keyspace, STATS_TABLE,
                      s["greenhouses"], s["readings"] or 0, s["expected"] or 0, 100 * completeness,
                      time.monotonic() - started)
     finally:

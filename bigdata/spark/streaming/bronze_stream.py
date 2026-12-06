@@ -29,11 +29,11 @@ if __package__ in (None, ""):  # chạy bằng spark-submit đường dẫn file
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from common.catalog import catalog_path, load_catalog  # noqa: E402
+from common.lake import DEFAULT_LAKE_URI  # noqa: E402
 
 log = logging.getLogger("bronze_stream")
 
 QUERY_NAME = "q1_bronze"
-DEFAULT_LAKE_URI = "hdfs://namenode:8020/iot"
 
 
 @dataclass(frozen=True)

@@ -20,7 +20,7 @@ RUN pip3 install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements
 
 # Checkpoint nằm trên volume; tạo sẵn với chủ là spark để volume mới mang đúng quyền.
 RUN mkdir -p /checkpoints /opt/app/contracts && chown spark:spark /checkpoints
-COPY --from=contracts sensor_catalog.json /opt/app/contracts/sensor_catalog.json
+COPY --from=contracts sensor_catalog.json lake.json /opt/app/contracts/
 COPY --from=app common /opt/app/common
 COPY --from=app streaming /opt/app/streaming
 COPY --from=app batch /opt/app/batch
