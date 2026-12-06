@@ -8,7 +8,7 @@ PIPELINE ?= 0
 SERVER ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze verify-archive backfill backfill-b2 b3
+.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status
 
 help:
 	@echo "Available commands:"
@@ -29,6 +29,9 @@ help:
 	@echo "  make batch JOB=daily DATE=YYYY-MM-DD - Chạy lại B1 daily stats cho một ngày địa phương (cần stack pipeline)"
 	@echo "  make batch JOB=compact DATE=YYYY-MM-DD [FORCE=1] - Chạy lại B0 bronze → silver cho một ngày UTC"
 	@echo "  make batch JOB=anomaly DATE=YYYY-MM-DD - Chạy lại B2 feature/tương quan/bất thường + đánh giá cho một ngày địa phương"
+	@echo "  make rerun-day DATE=YYYY-MM-DD [FORCE=1 JOBS=b0,b1,b2] - Chạy lại một ngày địa phương theo DAG B0 → B1 → B2"
+	@echo "  make batch-status    - Khóa batch, trạng thái scheduler, chu kỳ cuối, lịch sử job"
+	@echo "                         (mọi job batch chạy tay đi qua khóa chung với scheduler, ADR-0013)"
 	@echo "  make verify-bronze LAST=50000 - Đối chiếu Q1 bronze với Kafka theo offset, đo file/byte (cần stack pipeline)"
 	@echo "  make verify-archive [RUN_ID=...] - Đối chiếu Q6 (ground truth, lịch sử tưới) với Kafka và nhãn với bronze cảm biến"
 	@echo "  make backfill RUN_ID=bf-1d START=YYYY-MM-DD [DAYS=1 GREENHOUSES= ZONES= SEED=42 FAULTS=on]"
@@ -80,15 +83,26 @@ smoke:
 logs:
 	$(COMPOSE) logs -f --tail=100
 
+# Job batch chạy tay (ADR-0013): container riêng của service spark_batch, cùng volume batch_state với scheduler; lệnh
+# chạy qua `scheduler.py run`, chờ khóa batch nếu scheduler hay job khác đang chạy.
+BATCH_RUN = docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch
+LOCKED = python3 /opt/app/batch/scheduler.py run --name
+SUBMIT = /opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g
 JOB ?= daily
 DATE ?= yesterday
 FORCE ?= 0
 BATCH_SCRIPT = $(if $(filter compact,$(JOB)),compact_and_clean.py,$(if $(filter anomaly,$(JOB)),correlation_anomaly.py,daily_stats.py))
 batch:
 	@case "$(JOB)" in daily|compact|anomaly) ;; *) echo "JOB: daily (B1), compact (B0) hoặc anomaly (B2)"; exit 2;; esac
-	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
-		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/batch/$(BATCH_SCRIPT) --date $(DATE) \
+	$(BATCH_RUN) $(LOCKED) $(JOB) -- $(SUBMIT) /opt/app/batch/$(BATCH_SCRIPT) --date $(DATE) \
 		$(if $(filter 1,$(FORCE)),$(if $(filter compact,$(JOB)),--force))
+
+rerun-day:
+	$(BATCH_RUN) python3 /opt/app/batch/scheduler.py run-day $(DATE) $(if $(filter 1,$(FORCE)),--force) \
+		$(if $(JOBS),--jobs $(JOBS))
+
+batch-status:
+	$(BATCH_RUN) python3 /opt/app/batch/scheduler.py status
 
 LAST ?= 50000
 verify-bronze:
@@ -109,20 +123,18 @@ backfill:
 	docker compose -f compose.yaml --profile backfill run --rm --no-deps backfill --run-id $(RUN_ID) --start $(START) \
 		--days $(DAYS) --seed $(SEED) --faults $(FAULTS) $(if $(GREENHOUSES),--greenhouses $(GREENHOUSES)) \
 		$(if $(ZONES),--zones $(ZONES))
-	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
-		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/batch/backfill_ingest.py --run-id $(RUN_ID)
+	$(BATCH_RUN) $(LOCKED) backfill-ingest -- $(SUBMIT) /opt/app/batch/backfill_ingest.py --run-id $(RUN_ID)
 
 backfill-b2:
 	@test -n "$(RUN_ID)" || { echo "cần RUN_ID=..."; exit 2; }
-	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
-		python3 /opt/app/batch/correlation_anomaly.py --backfill $(RUN_ID)
+	$(BATCH_RUN) $(LOCKED) backfill-b2 -- python3 /opt/app/batch/correlation_anomaly.py --backfill $(RUN_ID)
 
-# B3 (ADR-0012): chạy tay hoặc hằng tuần; lượt backfill (mọi ngày của lượt) hoặc WINDOW ngày silver realtime tới TO.
-# SerialGC: cấu trúc của G1 tốn thêm ~117 MB ngoài heap, đủ đẩy RAM đỉnh của RF sâu 12 sát giới hạn 2 GB.
+# B3 (ADR-0012): scheduler chạy hằng tuần trên lake realtime; chạy tay trên lượt backfill (mọi ngày của lượt) hoặc
+# WINDOW ngày silver realtime tới TO. SerialGC: cấu trúc của G1 tốn thêm ~117 MB ngoài heap, đủ đẩy RAM đỉnh của RF
+# sâu 12 sát giới hạn 2 GB.
 WINDOW ?= 14
 TO ?= yesterday
 b3:
-	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
-		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g --driver-java-options '-XX:+UseSerialGC' \
+	$(BATCH_RUN) $(LOCKED) b3 -- $(SUBMIT) --driver-java-options '-XX:+UseSerialGC' \
 		/opt/app/batch/train_soil_moisture.py \
 		$(if $(RUN_ID),--backfill $(RUN_ID),--to $(TO) --days $(WINDOW))

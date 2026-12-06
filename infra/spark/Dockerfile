@@ -18,8 +18,9 @@ RUN set -eu; \
 COPY --from=app requirements.txt /tmp/requirements.txt
 RUN pip3 install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
-# Checkpoint nằm trên volume; tạo sẵn với chủ là spark để volume mới mang đúng quyền.
-RUN mkdir -p /checkpoints /opt/app/contracts && chown spark:spark /checkpoints
+# Checkpoint và trạng thái batch (khóa, lịch sử, ADR-0013) nằm trên volume; tạo sẵn với chủ là spark để volume mới
+# mang đúng quyền.
+RUN mkdir -p /checkpoints /var/lib/batch /opt/app/contracts && chown spark:spark /checkpoints /var/lib/batch
 COPY --from=contracts sensor_catalog.json lake.json /opt/app/contracts/
 COPY --from=app common /opt/app/common
 COPY --from=app streaming /opt/app/streaming

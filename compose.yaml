@@ -512,12 +512,16 @@ services:
     restart: unless-stopped
 
   spark_batch:
-    # B0 bronze → silver rồi B1 daily stats (ADR-0005, ADR-0007): hôm nay mỗi 15 phút (số tạm), hôm qua chốt sau
-    # 00:10 giờ địa phương; B2 feature/tương quan/bất thường cho hôm qua sau 01:00 (ADR-0010). B0 lỗi thì B1, B2 không
-    # chạy. Mỗi job một spark-submit riêng; lúc chờ chỉ còn tiến trình Python.
+    # Lịch batch (ADR-0013): B0 bronze → silver rồi B1 daily stats, hôm nay mỗi 15 phút (số tạm), hôm qua chốt sau
+    # 00:10 giờ địa phương; B2 cho hôm qua sau 01:00 khi B1 đã chốt; B3 mỗi thứ Hai 02:00. B0 lỗi thì job sau không
+    # chạy; retry rồi backoff. Mỗi job một spark-submit riêng; lúc chờ chỉ còn tiến trình Python. Volume batch_state giữ
+    # khóa, trạng thái và lịch sử, dùng chung với `docker compose run spark_batch ...` (make batch, b3, rerun-day,
+    # backfill), nên không có hai job batch chạy chồng.
     profiles: [pipeline]
     image: da_cnpm_242-spark:local
     command: [python3, /opt/app/batch/scheduler.py]
+    volumes:
+      - batch_state:/var/lib/batch
     environment:
       CASSANDRA_HOST: cassandra
       DAILY_STATS_INTERVAL_S: ${DAILY_STATS_INTERVAL_S:-900}
@@ -530,6 +534,13 @@ services:
       B0_ORPHAN_MIN_AGE_S: ${B0_ORPHAN_MIN_AGE_S:-3600}
       B2_RUN_AFTER: ${B2_RUN_AFTER:-01:00}
       B2_WINDOW_DAYS: ${B2_WINDOW_DAYS:-7}
+      B3_RUN_AT: ${B3_RUN_AT:-mon 02:00}
+      B3_WINDOW_DAYS: ${B3_WINDOW_DAYS:-14}
+      B3_MIN_DAYS_WITH_DATA: ${B3_MIN_DAYS_WITH_DATA:-14}
+      BATCH_RETRIES: ${BATCH_RETRIES:-1}
+      BATCH_RETRY_DELAY_S: ${BATCH_RETRY_DELAY_S:-60}
+      BATCH_MAX_BACKOFF_S: ${BATCH_MAX_BACKOFF_S:-14400}
+      BATCH_LOCK_WAIT_S: ${BATCH_LOCK_WAIT_S:-7200}
       # Giới hạn malloc arena của glibc: JVM nhiều luồng giữ ít RAM ngoài heap hơn. Nạp backfill 14 ngày: bộ nhớ
       # ẩn danh đỉnh 1.808 → 1.622 MiB trong giới hạn 2 GB (ADR-0011).
       MALLOC_ARENA_MAX: "2"
@@ -564,6 +575,7 @@ volumes:
   mosquitto_data:
   kafka_data:
   spark_checkpoints:
+  batch_state:
   simulator_data:
   cassandra_data:
   hdfs_namenode:
