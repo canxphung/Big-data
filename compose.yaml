@@ -424,6 +424,7 @@ services:
 
   spark_bronze:
     # Q1 bronze (ADR-0006): Kafka iot.sensor.raw → Parquet {LAKE_URI}/bronze/sensor_readings, checkpoint trên lake.
+    # Q6 archive (ADR-0009): ground truth → bronze/ground_truth; lệnh/kết quả/trạng thái bơm → bronze/irrigation_events.
     # Ứng dụng Spark riêng: lake hỏng không dừng Q2–Q5, Q1 không tranh nhịp 5 s của spark_streaming.
     profiles: [pipeline]
     image: da_cnpm_242-spark:local
@@ -437,6 +438,8 @@ services:
       Q1_STARTING_OFFSETS: ${Q1_STARTING_OFFSETS:-earliest}
       Q1_MAX_OFFSETS_PER_TRIGGER: ${Q1_MAX_OFFSETS_PER_TRIGGER:-200000}
       Q1_TRIGGER_INTERVAL: ${Q1_TRIGGER_INTERVAL:-60 seconds}
+      Q6_ENABLED: ${Q6_ENABLED:-true}
+      Q6_TRIGGER_INTERVAL: ${Q6_TRIGGER_INTERVAL:-5 minutes}
     ports:
       - "127.0.0.1:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}:4040"
     healthcheck:

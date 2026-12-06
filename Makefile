@@ -8,7 +8,7 @@ PIPELINE ?= 0
 SERVER ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze
+.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze verify-archive
 
 help:
 	@echo "Available commands:"
@@ -29,6 +29,7 @@ help:
 	@echo "  make batch JOB=daily DATE=YYYY-MM-DD - Chạy lại B1 daily stats cho một ngày địa phương (cần stack pipeline)"
 	@echo "  make batch JOB=compact DATE=YYYY-MM-DD [FORCE=1] - Chạy lại B0 bronze → silver cho một ngày UTC"
 	@echo "  make verify-bronze LAST=50000 - Đối chiếu Q1 bronze với Kafka theo offset, đo file/byte (cần stack pipeline)"
+	@echo "  make verify-archive [RUN_ID=...] - Đối chiếu Q6 (ground truth, lịch sử tưới) với Kafka và nhãn với bronze cảm biến"
 	@echo "  make down            - Stop local Docker Compose services"
 
 bootstrap:
@@ -88,3 +89,8 @@ LAST ?= 50000
 verify-bronze:
 	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_bronze \
 		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/streaming/verify_q1.py --last $(LAST)
+
+verify-archive:
+	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_bronze \
+		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/streaming/verify_q6.py \
+		$(if $(RUN_ID),--run-id $(RUN_ID))
