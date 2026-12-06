@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
-  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục, schema bronze, silver, gold và lượt backfill. ADR-0006, ADR-0007, ADR-0009, ADR-0010, ADR-0011.",
+  "version": "1.5.0",
+  "description": "Data lake (HDFS local, có thể thay bằng s3a/gs/abfss qua LAKE_URI): cây thư mục, schema bronze, silver, gold và lượt backfill. ADR-0006, ADR-0007, ADR-0009, ADR-0010, ADR-0011, ADR-0012.",
   "lake_uri_env": "LAKE_URI",
   "default_lake_uri": "hdfs://namenode:8020/iot",
   "owner": "spark",
@@ -8,7 +8,7 @@
     "bronze": "Bản ghi thô đọc từ Kafka, kể cả hỏng, invalid, trùng, trễ (Q1, Q6)",
     "silver": "Bản valid đã loại trùng theo message_id, gộp file (B0)",
     "gold": "Bảng phân tích và feature (B1–B3)",
-    "models": "Model theo phiên bản (A06)",
+    "models": "Model theo phiên bản (B3, A06)",
     "checkpoints": "Checkpoint của query streaming ghi vào lake (cùng hệ thống file với output)",
     "backfills": "Dữ liệu backfill theo run_id, tách khỏi realtime (kế hoạch mục 9)"
   },
@@ -337,6 +337,73 @@
         {"name": "day", "type": "date", "nullable": false, "description": "Partition: ngày địa phương"}
       ]
     },
+    "gold/features_5m": {
+      "path": "{lake_uri}/gold/features_5m",
+      "writer": "Spark B3 (bigdata/spark/batch/train_soil_moisture.py), từ silver/sensor_readings; mỗi lần chạy ghi lại mọi ngày đã chọn",
+      "format": "parquet",
+      "compression": "snappy",
+      "partition_by": ["day"],
+      "row_identity": ["greenhouse_id", "zone_id", "bin_start"],
+      "per_sensor_columns": {
+        "sensors": "Mọi sensor_type của packages/contracts/sensor_catalog.json, theo thứ tự catalog",
+        "name": "{sensor_type}_{stat}",
+        "order": "Sau các cột khóa, trước water_flow_on_n: lần lượt từng cảm biến, mỗi cảm biến đủ các stat theo thứ tự của stats",
+        "stats": [
+          {"stat": "mean", "type": "double", "nullable": true, "description": "Trung bình trong bin, làm tròn 6 chữ số; null khi n = 0 (không điền 0)"},
+          {"stat": "n", "type": "bigint", "nullable": false, "description": "Số bản tin silver trong bin (0: thiếu)"}
+        ]
+      },
+      "rules": {
+        "bin": "5 phút UTC [bin_start, bin_start + 300 s), theo event_time.",
+        "grid": "Mọi zone của topology trong các bin nhà kính có ít nhất một bản tin; zone hay cảm biến im lặng có n = 0.",
+        "greenhouse_scope": "Cảm biến scope nhà kính (water_level) được join vào mọi zone của nhà kính.",
+        "day": "Ngày địa phương topology.timezone của bin_start (như B1, B2)."
+      },
+      "retention": "Không xóa (thiết kế: giữ vĩnh viễn).",
+      "columns": [
+        {"name": "greenhouse_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "zone_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "bin_start", "type": "timestamp", "nullable": false, "description": "Đầu bin 5 phút (UTC)"},
+        {"name": "{sensor_type}_{stat}", "type": "per_sensor_columns", "nullable": true, "description": "Xem per_sensor_columns"},
+        {"name": "water_flow_on_n", "type": "bigint", "nullable": false, "description": "Số bản water_flow ≥ pump_on_no_flow_below của catalog (có nước chảy)"},
+        {"name": "computed_at", "type": "timestamp", "nullable": false, "description": ""},
+        {"name": "day", "type": "date", "nullable": false, "description": "Partition: ngày địa phương"}
+      ]
+    },
+    "models/soil_moisture/{version}": {
+      "path": "{lake_uri}/models/soil_moisture/{version}",
+      "report": "{lake_uri}/models/soil_moisture/{version}/report.json",
+      "writer": "Spark B3 (bigdata/spark/batch/train_soil_moisture.py), từ gold/features_5m; chạy tay hoặc hằng tuần",
+      "version": "{ngày địa phương cuối YYYYMMDD}-{10 ký tự hex của sha256(dataset hash, cấu hình, lưới tham số, code)}: cùng dữ liệu và cấu hình cho cùng version, chạy lại ghi đè thư mục đó.",
+      "layout": {
+        "linear_regression": "Spark ML PipelineModel: Imputer (trung vị) → VectorAssembler → StandardScaler → LinearRegression",
+        "random_forest": "Spark ML PipelineModel: Imputer → VectorAssembler → RandomForestRegressor",
+        "gbt": "Spark ML PipelineModel: Imputer → VectorAssembler → GBTRegressor",
+        "predictions": "Parquet: mọi dòng test với dự báo của bốn mô hình (cột bên dưới)",
+        "report.json": "Dataset hash, seed, ngày và số dòng từng tập, feature, lưới tham số và RMSE validation, RMSE/MAE/R² trên test (tổng, theo zone, theo pump_window), feature importance, phiên bản"
+      },
+      "rules": {
+        "target": "soil_moisture trung bình của bin bắt đầu đúng bin_start + 30 phút; dự báo phát lúc t = bin_start + 5 phút (cuối bin hiện tại). Thiếu bin nhãn thì không có mẫu.",
+        "features": "Chỉ từ các bin bắt đầu ≤ bin_start: độ ẩm hiện tại, lag 5/15/30 phút, chênh 30 phút, temperature, humidity, light, co2, soil_temperature, soil_ec, hour_sin/cos của t, tỷ lệ bản có nước trong bin và trong 30 phút, số phút từ bin tưới gần nhất (trần B3_LOOKBACK_S).",
+        "split": "Theo ngày địa phương, không xáo trộn: train là các ngày đầu, rồi validation, test là B3_TEST_FRACTION số ngày cuối. Purge: chỉ giữ dòng khi [bin_start − B3_LOOKBACK_S, bin_start + 35 phút] nằm trong khoảng của tập.",
+        "fit": "Tham số chọn theo RMSE validation (fit trên train); model cuối fit trên train + validation, chấm một lần trên test. Imputer và scaler nằm trong Pipeline nên chỉ học từ tập được fit.",
+        "baseline": "persistence: giá trị độ ẩm hiện tại."
+      },
+      "retention": "Không xóa.",
+      "prediction_columns": [
+        {"name": "greenhouse_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "zone_id", "type": "string", "nullable": false, "description": ""},
+        {"name": "bin_start", "type": "timestamp", "nullable": false, "description": "Bin hiện tại; dự báo phát lúc bin_start + 5 phút"},
+        {"name": "target_bin_start", "type": "timestamp", "nullable": false, "description": "bin_start + 30 phút"},
+        {"name": "actual", "type": "double", "nullable": false, "description": "Nhãn: trung bình soil_moisture của bin đích"},
+        {"name": "persistence", "type": "double", "nullable": false, "description": "Trung bình soil_moisture của bin hiện tại"},
+        {"name": "linear_regression", "type": "double", "nullable": false, "description": ""},
+        {"name": "random_forest", "type": "double", "nullable": false, "description": ""},
+        {"name": "gbt", "type": "double", "nullable": false, "description": ""},
+        {"name": "pump_window", "type": "boolean", "nullable": false, "description": "Có bin tưới trong 30 phút trước hoặc 30 phút sau lúc dự báo; dùng dữ liệu tương lai nên chỉ để chia nhóm khi đánh giá"},
+        {"name": "day", "type": "date", "nullable": false, "description": "Ngày địa phương của bin_start"}
+      ]
+    },
     "backfills/{run_id}": {
       "path": "{lake_uri}/backfills/{run_id}",
       "manifest": "{lake_uri}/backfills/{run_id}/_manifest.json",
@@ -346,14 +413,14 @@
         "ground_truth": "backfill.{run_id}.sim.ground_truth",
         "manifest": "backfill.{run_id}.manifest"
       },
-      "writer": "Sinh: mqtt_bridge.backfill (service backfill, greenhouse_sim theo giờ mô phỏng) → các topic trên. Nạp: Spark batch/backfill_ingest.py → bronze, B0 → silver. B2: correlation_anomaly.py --backfill → gold.",
-      "layout": "Cùng cây và schema với lake realtime, đặt dưới gốc của lượt: bronze/sensor_readings, bronze/ground_truth, silver/sensor_readings (+ silver/_manifests), gold/* và gold/_reports/b2. Bronze ghi batch nên không có _spark_metadata hay checkpoint.",
+      "writer": "Sinh: mqtt_bridge.backfill (service backfill, greenhouse_sim theo giờ mô phỏng) → các topic trên. Nạp: Spark batch/backfill_ingest.py → bronze, B0 → silver. B2: correlation_anomaly.py --backfill → gold. B3: train_soil_moisture.py --backfill → gold/features_5m, models.",
+      "layout": "Cùng cây và schema với lake realtime, đặt dưới gốc của lượt: bronze/sensor_readings, bronze/ground_truth, silver/sensor_readings (+ silver/_manifests), gold/* và gold/_reports/b2, models/*. Bronze ghi batch nên không có _spark_metadata hay checkpoint.",
       "rules": {
         "isolation": "Topic và thư mục riêng của lượt; Q1–Q6 không đọc topic backfill, nên lịch sử không ghi Redis latest, không mở cảnh báo, không điều khiển bơm. B1 không chạy cho backfill (bảng phục vụ iot.sensor_daily_stats là của live).",
         "identity": "boot_id = dataset_id = backfill-{run_id}; run_id của ground truth = run_id; ingest_channel = backfill. Cùng spec (run_id, ngày, số ngày, topology, seed, cấu hình lỗi) cho cùng bản tin và cùng message_id.",
         "complete": "Manifest bên sinh là bản cuối của topic manifest, ghi sau khi Kafka xác nhận mọi bản tin; không có manifest thì lượt chưa xong và không được nạp.",
         "ingest": "Offset mỗi partition bắt đầu ở 0 và đủ số bản manifest ghi; bronze ghi đè cả thư mục của lượt (nạp lại cho cùng kết quả); silver qua B0 cho mọi ngày UTC của lượt.",
-        "checks": "_manifest.json có từng kiểm tra (kỳ vọng, thực tế, đạt): offset Kafka, số dòng bronze, invalid theo lý do, nhãn, silver từng ngày, bản trùng đã bỏ, dataset_id, ingest_channel; ok = mọi kiểm tra đạt. B2 --backfill chỉ chạy khi ok."
+        "checks": "_manifest.json có từng kiểm tra (kỳ vọng, thực tế, đạt): offset Kafka, số dòng bronze, invalid theo lý do, nhãn, silver từng ngày, bản trùng đã bỏ, dataset_id, ingest_channel; ok = mọi kiểm tra đạt. B2 và B3 --backfill chỉ chạy khi ok."
       },
       "retention": "Kafka giữ theo --retention-days (mặc định 7); lake là bản bền, không tự xóa."
     }

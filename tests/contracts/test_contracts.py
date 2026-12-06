@@ -240,6 +240,26 @@ class StorageContractTest(unittest.TestCase):
             self.assertEqual(spec['columns'][-1]['name'], 'day', dataset)
             self.assertEqual(spec['path'], '{lake_uri}/' + dataset)
         self.assertEqual(list(lake['datasets']['gold/anomalies']['methods']), list(b2['POINT_METHODS']) + ['kmeans'])
+        # B3: gold/features_5m mở rộng theo catalog; cột dự báo khớp hằng của train_soil_moisture.py.
+        b3 = self._module_constants(repo / 'bigdata/spark/batch/train_soil_moisture.py')
+        f5 = lake['datasets']['gold/features_5m']
+        f5_stats = [s['stat'] for s in f5['per_sensor_columns']['stats']]
+        self.assertEqual(f5_stats, list(b3['FEATURES_5M_STATS']))
+        expanded = []
+        for column in f5['columns']:
+            if column['name'] == '{sensor_type}_{stat}':
+                expanded += [f"{s['sensor_type']}_{stat}" for s in catalog['sensors'] for stat in f5_stats]
+            else:
+                expanded.append(column['name'])
+        self.assertEqual(expanded, list(b3['FEATURES_5M_KEY_COLUMNS'])
+                         + [f"{s['sensor_type']}_{stat}" for s in catalog['sensors'] for stat in f5_stats]
+                         + list(b3['FEATURES_5M_TAIL_COLUMNS']))
+        self.assertEqual((f5['partition_by'], f5['columns'][-1]['name'], f5['path']),
+                         (['day'], 'day', '{lake_uri}/gold/features_5m'))
+        models = lake['datasets']['models/soil_moisture/{version}']
+        self.assertEqual([c['name'] for c in models['prediction_columns']], list(b3['PREDICTION_COLUMNS']))
+        self.assertEqual(set(models['layout']) - {'predictions', 'report.json'}, set(b3['TRAINED_MODELS']))
+        self.assertTrue(models['path'].startswith('{lake_uri}/models/'))
         # Backfill: bên sinh (greenhouse_sim) và bên nạp (Spark) dùng đúng quy ước topic và run_id của contract.
         backfill = lake['datasets']['backfills/{run_id}']
         sys.path.insert(0, str(repo / 'bigdata' / 'simulator'))
