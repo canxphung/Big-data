@@ -166,6 +166,31 @@ class StorageContractTest(unittest.TestCase):
         latest_fields = set(by_pattern['gh:{gh}:z:{zone}:latest:{sensor_type}']['fields'])
         self.assertEqual(latest_fields, set(by_pattern['gh:{gh}:water_level:latest']['fields']))
 
+    def test_lake_contract(self):
+        import re
+        lake = json.loads((ROOT / 'lake.json').read_text(encoding='utf-8'))
+        repo = ROOT.parents[1]
+        # hdfs_init tạo đúng các thư mục của layout.
+        init = (repo / 'infra/hadoop/init-lake.sh').read_text(encoding='utf-8')
+        layout = re.search(r'^LAYOUT=\(([^)]*)\)', init, re.M).group(1).split()
+        self.assertEqual(layout, list(lake['layout']))
+        bronze = lake['datasets']['bronze/sensor_readings']
+        names = [c['name'] for c in bronze['columns']]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(names[-len(bronze['partition_by']):], bronze['partition_by'])
+        self.assertLessEqual(set(bronze['row_identity']), set(names))
+        self.assertTrue(all(not c['nullable'] for c in bronze['columns'] if c['name'] in bronze['row_identity']))
+        # Spark ghi đúng thứ tự cột của contract (transforms.py import pyspark nên đọc bằng ast).
+        tree = ast.parse((repo / 'bigdata/spark/common/transforms.py').read_text(encoding='utf-8'))
+        spark_columns = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                             and any(getattr(t, 'id', None) == 'BRONZE_COLUMNS' for t in node.targets))
+        self.assertEqual(list(spark_columns), names)
+        # Compose dùng cùng LAKE_URI mặc định và chủ thư mục.
+        compose = (repo / 'compose.yaml').read_text(encoding='utf-8')
+        self.assertIn('LAKE_URI: ${LAKE_URI:-%s}' % lake['default_lake_uri'], compose)
+        self.assertIn('LAKE_OWNER: %s' % lake['owner'], compose)
+        self.assertIn('HADOOP_USER_NAME: %s' % lake['owner'], compose)
+
     def test_openapi_contract_endpoints(self):
         api_text = (ROOT / 'openapi' / 'bigdata-api.yaml').read_text(encoding='utf-8')
         required_paths = [

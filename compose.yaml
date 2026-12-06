@@ -188,7 +188,7 @@ services:
     networks: [iot_network]
     restart: unless-stopped
 
-  # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → bridge → Kafka → Spark → Redis/Cassandra ---
+  # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → bridge → Kafka → Spark → Redis/Cassandra/HDFS ---
 
   mosquitto:
     profiles: [pipeline]
@@ -351,6 +351,105 @@ services:
     networks: [iot_network]
     restart: "no"
 
+  # --- Data lake HDFS (ADR-0006): một namenode + một datanode, hdfs_init tạo cây /iot ---
+
+  namenode:
+    profiles: [pipeline]
+    image: da_cnpm_242-hadoop:local
+    build: ./infra/hadoop
+    command: [namenode]
+    environment:
+      # Cố định để datanode vẫn khớp nếu namenode phải format lại trên volume mới.
+      HDFS_CLUSTER_ID: CID-da-cnpm-242-lake
+      HADOOP_HEAPSIZE_MAX: ${HDFS_NAMENODE_HEAP:-384m}
+    ports:
+      - "127.0.0.1:${HDFS_UI_PUBLISH_PORT:-9870}:9870"
+    volumes:
+      - hdfs_namenode:/data
+    healthcheck:
+      test: [CMD-SHELL, "curl -fs 'http://127.0.0.1:9870/jmx?qry=Hadoop:service=NameNode,name=NameNodeStatus' | grep -q '\"State\" : \"active\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    mem_limit: 768m
+    networks: [iot_network]
+    restart: unless-stopped
+
+  datanode:
+    profiles: [pipeline]
+    image: da_cnpm_242-hadoop:local
+    command: [datanode]
+    environment:
+      HADOOP_HEAPSIZE_MAX: ${HDFS_DATANODE_HEAP:-256m}
+    volumes:
+      - hdfs_datanode:/data
+    healthcheck:
+      # Healthy khi đã đăng ký với namenode (có block pool), không chỉ khi HTTP lên.
+      test: [CMD-SHELL, "curl -fs 'http://127.0.0.1:9864/jmx?qry=Hadoop:service=DataNode,name=DataNodeInfo' | grep -q 'BP-'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      namenode:
+        condition: service_healthy
+    # Heap 256 MB; phần còn lại cho bộ nhớ native và page cache khi ghi block (đo được ~440 MB lúc chạy).
+    mem_limit: 768m
+    networks: [iot_network]
+    restart: unless-stopped
+
+  hdfs_init:
+    profiles: [pipeline]
+    image: da_cnpm_242-hadoop:local
+    command: [init]
+    environment:
+      LAKE_ROOT: /iot
+      LAKE_OWNER: spark
+      HADOOP_HEAPSIZE_MAX: 128m
+    # Image khai báo VOLUME /data; init không dùng, tmpfs để không sinh volume ẩn danh.
+    tmpfs: [/data]
+    depends_on:
+      namenode:
+        condition: service_healthy
+      datanode:
+        condition: service_healthy
+    networks: [iot_network]
+    restart: "no"
+
+  spark_bronze:
+    # Q1 bronze (ADR-0006): Kafka iot.sensor.raw → Parquet {LAKE_URI}/bronze/sensor_readings, checkpoint trên lake.
+    # Ứng dụng Spark riêng: lake hỏng không dừng Q2–Q5, Q1 không tranh nhịp 5 s của spark_streaming.
+    profiles: [pipeline]
+    image: da_cnpm_242-spark:local
+    command: [/opt/spark/bin/spark-submit, --master, "local[2]", --driver-memory, 1g, /opt/app/streaming/bronze_stream.py]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      LAKE_URI: ${LAKE_URI:-hdfs://namenode:8020/iot}
+      LAKE_REPLICATION: ${LAKE_REPLICATION:-1}
+      HADOOP_USER_NAME: spark
+      GREENHOUSE_TZ: ${GREENHOUSE_TZ:-}  # trống: theo topology.timezone của catalog
+      Q1_STARTING_OFFSETS: ${Q1_STARTING_OFFSETS:-earliest}
+      Q1_MAX_OFFSETS_PER_TRIGGER: ${Q1_MAX_OFFSETS_PER_TRIGGER:-200000}
+      Q1_TRIGGER_INTERVAL: ${Q1_TRIGGER_INTERVAL:-60 seconds}
+    ports:
+      - "127.0.0.1:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}:4040"
+    healthcheck:
+      # bronze_stream chạm file mỗi 10 s khi query còn chạy.
+      test: [CMD, python3, -c, "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/spark-bronze.heartbeat') < 60 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 90s
+    depends_on:
+      kafka_init:
+        condition: service_completed_successfully
+      hdfs_init:
+        condition: service_completed_successfully
+    mem_limit: 1536m
+    networks: [iot_network]
+    restart: unless-stopped
+
   spark_streaming:
     profiles: [pipeline]
     image: da_cnpm_242-spark:local
@@ -431,3 +530,5 @@ volumes:
   spark_checkpoints:
   simulator_data:
   cassandra_data:
+  hdfs_namenode:
+  hdfs_datanode:

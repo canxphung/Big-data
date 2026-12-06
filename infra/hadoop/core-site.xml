@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- HDFS local một node (ADR-0006). Spark không đọc file này: nó dùng URI đầy đủ trong LAKE_URI. -->
+<configuration>
+  <property>
+    <name>fs.defaultFS</name>
+    <value>hdfs://namenode:8020</value>
+  </property>
+  <property>
+    <!-- Xóa là xóa hẳn: dữ liệu lake do job quản lý, không để thùng rác giữ thêm một bản. -->
+    <name>fs.trash.interval</name>
+    <value>0</value>
+  </property>
+</configuration>
