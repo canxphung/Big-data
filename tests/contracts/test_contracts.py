@@ -185,11 +185,20 @@ class StorageContractTest(unittest.TestCase):
         spark_columns = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
                              and any(getattr(t, 'id', None) == 'BRONZE_COLUMNS' for t in node.targets))
         self.assertEqual(list(spark_columns), names)
-        # Compose dùng cùng LAKE_URI mặc định và chủ thư mục.
+        # Silver: B0 ghi đúng thứ tự cột, partition ở cuối, định danh là message_id.
+        silver = lake['datasets']['silver/sensor_readings']
+        silver_names = [c['name'] for c in silver['columns']]
+        self.assertEqual(silver_names[-len(silver['partition_by']):], silver['partition_by'])
+        self.assertEqual(silver['row_identity'], ['message_id'])
+        tree = ast.parse((repo / 'bigdata/spark/batch/compact_and_clean.py').read_text(encoding='utf-8'))
+        b0_columns = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                          and any(getattr(t, 'id', None) == 'SILVER_COLUMNS' for t in node.targets))
+        self.assertEqual(list(b0_columns), silver_names)
+        # Compose dùng cùng LAKE_URI mặc định và chủ thư mục (Q1 và spark_batch).
         compose = (repo / 'compose.yaml').read_text(encoding='utf-8')
-        self.assertIn('LAKE_URI: ${LAKE_URI:-%s}' % lake['default_lake_uri'], compose)
+        self.assertEqual(compose.count('LAKE_URI: ${LAKE_URI:-%s}' % lake['default_lake_uri']), 2)
         self.assertIn('LAKE_OWNER: %s' % lake['owner'], compose)
-        self.assertIn('HADOOP_USER_NAME: %s' % lake['owner'], compose)
+        self.assertEqual(compose.count('HADOOP_USER_NAME: %s' % lake['owner']), 2)
 
     def test_openapi_contract_endpoints(self):
         api_text = (ROOT / 'openapi' / 'bigdata-api.yaml').read_text(encoding='utf-8')

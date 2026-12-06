@@ -26,7 +26,8 @@ help:
 	@echo "                         SERVER=1: chỉ Caddy mở 80/443 với HTTPS cho DOMAIN (xem docs/runbooks/server-deployment.md)"
 	@echo "  make smoke           - Build/test an isolated stack, including Redis recovery"
 	@echo "  make logs            - Follow selected stack logs"
-	@echo "  make batch JOB=daily DATE=YYYY-MM-DD - Chạy lại B1 daily stats cho một ngày (cần stack pipeline đang chạy)"
+	@echo "  make batch JOB=daily DATE=YYYY-MM-DD - Chạy lại B1 daily stats cho một ngày địa phương (cần stack pipeline)"
+	@echo "  make batch JOB=compact DATE=YYYY-MM-DD [FORCE=1] - Chạy lại B0 bronze → silver cho một ngày UTC"
 	@echo "  make verify-bronze LAST=50000 - Đối chiếu Q1 bronze với Kafka theo offset, đo file/byte (cần stack pipeline)"
 	@echo "  make down            - Stop local Docker Compose services"
 
@@ -75,10 +76,13 @@ logs:
 
 JOB ?= daily
 DATE ?= yesterday
+FORCE ?= 0
+BATCH_SCRIPT = $(if $(filter compact,$(JOB)),compact_and_clean.py,daily_stats.py)
 batch:
-	@test "$(JOB)" = daily || { echo "JOB chỉ hỗ trợ daily"; exit 2; }
+	@case "$(JOB)" in daily|compact) ;; *) echo "JOB: daily (B1) hoặc compact (B0)"; exit 2;; esac
 	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
-		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/batch/daily_stats.py --date $(DATE)
+		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/batch/$(BATCH_SCRIPT) --date $(DATE) \
+		$(if $(filter 1,$(FORCE)),$(if $(filter compact,$(JOB)),--force))
 
 LAST ?= 50000
 verify-bronze:
