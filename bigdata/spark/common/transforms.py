@@ -47,8 +47,13 @@ LATEST_FIELDS = ("greenhouse_id", "zone_id", "scope", "sensor_type", "value", "u
 
 
 def catalog_frame(spark: SparkSession, catalog: dict) -> DataFrame:
-    rows = [tuple(row[c] for c in CATALOG_COLUMNS) for row in catalog_rows(catalog)]
-    return spark.createDataFrame(rows, CATALOG_SCHEMA)
+    """Catalog thành DataFrame dựng trong JVM (literal), không qua worker Python như createDataFrame từ list: job
+    batch không phải giữ thêm một tiến trình Python ~150 MB chỉ vì bảng 10 dòng này. Cùng cột, kiểu theo
+    CATALOG_SCHEMA."""
+    types = {f.name: f.dataType for f in CATALOG_SCHEMA.fields}
+    rows = [F.struct(*[F.lit(row[c]).cast(types[c]).alias(c) for c in CATALOG_COLUMNS])
+            for row in catalog_rows(catalog)]
+    return spark.range(1).select(F.inline(F.array(*rows)))
 
 
 def _blank(col: Column) -> Column:
