@@ -8,7 +8,7 @@ PIPELINE ?= 0
 SERVER ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze verify-archive
+.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze verify-archive backfill backfill-b2
 
 help:
 	@echo "Available commands:"
@@ -31,6 +31,9 @@ help:
 	@echo "  make batch JOB=anomaly DATE=YYYY-MM-DD - Chạy lại B2 feature/tương quan/bất thường + đánh giá cho một ngày địa phương"
 	@echo "  make verify-bronze LAST=50000 - Đối chiếu Q1 bronze với Kafka theo offset, đo file/byte (cần stack pipeline)"
 	@echo "  make verify-archive [RUN_ID=...] - Đối chiếu Q6 (ground truth, lịch sử tưới) với Kafka và nhãn với bronze cảm biến"
+	@echo "  make backfill RUN_ID=bf-1d START=YYYY-MM-DD [DAYS=1 GREENHOUSES= ZONES= SEED=42 FAULTS=on]"
+	@echo "                       - Sinh lịch sử vào topic backfill.<run_id>.*, nạp vào /iot/backfills/<run_id> (bronze, silver), đối chiếu manifest"
+	@echo "  make backfill-b2 RUN_ID=... - B2 cho mọi ngày của lượt backfill, báo cáo precision/recall gộp"
 	@echo "  make down            - Stop local Docker Compose services"
 
 bootstrap:
@@ -95,3 +98,20 @@ verify-archive:
 	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_bronze \
 		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/streaming/verify_q6.py \
 		$(if $(RUN_ID),--run-id $(RUN_ID))
+
+# Backfill (ADR-0011): sinh theo giờ mô phỏng → Kafka backfill.<run_id>.* → Spark nạp vào /iot/backfills/<run_id>.
+DAYS ?= 1
+SEED ?= 42
+FAULTS ?= on
+backfill:
+	@test -n "$(RUN_ID)" && test -n "$(START)" || { echo "cần RUN_ID=... START=YYYY-MM-DD (ngày địa phương)"; exit 2; }
+	docker compose -f compose.yaml --profile backfill run --rm --no-deps backfill --run-id $(RUN_ID) --start $(START) \
+		--days $(DAYS) --seed $(SEED) --faults $(FAULTS) $(if $(GREENHOUSES),--greenhouses $(GREENHOUSES)) \
+		$(if $(ZONES),--zones $(ZONES))
+	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
+		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/batch/backfill_ingest.py --run-id $(RUN_ID)
+
+backfill-b2:
+	@test -n "$(RUN_ID)" || { echo "cần RUN_ID=..."; exit 2; }
+	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch \
+		python3 /opt/app/batch/correlation_anomaly.py --backfill $(RUN_ID)

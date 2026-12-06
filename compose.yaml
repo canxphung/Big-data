@@ -262,6 +262,8 @@ services:
       context: ./bigdata/ingestion
       additional_contexts:
         contracts: ./packages/contracts
+        # Gói greenhouse_sim cho công cụ backfill (cùng mô hình với simulator, ADR-0011).
+        simulator: ./bigdata/simulator
     environment:
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
@@ -283,6 +285,17 @@ services:
         condition: service_completed_successfully
     networks: [iot_network]
     restart: unless-stopped
+
+  backfill:
+    # Sinh lịch sử theo giờ mô phỏng, ghi thẳng Kafka vào topic riêng backfill.<run_id>.* (A06-01, ADR-0011).
+    # Chạy một lần: make backfill RUN_ID=... START=YYYY-MM-DD DAYS=1; không chạy cùng `make up`.
+    profiles: [backfill]
+    image: da_cnpm_242-mqtt-bridge:local
+    entrypoint: [python, -m, mqtt_bridge.backfill]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    networks: [iot_network]
+    restart: "no"
 
   simulator:
     profiles: [pipeline]
@@ -517,6 +530,9 @@ services:
       B0_ORPHAN_MIN_AGE_S: ${B0_ORPHAN_MIN_AGE_S:-3600}
       B2_RUN_AFTER: ${B2_RUN_AFTER:-01:00}
       B2_WINDOW_DAYS: ${B2_WINDOW_DAYS:-7}
+      # Giới hạn malloc arena của glibc: JVM nhiều luồng giữ ít RAM ngoài heap hơn. Nạp backfill 14 ngày: bộ nhớ
+      # ẩn danh đỉnh 1.808 → 1.622 MiB trong giới hạn 2 GB (ADR-0011).
+      MALLOC_ARENA_MAX: "2"
     healthcheck:
       test: [CMD, python3, -c, "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/batch-scheduler.heartbeat') < 120 else 1)"]
       interval: 30s
