@@ -109,7 +109,7 @@ const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
       )}
       {data && (
         <p className="mt-2 text-[11px] text-gray-400">
-          Đơn vị {data.unit}. Nguồn: batch B1 từ Cassandra (dataset {data.dataset}), ngày theo giờ {data.timezone}.
+          Đơn vị {data.unit}. Nguồn: batch B1 từ silver trên HDFS (dataset {data.dataset}), ngày theo giờ {data.timezone}.
           Đủ dữ liệu = số bản nhận được / số bản kỳ vọng với chu kỳ {data.period_s} s; thiếu khi thiết bị mất kết nối hoặc
           pipeline dừng. Trong ngưỡng = tỷ lệ bản ghi ở mức bình thường theo catalog.
           {error ? ` Lần tải gần nhất lỗi: ${errorMessage(error)}` : ''}
