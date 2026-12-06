@@ -66,7 +66,8 @@ Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày), đọc qua 
 Q3 → `iot.sensor_agg_1m` (cửa sổ 1 phút đã chốt), Q4 → `iot.alerts` (Kafka + Cassandra), đọc qua
 `/api/bigdata/aggregates` và `/api/bigdata/alerts`; batch B1 (`spark_batch`) → `iot.sensor_daily_stats`, đọc qua
 `/api/bigdata/daily-stats`; metrics Spark → Redis `pipeline:metrics:latest`, đọc qua `/api/bigdata/pipeline/metrics`.
-**Chưa có HDFS** (Q1 bronze). Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
+Q1 (`spark_bronze`) → HDFS `/iot/bronze/sensor_readings`: mọi record của Kafka, kể cả hỏng, invalid, trùng, trễ
+([ADR-0006](../adr/0006-hdfs-lake-and-q1-bronze.md)). Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
 (`PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID`, mặc định `gh01/z1`).
 
 | Service | Địa chỉ | Ghi chú |
@@ -79,6 +80,10 @@ Q3 → `iot.sensor_agg_1m` (cửa sổ 1 phút đã chốt), Q4 → `iot.alerts`
 | cassandra | `cassandra:9042`, host `localhost:${CASSANDRA_PUBLISH_PORT:-9042}` | 4.1.9, heap 768 MB, volume `cassandra_data` |
 | cassandra_init | chạy một lần rồi thoát 0 | Tạo keyspace `iot` từ `packages/contracts/cql/schema.cql`, rồi chạy `cql/migrations/*.cql` |
 | spark_streaming | UI host `localhost:${SPARK_UI_PUBLISH_PORT:-4040}` | Q5 → Redis latest, Q2 → Cassandra, Q3, Q4, metrics mỗi 10 s; checkpoint ở volume `spark_checkpoints`; [bigdata/spark/README.md](../../bigdata/spark/README.md) |
+| namenode | `namenode:8020`, UI host `localhost:${HDFS_UI_PUBLISH_PORT:-9870}` | HDFS 3.4.2, heap 384 MB, volume `hdfs_namenode`; chỉ format khi volume chưa có namespace |
+| datanode | `datanode:9866` | Heap 256 MB, giới hạn 768 MB, volume `hdfs_datanode`, một bản sao |
+| hdfs_init | chạy một lần rồi thoát 0 | Chờ safe mode tắt và datanode sống, tạo `/iot/{bronze,silver,gold,models,checkpoints,backfills}` thuộc `spark`, ghi thử một block; idempotent |
+| spark_bronze | UI host `localhost:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}` | Q1: Kafka từ earliest → Parquet partition `date`/`sensor_type`, trigger 60 s, checkpoint `/iot/checkpoints/q1_bronze` |
 | spark_batch | — | B1 daily stats: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10; ngày cũ: `make batch JOB=daily DATE=YYYY-MM-DD` |
 
 ```bash
@@ -88,6 +93,8 @@ docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-topics.sh --bo
 docker compose --profile pipeline exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic iot.sensor.raw --max-messages 3
 docker compose --profile pipeline exec mqtt_bridge python -m mqtt_bridge.verify --duration 60
 docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:latest:temperature
+docker compose --profile pipeline exec namenode hdfs dfs -du -h /iot/bronze/sensor_readings   # dung lượng theo ngày
+make verify-bronze                                          # bronze ↔ Kafka theo offset, số file, byte/dòng
 # Dashboard: http://localhost:${WEB_PUBLISH_PORT:-5173}/bigdata (đăng nhập; điều khiển bơm cần role admin/manager)
 #   bảng cảnh báo (đang mở / 24 giờ qua), lịch sử 24 giờ–7 ngày và so sánh zone đọc aggregates 1 phút,
 #   thống kê 7 ngày của cảm biến đang chọn, khối "Sức khỏe pipeline" cuối trang

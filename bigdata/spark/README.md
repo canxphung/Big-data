@@ -1,6 +1,6 @@
 # Spark streaming
 
-Đọc Kafka `iot.sensor.raw` bằng hai query độc lập trong cùng một ứng dụng:
+Đọc Kafka `iot.sensor.raw` bằng các query độc lập (Q2–Q5 chung một ứng dụng, Q1 ứng dụng riêng):
 
 - **Q5 serving**: giá trị mới nhất của từng cảm biến vào Redis. Core đọc Redis qua
   `RedisLatestRepository`, nên `/api/sensors/snapshot` có số liệu thật.
@@ -11,21 +11,26 @@
 - **Metrics pipeline**: mỗi 10 s driver ghi Redis `pipeline:metrics:latest` (cửa sổ 1 phút: tốc độ, độ trễ, tồn Kafka
   từng query).
 - **Batch B1** (service `spark_batch`): thống kê theo ngày từ `iot.sensor_readings` vào `iot.sensor_daily_stats`.
+- **Q1 bronze** (ứng dụng riêng, service `spark_bronze`): mọi Kafka record, kể cả hỏng, invalid, trùng, trễ → Parquet
+  trên HDFS `/iot/bronze/sensor_readings`.
 
 Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md); B1 và metrics:
-[ADR-0005](../../docs/adr/0005-daily-stats-and-pipeline-metrics.md).
+[ADR-0005](../../docs/adr/0005-daily-stats-and-pipeline-metrics.md); HDFS và Q1:
+[ADR-0006](../../docs/adr/0006-hdfs-lake-and-q1-bronze.md).
 Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-design.md) mục 6.
 
 | Thư mục | Nội dung |
 | --- | --- |
 | `common/catalog.py` | Đọc `packages/contracts/sensor_catalog.json` thành bảng để broadcast join (không cần Spark) |
 | `common/schemas.py` | Schema Spark của `raw_envelope.v1` và `sensor_event.v1` |
-| `common/transforms.py` | `parse_readings`: kiểm tra, tính status, chuẩn hóa thời gian; `latest_per_key` (Q5); `cassandra_rows` (Q2) |
+| `common/transforms.py` | `parse_readings`: kiểm tra, tính status, chuẩn hóa thời gian; `latest_per_key` (Q5); `cassandra_rows` (Q2); `bronze_rows` (Q1) |
 | `streaming/redis_latest.py` | Ghi Redis theo `redis_keys.json` bằng Lua có điều kiện (không cần Spark) |
 | `streaming/stream_processor.py` | Entrypoint `spark-submit`, query `q5_serving` và `q2_raw_cassandra` |
 | `streaming/verify_q2.py` | Đối chiếu Kafka ↔ Cassandra: bản valid nào thiếu, `message_id` nào có nhiều dòng |
 | `streaming/alert_rules.py` | Luật cảnh báo Q4 theo thiết bị, Python thuần (test không cần Spark) |
 | `streaming/alert_stream.py` | Bọc luật cho `applyInPandasWithState` (state JSON, timeout processing-time) |
+| `streaming/bronze_stream.py` | Entrypoint của `spark_bronze`: Q1 → file sink Parquet trên lake, checkpoint trên lake |
+| `streaming/verify_q1.py` | Đối chiếu bronze ↔ Kafka theo (partition, offset) và byte; đo số file, byte/dòng |
 | `streaming/pipeline_metrics.py` | Metrics cửa sổ 1 phút từ `recentProgress` + mẫu độ trễ của Q5 → Redis (không cần Spark) |
 | `batch/daily_stats.py` | B1: một ngày địa phương → `iot.sensor_daily_stats` (count, completeness, p95, tỷ lệ trong ngưỡng) |
 | `batch/scheduler.py` | Lịch tối thiểu của `spark_batch`: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10 |
@@ -61,7 +66,8 @@ không cộng dồn. Đối chiếu ngày 05/12, gh01/z1/temperature: B1 đếm 
    `invalid_envelope`, lỗi parse của bridge (`invalid_json`, …), `invalid_schema` (thiếu field
    hoặc sai kiểu), `unsupported_schema_version`, `unknown_sensor_type`, `scope_mismatch`,
    `unit_mismatch`, `out_of_range`, `naive_timestamp`, `invalid_timestamp`, `future_event` (event_time
-   vượt hiện tại quá `MAX_FUTURE_S`, mặc định 60 s).
+   sau `ingest_time` của bridge quá `MAX_FUTURE_S`, mặc định 60 s; so với ingest_time chứ không với giờ chạy, nên đọc
+   lại cùng record lúc nào cũng cho cùng kết quả, ADR-0006).
 3. Status theo catalog (critical → warning → normal). Ánh sáng ngoài khung 07:00–17:00 giờ
    nhà kính (`topology.timezone` của catalog) là `normal`. `water_flow` là `unknown`, vì quy tắc của nó cần trạng thái bơm cùng
    thời điểm, mà luồng này chưa có.
@@ -133,6 +139,34 @@ docker compose --profile pipeline exec cassandra cqlsh -e \
 - 12 cảnh báo độ ẩm khớp schema `alert.v1`.
 - `leak` mới được unit test (simulator chưa chèn lỗi rò, A02-03).
 
+## Q1: bronze trên HDFS
+
+Ứng dụng Spark riêng (service `spark_bronze`, `local[2]`, driver 1 GB), không chung với Q2–Q5: lake hỏng không dừng
+phần phục vụ, và Q1 không tranh nhịp 5 s. Schema: `packages/contracts/lake.json`.
+
+- Mỗi Kafka record ra đúng một dòng: không lọc, không loại trùng. Có `kafka_topic/partition/offset/timestamp/key`,
+  `raw_value` (nguyên byte của record, gồm payload gốc), các cột parse sẵn và `quality`/`status`/`error_reason` theo
+  cùng luật với Q2–Q5.
+- Partition `date` = ngày UTC của event_time (bản trễ nằm đúng ngày của nó); event_time không dùng được (thiếu
+  timezone, tương lai, JSON hỏng) thì theo ngày nhận. `sensor_type` = loại trong catalog, còn lại `_unknown`.
+- File sink gốc: file chỉ tính là đã ghi khi có trong `_spark_metadata`; đọc bằng `spark.read.parquet`. Checkpoint
+  `/iot/checkpoints/q1_bronze` nằm cùng lake.
+- Lần đầu đọc từ `earliest` (lấy lại lịch sử còn trong Kafka), `failOnDataLoss = true`, trigger 60 s. Gom theo
+  partition trước khi ghi: mỗi batch một file cho mỗi (date, sensor_type).
+
+```bash
+docker compose --profile pipeline logs -f spark_bronze         # mỗi batch: số record, thời gian, offset
+docker compose --profile pipeline exec namenode hdfs dfs -ls /iot/bronze/sensor_readings
+make verify-bronze LAST=50000                                    # JSON: offset trùng/thiếu, so byte với Kafka, file
+```
+
+Đối chiếu ngày 06/12: đọc bù 1.125.756 record trong 6 batch; so cả 1.125.756 offset với Kafka: 0 thiếu, 0 thừa, 0
+khác byte, 0 offset trùng. 163 byte/dòng kể cả `raw_value` (segment Kafka khoảng 280 byte/record). Batch chết giữa lúc
+ghi để lại file ngoài `_spark_metadata`; `verify_q1.py` đếm chúng là `orphan_files`, Spark không đọc chúng.
+
+HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse the file system). Spark UI của Q1:
+`http://localhost:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}`.
+
 ## Bảo đảm
 
 - Checkpoint offset Kafka ở volume `spark_checkpoints` (`/checkpoints/q5_serving`,
@@ -171,6 +205,9 @@ docker compose --profile pipeline exec cassandra cqlsh -e \
 | `Q4_ENABLED`, `Q4_STARTING_OFFSETS` | `true`, `latest` | Q4 alerts (trạng thái bơm luôn từ earliest) |
 | `KAFKA_STATE_TOPIC`, `KAFKA_ALERTS_TOPIC` | `iot.actuator.state`, `iot.alerts` | Topic của Q4 |
 | `DAILY_STATS_INTERVAL_S`, `DAILY_STATS_FINALIZE_AFTER` | `900`, `00:10` | Lịch B1 (service `spark_batch`) |
+| `LAKE_URI`, `LAKE_REPLICATION` | `hdfs://namenode:8020/iot`, `1` | Lake của Q1 (`s3a://`, `gs://` cũng được nếu image có connector); số bản sao HDFS khi ghi |
+| `Q1_STARTING_OFFSETS`, `Q1_MAX_OFFSETS_PER_TRIGGER`, `Q1_TRIGGER_INTERVAL` | `earliest`, `200000`, `60 seconds` | Q1 bronze |
+| `Q1_FAIL_ON_DATA_LOSS` | `true` | Dừng khi offset đã hết retention |
 
 ## Test
 
@@ -185,7 +222,8 @@ docker rm -f redis-test
 
 ## Chưa làm
 
-- Q1 bronze (HDFS, chờ A01), Q6 archive. Q1 dùng lại `parse_readings` và giữ cả bản invalid kèm `error_reason`.
+- Q6 archive (`iot.irrigation.events`, ground truth); B0 gộp file bronze theo ngày → silver; job xóa bronze theo
+  retention; metrics của Q1 trên dashboard.
 - Aggregate tạm thời cho phút đang chạy (xem ADR-0004 vì sao chưa có).
 - Status `water_flow` ở Q5 vẫn `unknown`; luật bơm của Q4 đã dùng trạng thái bơm.
 - Chạy Spark cluster (master/worker) thay cho `local[4]` trong một container: 4 query đã dùng khoảng 4 s trong nhịp 5 s.

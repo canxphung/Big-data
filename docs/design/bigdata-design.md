@@ -280,7 +280,7 @@ agg_1m = (clean.groupBy(F.window("event_time", "1 minute"),
 
 | Query | Đầu vào | Xử lý | Output mode, trigger | Sink |
 | --- | --- | --- | --- | --- |
-| Q1 Bronze | Sau parse (gồm cả invalid) | Không gộp | append, 60 s | HDFS Parquet `/iot/bronze/sensor_readings`, partition `date`, `sensor_type` |
+| Q1 Bronze | Mọi Kafka record (cả hỏng, invalid, trùng), kèm offset và nguyên byte | Không gộp | append, 60 s, ứng dụng Spark riêng `spark_bronze` | HDFS Parquet `/iot/bronze/sensor_readings`, partition `date`, `sensor_type` (đã chạy, [ADR-0006](../adr/0006-hdfs-lake-and-q1-bronze.md)) |
 | Q2 Raw time-series | Clean | Không gộp | append, 5 s, `foreachBatch` | Cassandra `sensor_readings` (TTL 30 ngày) (đã chạy, [bigdata/spark](../../bigdata/spark/README.md)) |
 | Q3 Aggregate 1 phút | Clean | Cửa sổ tumbling 1 phút theo gh, zone, sensor: avg, min, max, stddev, count | **append** (ADR-0004: dedup + aggregate chỉ nối được ở append), 5 s, `foreachBatch` | Cassandra `sensor_agg_1m`, chỉ cửa sổ đã chốt (đã chạy) |
 | Q4 Alerts | Bản ghi (cả invalid) + stream `iot.actuator.state` | Rule ở bảng dưới, `applyInPandasWithState` theo thiết bị, chỉ phát khi trạng thái đổi (ADR-0004) | append, 5 s | Kafka `iot.alerts` (alert.v1) + Cassandra `alerts` (đã chạy) |
