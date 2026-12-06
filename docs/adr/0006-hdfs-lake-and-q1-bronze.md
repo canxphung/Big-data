@@ -90,14 +90,15 @@ lịch sử quá 7 ngày (retention của Kafka) và 30 ngày (TTL của Cassand
 
 ## Hệ quả
 
-- File nhỏ: khoảng 10 file mỗi phút ở nhịp 60 s. B0 (A06-02) phải gộp file theo ngày; chưa có thì NameNode giữ
-  thêm khoảng 30 nghìn đối tượng mỗi ngày.
+- File nhỏ: khoảng 10 file mỗi phút ở nhịp 60 s, NameNode giữ thêm khoảng 30 nghìn đối tượng mỗi ngày. B0
+  ([ADR-0007](0007-b0-silver-and-b1-source.md)) gộp vào silver nên batch không đọc file nhỏ; bản thân bronze vẫn giữ
+  chúng.
 - Retention 1 năm của bronze chưa có job thực thi.
 - Batch chết giữa lúc ghi để lại file mồ côi (3 file sau lần thử trên). Spark không đọc chúng, nhưng công cụ đọc
-  thẳng thư mục sẽ đếm trùng, và chúng chiếm chỗ. Dọn file không có trong `_spark_metadata` là việc của B0.
+  thẳng thư mục sẽ đếm trùng, và chúng chiếm chỗ. B0 xóa file như vậy khi đủ cũ (ADR-0007).
 - RF = 1: mất ổ của datanode là mất lake, giống Kafka RF = 1 (kế hoạch mục 5.3).
 - Metrics của Q1 chưa có trên `pipeline:metrics:latest` và dashboard; xem bằng log `spark_bronze`, Spark UI cổng
   4041, hoặc `verify_q1.py`.
 - Từ máy host chỉ xem được thư mục qua UI 9870. Tải file qua WebHDFS không được, vì namenode trả địa chỉ nội bộ của
   datanode.
-- B1 vẫn đọc Cassandra (ADR-0005). Đổi nguồn sang bronze/silver là bước tiếp theo, cùng B0.
+- B1 đọc silver từ ADR-0007 (trước đó đọc Cassandra, ADR-0005).

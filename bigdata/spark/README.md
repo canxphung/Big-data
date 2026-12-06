@@ -10,13 +10,14 @@
 - **Q4 alerts**: luật cảnh báo theo thiết bị → Kafka `iot.alerts` (alert.v1) và Cassandra `iot.alerts`.
 - **Metrics pipeline**: mỗi 10 s driver ghi Redis `pipeline:metrics:latest` (cửa sổ 1 phút: tốc độ, độ trễ, tồn Kafka
   từng query).
-- **Batch B1** (service `spark_batch`): thống kê theo ngày từ `iot.sensor_readings` vào `iot.sensor_daily_stats`.
+- **Batch B0 → B1** (service `spark_batch`): B0 đưa bronze thành silver (chỉ bản valid, mỗi `message_id` một dòng,
+  ít file); B1 tính thống kê theo ngày từ silver vào `iot.sensor_daily_stats`.
 - **Q1 bronze** (ứng dụng riêng, service `spark_bronze`): mọi Kafka record, kể cả hỏng, invalid, trùng, trễ → Parquet
   trên HDFS `/iot/bronze/sensor_readings`.
 
 Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md); B1 và metrics:
 [ADR-0005](../../docs/adr/0005-daily-stats-and-pipeline-metrics.md); HDFS và Q1:
-[ADR-0006](../../docs/adr/0006-hdfs-lake-and-q1-bronze.md).
+[ADR-0006](../../docs/adr/0006-hdfs-lake-and-q1-bronze.md); B0 và silver: [ADR-0007](../../docs/adr/0007-b0-silver-and-b1-source.md).
 Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-design.md) mục 6.
 
 | Thư mục | Nội dung |
@@ -32,8 +33,10 @@ Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-de
 | `streaming/bronze_stream.py` | Entrypoint của `spark_bronze`: Q1 → file sink Parquet trên lake, checkpoint trên lake |
 | `streaming/verify_q1.py` | Đối chiếu bronze ↔ Kafka theo (partition, offset) và byte; đo số file, byte/dòng |
 | `streaming/pipeline_metrics.py` | Metrics cửa sổ 1 phút từ `recentProgress` + mẫu độ trễ của Q5 → Redis (không cần Spark) |
+| `common/lake.py` | Đường dẫn lake theo `lake.json`, đọc/ghi/liệt kê/xóa file qua Hadoop FileSystem |
+| `batch/compact_and_clean.py` | B0: bronze một ngày UTC → silver (valid, loại trùng, mỗi nhà kính một file), manifest, dọn file mồ côi |
 | `batch/daily_stats.py` | B1: một ngày địa phương → `iot.sensor_daily_stats` (count, completeness, p95, tỷ lệ trong ngưỡng) |
-| `batch/scheduler.py` | Lịch tối thiểu của `spark_batch`: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10 |
+| `batch/scheduler.py` | Lịch tối thiểu của `spark_batch`: B0 rồi B1; hôm nay mỗi 15 phút, chốt hôm qua sau 00:10 |
 | [infra/spark](../../infra/spark/) | Image `spark:3.5.7-python3` + connector Kafka (sha256 ghim trong `connectors.txt`) |
 
 ## Chạy
@@ -47,17 +50,28 @@ docker compose --profile pipeline exec redis redis-cli hgetall gh:gh01:z:z1:late
 
 Spark UI: `http://localhost:${SPARK_UI_PUBLISH_PORT:-4040}` (tab Structured Streaming).
 
-## Batch B1 (thống kê theo ngày)
+## Batch B0 → B1
 
 ```bash
-docker compose --profile pipeline logs -f spark_batch     # lịch: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10
-make batch JOB=daily DATE=2026-12-05                       # chạy lại một ngày (today/yesterday cũng được)
+docker compose --profile pipeline logs -f spark_batch     # mỗi 15 phút: B0 rồi B1; chốt hôm qua sau 00:10
+make batch JOB=compact DATE=2026-12-05 [FORCE=1]           # B0 một ngày UTC; FORCE=1 ghi lại dù bronze không đổi
+make batch JOB=daily DATE=2026-12-05                       # B1 một ngày địa phương (today/yesterday cũng được)
+docker compose --profile pipeline exec namenode hdfs dfs -cat /iot/silver/_manifests/sensor_readings/date=2026-12-05.json
 curl "localhost:8001/api/bigdata/daily-stats?gh=gh01&sensor_type=temperature&zone=z1&days=7"
 ```
 
+**B0** (ngày UTC, partition `date` của bronze): giữ bản valid, mỗi `message_id` giữ lần nhận đầu tiên (`copies` = số
+bản trong bronze), ghi đè động `(date, greenhouse_id)`, mỗi partition một file. Mỗi lần chạy xét lại
+`B0_LOOKBACK_DAYS` ngày gần nhất để nhận bản tới trễ; ngày có tập file bronze không đổi so với manifest được bỏ qua.
+Xóa file bronze ngoài `_spark_metadata` cũ hơn `B0_ORPHAN_MIN_AGE_S`. Scheduler chỉ chạy B1 khi B0 thành công, và tính
+lại các ngày địa phương có dữ liệu tới trễ. Đối chiếu ngày 05/12: 568.665 dòng silver, 3 file, 31 MB (55 byte/dòng).
+
+**B1** (ngày địa phương):
+
 `day` là ngày theo `topology.timezone`. completeness = min(số bản valid khác nhau / floor(số giây đã tính /
 period_s), 1); pipeline dừng thì completeness giảm theo. Upsert theo `((gh, sensor), day, zone)`: chạy lại cùng ngày
-không cộng dồn. Đối chiếu ngày 05/12, gh01/z1/temperature: B1 đếm 4.819, cqlsh trên 2 partition UTC cũng 4.819.
+không cộng dồn. Nguồn mặc định là silver; `--source cassandra` đọc `iot.sensor_readings` để đối chiếu. Ngày 05/12, hai
+nguồn cho cùng 111 dòng, khớp từng trường; gh01/z1/temperature 4.819, bằng số cqlsh đếm trên 2 partition UTC.
 
 ## Xử lý mỗi micro-batch (5 s)
 
@@ -204,7 +218,9 @@ HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse 
 | `Q3_ENABLED`, `Q3_STARTING_OFFSETS`, `Q3_WATERMARK` | `true`, `earliest`, `2 minutes` | Q3 aggregate |
 | `Q4_ENABLED`, `Q4_STARTING_OFFSETS` | `true`, `latest` | Q4 alerts (trạng thái bơm luôn từ earliest) |
 | `KAFKA_STATE_TOPIC`, `KAFKA_ALERTS_TOPIC` | `iot.actuator.state`, `iot.alerts` | Topic của Q4 |
-| `DAILY_STATS_INTERVAL_S`, `DAILY_STATS_FINALIZE_AFTER` | `900`, `00:10` | Lịch B1 (service `spark_batch`) |
+| `DAILY_STATS_INTERVAL_S`, `DAILY_STATS_FINALIZE_AFTER` | `900`, `00:10` | Lịch B0 → B1 (service `spark_batch`) |
+| `DAILY_STATS_SOURCE` | `silver` | Nguồn của B1: `silver` hoặc `cassandra` |
+| `B0_LOOKBACK_DAYS`, `B0_ORPHAN_MIN_AGE_S` | `2`, `3600` | Số ngày UTC trước hôm nay B0 xét lại; tuổi tối thiểu để xóa file mồ côi |
 | `LAKE_URI`, `LAKE_REPLICATION` | `hdfs://namenode:8020/iot`, `1` | Lake của Q1 (`s3a://`, `gs://` cũng được nếu image có connector); số bản sao HDFS khi ghi |
 | `Q1_STARTING_OFFSETS`, `Q1_MAX_OFFSETS_PER_TRIGGER`, `Q1_TRIGGER_INTERVAL` | `earliest`, `200000`, `60 seconds` | Q1 bronze |
 | `Q1_FAIL_ON_DATA_LOSS` | `true` | Dừng khi offset đã hết retention |
@@ -222,8 +238,8 @@ docker rm -f redis-test
 
 ## Chưa làm
 
-- Q6 archive (`iot.irrigation.events`, ground truth); B0 gộp file bronze theo ngày → silver; job xóa bronze theo
-  retention; metrics của Q1 trên dashboard.
+- Q6 archive (`iot.irrigation.events`, ground truth); job xóa bronze theo retention và giảm file nhỏ của chính bronze;
+  metrics của Q1 trên dashboard; khóa liên tiến trình và B2 trong scheduler (A06-07).
 - Aggregate tạm thời cho phút đang chạy (xem ADR-0004 vì sao chưa có).
 - Status `water_flow` ở Q5 vẫn `unknown`; luật bơm của Q4 đã dùng trạng thái bơm.
 - Chạy Spark cluster (master/worker) thay cho `local[4]` trong một container: 4 query đã dùng khoảng 4 s trong nhịp 5 s.

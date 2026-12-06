@@ -64,7 +64,7 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
 Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest và
 Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày), đọc qua `/api/bigdata/*` cho cả 12 zone;
 Q3 → `iot.sensor_agg_1m` (cửa sổ 1 phút đã chốt), Q4 → `iot.alerts` (Kafka + Cassandra), đọc qua
-`/api/bigdata/aggregates` và `/api/bigdata/alerts`; batch B1 (`spark_batch`) → `iot.sensor_daily_stats`, đọc qua
+`/api/bigdata/aggregates` và `/api/bigdata/alerts`; batch B0 (bronze → silver trên HDFS) rồi B1 (`spark_batch`) → `iot.sensor_daily_stats`, đọc qua
 `/api/bigdata/daily-stats`; metrics Spark → Redis `pipeline:metrics:latest`, đọc qua `/api/bigdata/pipeline/metrics`.
 Q1 (`spark_bronze`) → HDFS `/iot/bronze/sensor_readings`: mọi record của Kafka, kể cả hỏng, invalid, trùng, trễ
 ([ADR-0006](../adr/0006-hdfs-lake-and-q1-bronze.md)). Route cũ `/api/sensors/*` vẫn chỉ đọc zone chính
@@ -84,7 +84,7 @@ Q1 (`spark_bronze`) → HDFS `/iot/bronze/sensor_readings`: mọi record của K
 | datanode | `datanode:9866` | Heap 256 MB, giới hạn 768 MB, volume `hdfs_datanode`, một bản sao |
 | hdfs_init | chạy một lần rồi thoát 0 | Chờ safe mode tắt và datanode sống, tạo `/iot/{bronze,silver,gold,models,checkpoints,backfills}` thuộc `spark`, ghi thử một block; idempotent |
 | spark_bronze | UI host `localhost:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}` | Q1: Kafka từ earliest → Parquet partition `date`/`sensor_type`, trigger 60 s, checkpoint `/iot/checkpoints/q1_bronze` |
-| spark_batch | — | B1 daily stats: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10; ngày cũ: `make batch JOB=daily DATE=YYYY-MM-DD` |
+| spark_batch | — | B0 bronze → silver rồi B1 daily stats: hôm nay mỗi 15 phút, chốt hôm qua sau 00:10; B0 lỗi thì B1 không chạy. Ngày cũ: `make batch JOB=compact DATE=YYYY-MM-DD` (ngày UTC), `make batch JOB=daily DATE=YYYY-MM-DD` (ngày địa phương) |
 
 ```bash
 make up MODE=pipeline

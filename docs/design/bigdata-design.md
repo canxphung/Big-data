@@ -400,8 +400,8 @@ Có 4 job batch chạy bằng `spark-submit`, đọc HDFS bronze/silver và ghi 
 
 | Job | Lịch chạy | Đầu vào | Đầu ra | Kỹ thuật Spark |
 | --- | --- | --- | --- | --- |
-| B0 `compact_and_clean.py` | 00:15 hằng ngày | bronze ngày D | silver/sensor\_readings | Loại trùng toàn phần theo `message_id`, bỏ invalid, `repartition` gộp file |
-| B1 `daily_aggregation.py` | 00:30 hằng ngày | silver ngày D | gold/daily\_stats + Cassandra `sensor_daily_stats` | `groupBy`, `percentile_approx`, % thời gian trong ngưỡng, completeness |
+| B0 `compact_and_clean.py` | Mỗi 15 phút trước B1, xét lại 3 ngày gần nhất, bỏ qua ngày bronze không đổi | bronze ngày D | silver/sensor\_readings | Loại trùng toàn phần theo `message_id`, bỏ invalid, `repartition` gộp file (đã chạy, [ADR-0007](../adr/0007-b0-silver-and-b1-source.md)) |
+| B1 `daily_stats.py` | Hôm nay mỗi 15 phút (số tạm), chốt hôm qua sau 00:10 | silver ngày D | Cassandra `sensor_daily_stats` (chưa ghi gold) | `groupBy`, `percentile_approx`, % thời gian trong ngưỡng, completeness (đã chạy, ADR-0005, ADR-0007) |
 | B2 `correlation_anomaly.py` | 01:00 hằng ngày | silver 7–30 ngày gần nhất | gold/hourly\_features, gold/correlation, gold/anomalies | Pivot dài → rộng, `Correlation`, `KMeans`, z-score theo window function |
 | B3 `train_soil_moisture.py` | Hằng tuần hoặc thủ công | silver ≥ 14 ngày | models/soil\_moisture\_gbt/{version} + file metrics | MLlib Pipeline: `VectorAssembler`, `GBTRegressor`, `TrainValidationSplit` |
 

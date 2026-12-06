@@ -1,6 +1,8 @@
 # ADR-0005: Thống kê theo ngày (B1) và metrics pipeline
 
 - Trạng thái: chấp nhận (2026-12-06, A03-07, A04-06, A06-03). Contract: CQL 1.2.0, `redis_keys` 1.3.0, OpenAPI 1.5.0.
+- Cập nhật 2026-12-06: B1 đọc silver (B0) thay cho `iot.sensor_readings`, xem
+  [ADR-0007](0007-b0-silver-and-b1-source.md). Quyết định 1 bên dưới chỉ còn đúng với `--source cassandra`.
 - Phạm vi: `bigdata/spark/batch/`, `bigdata/spark/streaming/pipeline_metrics.py`, `GET /api/bigdata/daily-stats`,
   `GET /api/bigdata/pipeline/metrics`, dashboard `/bigdata`.
 
