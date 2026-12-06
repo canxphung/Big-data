@@ -97,7 +97,9 @@ riêng theo seed (bật lỗi theo bản ghi không làm lệch mô hình); ch�
 
 Mỗi lỗi sinh một bản ghi `ground_truth.v1` trên MQTT `sim/ground_truth`; bridge ghi vào Kafka `iot.sim.ground_truth`.
 Lỗi theo bản ghi có một bản `instant` mang `message_id` (late/duplicate: phát lúc bản tin thật sự được gửi); lỗi kéo
-dài có bản `start` và `end` cùng `fault_id`. Q6 lưu ground truth vào `/iot/bronze/ground_truth` (ADR-0009).
+dài có bản `start` và `end` cùng `fault_id`. `fault_id` khác nhau giữa các lượt chạy (RNG riêng theo `boot_id`,
+ADR-0010). Q6 lưu ground truth vào `/iot/bronze/ground_truth` (ADR-0009); B2 dùng nó để chấm phát hiện bất thường và
+cảnh báo (ADR-0010).
 
 Chèn bằng lệnh (lỗi theo bản ghi gắn vào bản tin kế tiếp của thiết bị; lỗi kéo dài bắt đầu ngay):
 

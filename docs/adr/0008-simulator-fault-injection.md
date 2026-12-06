@@ -51,6 +51,9 @@ thật (ADR-0004), và không có nhãn đúng để đo cảnh báo.
    - Lỗi kéo dài: bản `start` và bản `end` cùng `fault_id`. Bản `end` có danh sách `message_id` (stuck) hoặc số mẫu bị
      chặn (dropout).
    - `run_id` mặc định là `boot_id` (`SIM_RUN_ID` ghi đè).
+   - `fault_id` sinh từ RNG riêng theo `boot_id`, nên khác nhau giữa các lượt chạy (ADR-0010). Bản đầu lấy từ RNG chèn
+     lỗi nên mọi lượt cùng seed lặp lại cùng dãy `fault_id`; ground truth ghi trước bản sửa phải định danh bằng
+     (`boot_id`, `fault_id`).
 6. **Bật mặc định ở compose local** (`SIM_FAULTS=on`) để dashboard, B0 và cảnh báo có lỗi thật để xử lý;
    `SIM_FAULTS=off` cho dữ liệu sạch. Code mặc định tắt (chạy tay, test).
 
@@ -91,8 +94,7 @@ thật (ADR-0004), và không có nhãn đúng để đo cảnh báo.
 
 ## Hệ quả
 
-- Spike trong khoảng hợp lệ chưa có tầng nào phát hiện (`zscore` thuộc B2, A06-04). Ground truth đã có nhãn để đo
-  khi B2 xong.
+- Spike trong khoảng hợp lệ do B2 phát hiện theo ngày (`zscore_local`, ADR-0010), chưa có tầng realtime.
 - Bản malformed nằm trong bronze với `error_reason`, chưa có topic `iot.sensor.deadletter` riêng như thiết kế.
 - Ground truth được Q6 lưu vào `bronze/ground_truth` (ADR-0009).
 - Simulator restart giữa chừng một lỗi kéo dài thì không có bản `end`. Khi đánh giá, coi lỗi đó kết thúc lúc

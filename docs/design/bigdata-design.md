@@ -341,7 +341,7 @@ Dữ liệu nằm ở 3 kho, chia theo tần suất truy cập. Redis giữ giá
 │   └── sensor_readings/date=…/greenhouse_id=…/
 ├── gold/
 │   ├── daily_stats/  hourly_features/  features_5m/
-│   ├── correlation/  anomalies/
+│   ├── correlation/  anomalies/  anomaly_evaluation/  _reports/b2/
 ├── models/soil_moisture_gbt/{version}/
 └── checkpoints/{query}/
 ```
@@ -402,7 +402,7 @@ Có 4 job batch chạy bằng `spark-submit`, đọc HDFS bronze/silver và ghi 
 | --- | --- | --- | --- | --- |
 | B0 `compact_and_clean.py` | Mỗi 15 phút trước B1, xét lại 3 ngày gần nhất, bỏ qua ngày bronze không đổi | bronze ngày D | silver/sensor\_readings | Loại trùng toàn phần theo `message_id`, bỏ invalid, `repartition` gộp file (đã chạy, [ADR-0007](../adr/0007-b0-silver-and-b1-source.md)) |
 | B1 `daily_stats.py` | Hôm nay mỗi 15 phút (số tạm), chốt hôm qua sau 00:10 | silver ngày D | Cassandra `sensor_daily_stats` (chưa ghi gold) | `groupBy`, `percentile_approx`, % thời gian trong ngưỡng, completeness (đã chạy, ADR-0005, ADR-0007) |
-| B2 `correlation_anomaly.py` | 01:00 hằng ngày | silver 7–30 ngày gần nhất | gold/hourly\_features, gold/correlation, gold/anomalies | Pivot dài → rộng, `Correlation`, `KMeans`, z-score theo window function |
+| B2 `correlation_anomaly.py` | 01:00 hằng ngày, cho hôm qua | silver 7 ngày gần nhất | gold/hourly\_features, gold/correlation, gold/anomalies, gold/anomaly\_evaluation | Pivot dài → rộng, `corr` theo cặp, `KMeans`, z-score theo window function (đã chạy, [ADR-0010](../adr/0010-b2-correlation-anomaly.md)) |
 | B3 `train_soil_moisture.py` | Hằng tuần hoặc thủ công | silver ≥ 14 ngày | models/soil\_moisture\_gbt/{version} + file metrics | MLlib Pipeline: `VectorAssembler`, `GBTRegressor`, `TrainValidationSplit` |
 
 **Completeness** = số bản ghi thực nhận / số bản ghi kỳ vọng theo chu kỳ gửi ở mục 3. Chỉ số này cho thấy ảnh hưởng của lỗi dropout.
@@ -413,6 +413,12 @@ Có 4 job batch chạy bằng `spark-submit`, đọc HDFS bronze/silver và ghi 
 - **Bất thường theo điểm:** z-score của từng giá trị so với trung bình và độ lệch chuẩn trượt 1 giờ cùng thiết bị; |z| > 4 là bất thường.
 - **Bất thường theo trạng thái zone:** chuẩn hóa vector đặc trưng theo giờ mỗi zone, phân cụm KMeans (k chọn bằng silhouette trong 4–8). Điểm có khoảng cách tới tâm cụm lớn hơn phân vị 99 là bất thường.
 - **Đánh giá:** so với nhãn trong `bronze/ground_truth` (mục 4) để tính precision, recall và F1 cho cả rule cảnh báo realtime lẫn hai phương pháp trên.
+
+Đã chạy ([ADR-0010](../adr/0010-b2-correlation-anomaly.md)), có điều chỉnh sau khi đo trên dữ liệu thật:
+
+- **Z-score so với trung bình 1 giờ** đánh dấu cả lúc bơm bật/tắt, lúc đang tưới và lúc mây đổi ánh sáng (precision với spike khoảng 0,28). Cách chính là `zscore_local`: so với hai bản kề, chia cho độ lệch chuẩn của sai phân trong 1 giờ trước (precision 0,88, recall 0,99). Cách cũ giữ làm mốc.
+- **Tương quan** tính theo cặp trên các giờ có cả hai giá trị, không dùng `Correlation` của MLlib (cần dòng đủ mọi cột).
+- **KMeans:** cụm quá nhỏ không làm chuẩn. Theo giờ, KMeans chưa bắt được lỗi 3–15 phút; các lỗi này do luật realtime bắt.
 
 ### B3: dự báo độ ẩm đất 30 phút tới
 
