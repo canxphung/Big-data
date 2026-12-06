@@ -69,6 +69,9 @@ class ZoneState:
     light: float = 0.0
     pump_on: bool = False
     water_flow: float = 0.0      # lưu lượng thật, L/min
+    # Lỗi chèn (faults.py): ống tắc khi bơm chạy (không ra nước, không tưới) và rò khi bơm tắt (L/min, rút bồn).
+    flow_blocked: bool = False
+    leak_lpm: float = 0.0
 
     def value(self, sensor_type: str) -> float:
         return float(getattr(self, sensor_type))
@@ -163,8 +166,11 @@ class GreenhouseModel:
             t_target = T_NIGHT + (T_DAY - T_NIGHT) * ratio + zone.temperature_offset
             zone.temperature = _approach(zone.temperature, t_target, dt, TAU_TEMPERATURE_S)
 
-            zone.water_flow = PUMP_FLOW_LPM if zone.pump_on and gh.tank_liters > 0 else 0.0
-            watering = zone.water_flow > 0
+            has_water = gh.tank_liters > 0
+            pump_flow = PUMP_FLOW_LPM if zone.pump_on and has_water and not zone.flow_blocked else 0.0
+            leak = zone.leak_lpm if not zone.pump_on and has_water else 0.0
+            zone.water_flow = pump_flow + leak
+            watering = pump_flow > 0  # nước rò chảy ra ngoài luống, không tính là tưới
             total_flow += zone.water_flow
 
             rh_target = 85 - 2.5 * (zone.temperature - T_NIGHT)

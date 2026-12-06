@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 
 from .catalog import load_catalog
+from .faults import FaultConfig
 from .runner import StdoutPublisher, run_realtime, utc_now
 from .simulation import Simulation, parse_primary_zones
 from .state_store import CommandStateStore
@@ -58,12 +59,22 @@ def main() -> None:
         tz_offset_hours=tz_offset_hours,
         primary_zones=parse_primary_zones(os.getenv("SIM_PRIMARY_ZONES", "gh01/z1")),
         auto_refill=_env_bool("SIM_TANK_AUTO_REFILL", True),
+        faults=FaultConfig.from_env(os.environ, run_id=""),
     )
     rate = sum(1 / d.sensor.period_s for d in sim.devices)
     log.info("catalog %s, %d greenhouse × %d zone → %d luồng, ≈%.1f msg/s, boot_id=%s, primary=%s, UTC%+g (%s)",
              catalog.version, greenhouses, zones, len(sim.devices), rate, sim.boot_id,
              ",".join(sorted(sim.primary_zones)) or "-", tz_offset_hours,
              "SIM_TZ_OFFSET_HOURS" if tz_override else catalog.timezone)
+    fc = sim.fault_config
+    if fc.random_enabled:
+        log.info("chèn lỗi ngẫu nhiên BẬT (run_id=%s): spike %.4f, duplicate %.4f, late %.4f, malformed %.4f mỗi bản; "
+                 "stuck %.2f, dropout %.2f, pump_fault %.2f, leak %.2f lần/ngày/node", fc.run_id, fc.spike_rate,
+                 fc.duplicate_rate, fc.late_rate, fc.malformed_rate, fc.stuck_per_day, fc.dropout_per_day,
+                 fc.pump_fault_per_day, fc.leak_per_day)
+    else:
+        log.info("chèn lỗi ngẫu nhiên tắt (SIM_FAULTS)")
+    log.info("lệnh chèn lỗi qua MQTT sim/fault/inject: %s", "bật" if fc.commands_enabled else "tắt")
 
     store = None
     state_file = os.getenv("SIM_STATE_FILE", "").strip()

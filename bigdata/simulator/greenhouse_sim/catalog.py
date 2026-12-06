@@ -18,6 +18,7 @@ class SensorDef:
     period_s: int
     valid_min: float
     valid_max: float
+    stale_after_s: int = 0  # max(3 × period_s, 15 s) theo catalog; dùng để biết dropout nào gây device_silent
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,7 @@ def parse_catalog(raw: dict) -> Catalog:
             period_s=int(item["period_s"]),
             valid_min=float(item["valid_range"]["min"]),
             valid_max=float(item["valid_range"]["max"]),
+            stale_after_s=int(item.get("stale_after_s") or max(3 * int(item["period_s"]), 15)),
         )
     topology = raw["topology"]
     return Catalog(

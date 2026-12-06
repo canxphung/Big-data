@@ -8,11 +8,12 @@ import logging
 import random
 import uuid
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from .catalog import Catalog, SensorDef
+from .faults import COMMAND_TOPIC, CONTROL_NODE, CONTROL_STATUS_TOPIC, FaultConfig, FaultInjector
 from .model import GreenhouseModel
 
 logger = logging.getLogger(__name__)
@@ -117,7 +118,8 @@ class Simulation:
     def __init__(self, catalog: Catalog, greenhouses: int, zones_per_greenhouse: int, seed: int,
                  start: datetime, tz_offset_hours: float = 7.0, primary_zones: Iterable[str] = ("gh01/z1",),
                  auto_refill: bool = True, boot_id: Optional[str] = None,
-                 max_catch_up_s: Optional[float] = DEFAULT_MAX_CATCH_UP_S):
+                 max_catch_up_s: Optional[float] = DEFAULT_MAX_CATCH_UP_S,
+                 faults: Optional[FaultConfig] = None):
         if start.tzinfo is None:
             raise ValueError("start phải có timezone")
         self.catalog = catalog
@@ -160,6 +162,21 @@ class Simulation:
         missing = self.primary_zones - set(self.pumps)
         if missing:
             logger.warning("SIM_PRIMARY_ZONES không có trong topology: %s", ", ".join(sorted(missing)))
+
+        # Chèn lỗi (faults.py, ADR-0008). Node điều khiển chỉ có khi bật lỗi: một kết nối MQTT gửi ground truth
+        # và (nếu cho phép) nhận lệnh chèn lỗi.
+        self.fault_config = faults or FaultConfig(commands_enabled=False)
+        if not self.fault_config.run_id:
+            self.fault_config = replace(self.fault_config, run_id=self.boot_id)
+        self.faults = FaultInjector(self.fault_config, seed)
+        if self.fault_config.active:
+            self.nodes[CONTROL_NODE] = Node(CONTROL_NODE, CONTROL_STATUS_TOPIC,
+                                            COMMAND_TOPIC if self.fault_config.commands_enabled else None)
+        self.stats["faults"] = self.faults.counts
+        self._devices_by_key = {(d.greenhouse_id, d.zone_id, d.sensor.sensor_type): d for d in self.devices}
+
+    def device_for(self, greenhouse_id: str, zone_id: Optional[str], sensor_type: str) -> "Device":
+        return self._devices_by_key[(greenhouse_id, zone_id, sensor_type)]
 
     def _add_device(self, device_id, gh_id, zone_id, node, topic, sensor: SensorDef) -> None:
         # Lệch pha ngẫu nhiên trong một chu kỳ để 111 luồng không gửi dồn cùng một giây.
@@ -234,8 +251,10 @@ class Simulation:
             emit_from = now - timedelta(seconds=self.max_catch_up_s)
         while self.now < now:
             t = min(now, self.now + timedelta(seconds=self.max_step_s))
-            self.model.step(t, (t - self.now).total_seconds())
+            dt = (t - self.now).total_seconds()
+            self.model.step(t, dt)
             self.now = t
+            out.extend(self.faults.tick(self, t, dt))
             out.extend(self._control_pumps(t))
             for device in self.devices:
                 if device.next_due > t:
@@ -244,7 +263,8 @@ class Simulation:
                     while device.next_due <= t:
                         device.next_due += timedelta(seconds=device.sensor.period_s)
                     continue
-                out.append(self._sensor_event(device, t))
+                out.extend(self._sensor_event(device, t))
+            out.extend(self.faults.release(t))
         return out
 
     # --- Cảm biến -------------------------------------------------------------------------
@@ -259,7 +279,13 @@ class Simulation:
         value = min(sensor.valid_max, max(sensor.valid_min, value))
         return round(value, DECIMALS.get(sensor.sensor_type, 2))
 
-    def _sensor_event(self, device: Device, t: datetime) -> Outgoing:
+    def _sensor_event(self, device: Device, t: datetime) -> List[Outgoing]:
+        """Đo một mẫu rồi để bộ chèn lỗi quyết định gửi gì: thường là đúng một bản tin; mất kết nối thì không gửi; bản
+        trễ được giữ lại; bản trùng gửi thêm lần nữa sau; kèm ground truth nếu có lỗi."""
+        payload = self._sensor_payload(device, t)
+        return self.faults.on_sensor_event(self, device, payload, t)
+
+    def _sensor_payload(self, device: Device, t: datetime) -> dict:
         if device.zone_id is None:
             true_value = self.model.greenhouses[device.greenhouse_id].value(device.sensor.sensor_type)
         else:
@@ -289,7 +315,7 @@ class Simulation:
         if device.next_due <= t:  # bị trễ (máy ngủ, lag): bỏ mẫu đã lỡ, không xả dồn
             device.next_due = t + timedelta(seconds=device.sensor.period_s)
         self.stats["sensor_events"] += 1
-        return Outgoing(device.node, device.topic, _dumps(payload))
+        return payload
 
     # --- Bơm --------------------------------------------------------------------------------
 
@@ -334,6 +360,8 @@ class Simulation:
     def _control_pumps(self, t: datetime) -> List[Outgoing]:
         out = []
         for pump in self.pumps.values():
+            if self.faults.pump_forced(pump.node):
+                continue  # pump_fault đang giữ bơm chạy (chạy khô), bộ điều khiển cục bộ tạm dừng
             on = self._pump_on(pump)
             if pump.remote:
                 if on and pump.off_at is not None and t >= pump.off_at:
@@ -357,6 +385,9 @@ class Simulation:
         lệnh được áp dụng thì gửi thêm pump_state mới (retained, chỉ on/off).
         Mô hình được chạy tới ``now`` trước, nên kết quả gồm cả các bản tin tới hạn trong khoảng đó."""
         out = self.advance(now) if now > self.now else []
+        if node == CONTROL_NODE:
+            out.extend(self.faults.handle_command(self, raw, now))
+            return out
         out.extend(self._apply_command(node, raw, now))
         return out
 
