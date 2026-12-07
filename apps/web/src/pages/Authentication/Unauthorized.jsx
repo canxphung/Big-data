@@ -5,7 +5,7 @@ const Unauthorized = () => {
   const navigate = useNavigate();
 
   return (
-    <div className="flex flex-col justify-center items-center min-h-screen bg-gray-100">
+    <div className="flex flex-col justify-center items-center min-h-screen bg-surface-muted p-4">
       <div className="bg-white p-8 rounded-lg shadow-lg max-w-md w-full text-center">
         <div className="text-red-500 text-6xl mb-6">403</div>
 
@@ -33,17 +33,19 @@ const Unauthorized = () => {
           trị viên hoặc quay lại trang trước đó.
         </p>
 
-        <div className="flex gap-4 justify-center">
+        <div className="flex flex-wrap gap-3 justify-center">
           <button
+            type="button"
             onClick={() => navigate("/")}
-            className="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 transition-colors"
+            className="px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors"
           >
             Về trang chủ
           </button>
 
           <button
+            type="button"
             onClick={() => navigate(-1)}
-            className="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400 transition-colors"
+            className="px-4 py-2 bg-gray-200 text-ink rounded-md hover:bg-gray-300 transition-colors"
           >
             Quay lại
           </button>

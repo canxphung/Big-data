@@ -3,9 +3,10 @@ import React, { useState, useEffect } from "react";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
 import Sidebar from "../../components/Sidebar";
+import PageHeader from "../../components/PageHeader";
 import { ScheduleProvider } from "../../contexts/ScheduleContext";
 import { useSchedule } from "../../contexts/scheduleContextStore";
-import { CalendarDays, Clock, Timer, Repeat, Info, CheckSquare, Square, RefreshCw, Pencil, Trash2 } from 'lucide-react'; // Added RefreshCw
+import { CalendarDays, Clock, PlusCircle, RefreshCw, Pencil, Trash2 } from 'lucide-react';
 import NotificationToast from "../../components/NotificationToast";
 
 const daysOfWeekMap = [
@@ -128,13 +129,13 @@ const ScheduleContent = () => {
 
   if (loading && events.length === 0 && history.length === 0) {
     return (
-      <div className="flex min-h-screen">
+      <div className="flex min-h-screen bg-surface-muted">
         <Sidebar />
-        <div className="flex flex-col flex-1 ml-64">
+        <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
           <Header />
-          <div className="flex justify-center items-center flex-grow">
-            <div className="animate-spin rounded-full h-12 w-12 border-t-4 border-blue-500"></div>
-            <span className="ml-4 text-xl font-medium text-gray-600">Đang tải dữ liệu lịch trình...</span>
+          <div className="flex justify-center items-center flex-grow p-6" role="status" aria-live="polite">
+            <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-brand-600" />
+            <span className="ml-3 text-base font-medium text-ink-muted">Đang tải dữ liệu lịch trình...</span>
           </div>
           <Footer />
         </div>
@@ -143,9 +144,9 @@ const ScheduleContent = () => {
   }
 
   return (
-    <div className="flex min-h-screen bg-emerald-50">
+    <div className="flex min-h-screen bg-surface-muted">
       <Sidebar />
-      <div className="flex flex-col flex-1 ml-64">
+      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
         <Header />
          {notification.show && notification.onClose && (
           <NotificationToast
@@ -154,77 +155,79 @@ const ScheduleContent = () => {
             onClose={notification.onClose}
           />
         )}
-        <main className="flex-grow px-4 sm:px-8 py-6">
-          <div className="text-center mb-8">
-            <h1 className="text-3xl sm:text-4xl font-bold text-gray-800 mb-2">Lịch tưới cây</h1>
-            <p className="text-gray-500 text-sm sm:text-base">Quản lý và theo dõi lịch trình tưới cây của bạn.</p>
-          </div>
+        <main className="flex-grow container mx-auto max-w-full px-4 sm:px-6 lg:px-8 py-6">
+          <PageHeader
+            title="Lịch tưới cây"
+            icon={CalendarDays}
+            description="Quản lý và theo dõi lịch trình tưới tự động của bạn."
+          />
 
-          <div className="grid md:grid-cols-3 gap-6 mt-8">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Form Section - Col 1 */}
-            <div className="md:col-span-1 bg-white shadow-xl rounded-2xl p-6 self-start">
-              <h2 className="text-xl font-semibold mb-5 text-gray-700 border-b pb-3">
-                {isEditing ? "✏️ Chỉnh sửa Lịch Trình" : "➕ Thêm Lịch Trình Mới"}
+            <div className="lg:col-span-1 bg-surface shadow-sm border border-border rounded-2xl p-5 sm:p-6 self-start">
+              <h2 className="text-lg sm:text-xl font-semibold mb-5 text-ink border-b border-border pb-3 flex items-center gap-2">
+                {isEditing ? <Pencil size={18} className="text-brand-600" aria-hidden="true" /> : <PlusCircle size={18} className="text-brand-600" aria-hidden="true" />}
+                <span>{isEditing ? "Chỉnh sửa lịch trình" : "Thêm lịch trình mới"}</span>
               </h2>
               <form onSubmit={handleSubmitEvent} className="space-y-4 text-sm">
                 <div>
-                  <label htmlFor="title" className="block font-medium text-gray-700 mb-1">Tên lịch trình <span className="text-red-500">*</span></label>
+                  <label htmlFor="title" className="block font-medium text-ink mb-1">Tên lịch trình <span className="text-status-critical">*</span></label>
                   <input type="text" name="title" id="title" value={formData.title} onChange={handleFormInputChange}
-                    className="w-full p-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500" placeholder="VD: Tưới rau buổi sáng" />
-                  {formErrors.title && <p className="text-red-500 text-xs mt-1">{formErrors.title}</p>}
+                    className="w-full p-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500" placeholder="VD: Tưới rau buổi sáng" />
+                  {formErrors.title && <p className="text-status-critical-text text-xs mt-1">{formErrors.title}</p>}
                 </div>
-                
-                <div>
-                  <label className="block font-medium text-gray-700 mb-1.5">Ngày trong tuần <span className="text-red-500">*</span></label>
-                  <div className="grid grid-cols-4 sm:grid-cols-4 gap-2">
+
+                <fieldset>
+                  <legend className="block font-medium text-ink mb-1.5">Ngày trong tuần <span className="text-status-critical">*</span></legend>
+                  <div className="grid grid-cols-4 gap-2">
                     {daysOfWeekMap.map(day => (
-                      <label key={day.value} htmlFor={`day_${day.value}`} className={`flex items-center space-x-1.5 p-1.5 border rounded-md cursor-pointer text-xs sm:text-sm hover:bg-blue-50 ${formData.days_of_week.includes(day.value) ? 'bg-blue-100 border-blue-400 ring-1 ring-blue-400' : 'border-gray-300'}`}>
+                      <label key={day.value} htmlFor={`day_${day.value}`} className={`flex items-center justify-center gap-1.5 min-h-[38px] p-1.5 border rounded-md cursor-pointer text-xs sm:text-sm hover:bg-brand-50 ${formData.days_of_week.includes(day.value) ? 'bg-brand-100 border-brand-500 ring-1 ring-brand-500 font-medium' : 'border-border-strong'}`}>
                         <input type="checkbox" id={`day_${day.value}`} name="day_toggle" value={day.value}
                                checked={formData.days_of_week.includes(day.value)} onChange={handleFormInputChange}
-                               className="h-3.5 w-3.5 text-blue-600 border-gray-300 rounded focus:ring-blue-500" />
+                               className="h-3.5 w-3.5 text-brand-600 border-border-strong rounded focus:ring-brand-500" />
                         <span>{day.label}</span>
                       </label>
                     ))}
                   </div>
-                   {formErrors.days_of_week && <p className="text-red-500 text-xs mt-1">{formErrors.days_of_week}</p>}
-                </div>
+                   {formErrors.days_of_week && <p className="text-status-critical-text text-xs mt-1">{formErrors.days_of_week}</p>}
+                </fieldset>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                        <label htmlFor="start_time" className="block font-medium text-gray-700 mb-1">Giờ bắt đầu <span className="text-red-500">*</span></label>
+                        <label htmlFor="start_time" className="block font-medium text-ink mb-1">Giờ bắt đầu <span className="text-status-critical">*</span></label>
                         <input type="time" name="start_time" id="start_time" value={formData.start_time} onChange={handleFormInputChange}
-                                className="w-full p-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"/>
-                        {formErrors.start_time && <p className="text-red-500 text-xs mt-1">{formErrors.start_time}</p>}
+                                className="w-full p-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500"/>
+                        {formErrors.start_time && <p className="text-status-critical-text text-xs mt-1">{formErrors.start_time}</p>}
                     </div>
                     <div>
-                        <label htmlFor="duration_minutes" className="block font-medium text-gray-700 mb-1">Thời lượng (phút) <span className="text-red-500">*</span></label>
+                        <label htmlFor="duration_minutes" className="block font-medium text-ink mb-1">Thời lượng (phút) <span className="text-status-critical">*</span></label>
                         <input type="number" name="duration_minutes" id="duration_minutes" min="1" max="120" value={formData.duration_minutes} onChange={handleFormInputChange}
-                            className="w-full p-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500" placeholder="VD: 10" />
-                        {formErrors.duration_minutes && <p className="text-red-500 text-xs mt-1">{formErrors.duration_minutes}</p>}
+                            className="w-full p-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500" placeholder="VD: 10" />
+                        {formErrors.duration_minutes && <p className="text-status-critical-text text-xs mt-1">{formErrors.duration_minutes}</p>}
                     </div>
                 </div>
 
                 <div>
-                  <label htmlFor="description" className="block font-medium text-gray-700 mb-1">Mô tả</label>
+                  <label htmlFor="description" className="block font-medium text-ink mb-1">Mô tả</label>
                   <textarea name="description" id="description" value={formData.description} onChange={handleFormInputChange} rows="2"
-                    className="w-full p-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500" placeholder="Ghi chú thêm (nếu có)"></textarea>
+                    className="w-full p-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500" placeholder="Ghi chú thêm (nếu có)"></textarea>
                 </div>
 
                  <div className="flex items-center pt-1">
-                    <input type="checkbox" name="active" id="active" checked={formData.active} onChange={handleFormInputChange} className="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 mr-2"/>
-                    <label htmlFor="active" className="font-medium text-gray-700">Kích hoạt lịch trình này</label>
+                    <input type="checkbox" name="active" id="active" checked={formData.active} onChange={handleFormInputChange} className="h-4 w-4 text-brand-600 border-border-strong rounded focus:ring-brand-500 mr-2"/>
+                    <label htmlFor="active" className="font-medium text-ink">Kích hoạt lịch trình này</label>
                  </div>
 
                 <div className="flex gap-3 pt-2">
                     <button type="submit"
-                        className="flex-1 bg-blue-600 hover:bg-blue-700 transition text-white font-medium py-2.5 rounded-lg disabled:opacity-70"
+                        className="flex-1 bg-brand-600 hover:bg-brand-700 transition text-white font-medium py-2.5 rounded-lg disabled:opacity-70"
                         disabled={loading}
                     >
                         {isEditing ? "Cập nhật" : "Thêm mới"}
                     </button>
                     {isEditing && (
                         <button type="button" onClick={handleCancelEdit}
-                            className="flex-1 bg-gray-200 hover:bg-gray-300 transition text-gray-700 font-medium py-2.5 rounded-lg">
+                            className="flex-1 bg-gray-200 hover:bg-gray-300 transition text-ink font-medium py-2.5 rounded-lg">
                             Hủy
                         </button>
                     )}
@@ -233,47 +236,48 @@ const ScheduleContent = () => {
             </div>
 
             {/* Event List & History - Col 2 & 3 */}
-            <div className="md:col-span-2 space-y-6">
+            <div className="lg:col-span-2 space-y-6 min-w-0">
                  {/* Upcoming Events */}
-                <div className="bg-white shadow-xl rounded-2xl p-6 overflow-x-auto">
-                <h2 className="text-xl sm:text-2xl font-semibold text-gray-700 mb-4 flex items-center">
-                    <CalendarDays size={22} className="mr-2.5 text-blue-500"/> Danh sách Lịch trình
-                     <button onClick={()=> fetchSchedules()} title="Làm mới danh sách lịch" className="ml-auto p-1.5 rounded-full hover:bg-gray-100 transition-colors disabled:opacity-50" disabled={loading}>
-                        <RefreshCw size={16} className={`text-gray-500 ${loading ? 'animate-spin': ''}`}/>
+                <div className="bg-surface shadow-sm border border-border rounded-2xl p-5 sm:p-6">
+                <h2 className="text-lg sm:text-xl font-semibold text-ink mb-4 flex items-center gap-2">
+                    <CalendarDays size={20} className="text-brand-600 shrink-0" aria-hidden="true"/>
+                    <span>Danh sách lịch trình</span>
+                     <button type="button" onClick={()=> fetchSchedules()} title="Làm mới danh sách lịch" aria-label="Làm mới danh sách lịch" className="ml-auto p-1.5 rounded-full hover:bg-surface-muted transition-colors disabled:opacity-50" disabled={loading}>
+                        <RefreshCw size={16} className={`text-ink-subtle ${loading ? 'animate-spin': ''}`} aria-hidden="true"/>
                     </button>
                 </h2>
-                 {loading && events.length === 0 && <p className="text-gray-500 text-sm">Đang tải danh sách...</p>}
-                 {!loading && events.length === 0 && <p className="text-gray-500 text-sm italic">Chưa có lịch trình nào được tạo.</p>}
+                 {loading && events.length === 0 && <p className="text-ink-subtle text-sm">Đang tải danh sách...</p>}
+                 {!loading && events.length === 0 && <p className="text-ink-subtle text-sm italic">Chưa có lịch trình nào được tạo.</p>}
                 {events.length > 0 && (
-                    <div className="max-h-[400px] overflow-y-auto">
+                    <div className="max-h-[400px] overflow-auto">
                     <table className="w-full text-left text-sm">
-                        <thead className="bg-gray-50 sticky top-0">
+                        <thead className="bg-surface-subtle sticky top-0">
                         <tr>
-                            <th className="p-3 font-semibold text-gray-600">Tên Lịch</th>
-                            <th className="p-3 font-semibold text-gray-600">Ngày tưới</th>
-                            <th className="p-3 font-semibold text-gray-600">Giờ</th>
-                            <th className="p-3 font-semibold text-gray-600">Thời lượng</th>
-                            <th className="p-3 font-semibold text-gray-600">Trạng thái</th>
-                            <th className="p-3 font-semibold text-gray-600 text-center">Thao tác</th>
+                            <th className="p-3 font-semibold text-ink-muted">Tên lịch</th>
+                            <th className="p-3 font-semibold text-ink-muted">Ngày tưới</th>
+                            <th className="p-3 font-semibold text-ink-muted">Giờ</th>
+                            <th className="p-3 font-semibold text-ink-muted">Thời lượng</th>
+                            <th className="p-3 font-semibold text-ink-muted">Trạng thái</th>
+                            <th className="p-3 font-semibold text-ink-muted text-center">Thao tác</th>
                         </tr>
                         </thead>
-                        <tbody className="divide-y divide-gray-100">
+                        <tbody className="divide-y divide-border">
                         {events.map((event) => (
-                            <tr key={event.id} className="hover:bg-blue-50/50 transition-colors">
-                            <td className="p-3 font-medium text-gray-800">{event.name}</td>
-                            <td className="p-3 text-gray-600">
+                            <tr key={event.id} className="hover:bg-brand-50/50 transition-colors">
+                            <td className="p-3 font-medium text-ink">{event.name}</td>
+                            <td className="p-3 text-ink-muted">
                                 {event.days.map(d => daysOfWeekMap.find(m => m.value === d)?.label || d).join(', ')}
                             </td>
-                            <td className="p-3 text-gray-600">{event.start_time}</td>
-                            <td className="p-3 text-gray-600">{event.duration_seconds / 60} phút</td>
+                            <td className="p-3 text-ink-muted whitespace-nowrap">{event.start_time}</td>
+                            <td className="p-3 text-ink-muted whitespace-nowrap">{event.duration_seconds / 60} phút</td>
                             <td className="p-3">
-                                <span className={`px-2 py-0.5 text-xs rounded-full font-semibold ${event.active ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'}`}>
+                                <span className={`inline-block whitespace-nowrap px-2 py-0.5 text-xs rounded-full font-semibold ${event.active ? 'bg-status-ok-bg text-status-ok-text' : 'bg-status-critical-bg text-status-critical-text'}`}>
                                 {event.active ? 'Hoạt động' : 'Tạm dừng'}
                                 </span>
                             </td>
-                            <td className="p-3 text-center">
-                                <button onClick={() => handleEditEvent(event)} title="Chỉnh sửa" className="p-1.5 hover:bg-yellow-100 rounded-full text-yellow-600 transition-colors"><Pencil className="w-4 h-4" /></button>
-                                <button onClick={() => handleDeleteEvent(event.id)} title="Xóa" className="p-1.5 hover:bg-red-100 rounded-full text-red-600 transition-colors ml-1"><Trash2 className="w-4 h-4" /></button>
+                            <td className="p-3 text-center whitespace-nowrap">
+                                <button type="button" onClick={() => handleEditEvent(event)} title="Chỉnh sửa" aria-label={`Chỉnh sửa lịch ${event.name}`} className="p-1.5 hover:bg-amber-100 rounded-full text-amber-700 transition-colors"><Pencil className="w-4 h-4" aria-hidden="true" /></button>
+                                <button type="button" onClick={() => handleDeleteEvent(event.id)} title="Xóa" aria-label={`Xóa lịch ${event.name}`} className="p-1.5 hover:bg-red-100 rounded-full text-status-critical-text transition-colors ml-1"><Trash2 className="w-4 h-4" aria-hidden="true" /></button>
                             </td>
                             </tr>
                         ))}
@@ -284,14 +288,15 @@ const ScheduleContent = () => {
                 </div>
                 
                 {/* History */}
-                <div className="bg-white shadow-xl rounded-2xl p-6 overflow-x-auto">
-                <h2 className="text-xl sm:text-2xl font-semibold text-gray-700 mb-4 flex items-center">
-                    <Clock size={22} className="mr-2.5 text-green-500"/> Lịch sử Tưới
+                <div className="bg-surface shadow-sm border border-border rounded-2xl p-5 sm:p-6">
+                <h2 className="text-lg sm:text-xl font-semibold text-ink mb-4 flex items-center gap-2">
+                    <Clock size={20} className="text-status-ok shrink-0" aria-hidden="true"/>
+                    <span>Lịch sử tưới</span>
                 </h2>
-                 {loading && history.length === 0 && <p className="text-gray-500 text-sm">Đang tải lịch sử...</p>}
-                 {!loading && history.length === 0 && <p className="text-gray-500 text-sm italic">Chưa có dữ liệu lịch sử tưới.</p>}
+                 {loading && history.length === 0 && <p className="text-ink-subtle text-sm">Đang tải lịch sử...</p>}
+                 {!loading && history.length === 0 && <p className="text-ink-subtle text-sm italic">Chưa có dữ liệu lịch sử tưới.</p>}
                  {history.length > 0 && (
-                    <div className="max-h-[300px] overflow-y-auto">
+                    <div className="max-h-[300px] overflow-auto">
                     <table className="w-full text-left text-sm">
                         <thead className="bg-gray-50 sticky top-0">
                         <tr>

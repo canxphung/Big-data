@@ -3,12 +3,13 @@ import React, { useState, useEffect, useCallback } from "react";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
 import Sidebar from "../../components/Sidebar";
+import PageHeader from "../../components/PageHeader";
 import { PermissionGate } from "../../contexts/AuthContext";
 import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
 import { useNavigate } from "react-router-dom";
 import Modal from "../../components/Modal";
 import NotificationToast from "../../components/NotificationToast";
-import { PlusCircle, Trash2, Search, Filter, ChevronDown, ChevronUp, Edit, UserX, UserCheck } from 'lucide-react'; // Icons
+import { PlusCircle, Trash2, UserX, UserCheck, Users, Info } from 'lucide-react';
 import Loading from "../../components/Loading"; // General loading component
 
 
@@ -58,31 +59,31 @@ const CreateUserModal = ({ isOpen, onClose, onCreateUser, isLoading, allRolesFro
     <Modal isOpen={isOpen} onClose={handleClose} title="Tạo người dùng mới">
       <form onSubmit={handleSubmit} className="space-y-4 text-sm">
         <div>
-          <label className="block font-medium text-gray-700">Email (*)</label>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-blue-500 focus:border-blue-500" required />
+          <label htmlFor="admin-create-email" className="block font-medium text-ink">Email (*)</label>
+          <input id="admin-create-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+            className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2 focus:ring-brand-500 focus:border-brand-500" required />
         </div>
         <div>
-          <label className="block font-medium text-gray-700">Mật khẩu (*)</label>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-blue-500 focus:border-blue-500" placeholder="Ít nhất 6 ký tự, có chữ & số" required />
+          <label htmlFor="admin-create-password" className="block font-medium text-ink">Mật khẩu (*)</label>
+          <input id="admin-create-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+            className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2 focus:ring-brand-500 focus:border-brand-500" placeholder="Ít nhất 6 ký tự, có chữ & số" required />
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-            <label className="block font-medium text-gray-700">Họ (*)</label>
-            <input type="text" value={firstName} onChange={(e) => setFirstName(e.target.value)}
-                className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-blue-500 focus:border-blue-500" required />
+            <label htmlFor="admin-create-firstName" className="block font-medium text-ink">Họ (*)</label>
+            <input id="admin-create-firstName" type="text" value={firstName} onChange={(e) => setFirstName(e.target.value)}
+                className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2 focus:ring-brand-500 focus:border-brand-500" required />
             </div>
             <div>
-            <label className="block font-medium text-gray-700">Tên (*)</label>
-            <input type="text" value={lastName} onChange={(e) => setLastName(e.target.value)}
-                className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-blue-500 focus:border-blue-500" required />
+            <label htmlFor="admin-create-lastName" className="block font-medium text-ink">Tên (*)</label>
+            <input id="admin-create-lastName" type="text" value={lastName} onChange={(e) => setLastName(e.target.value)}
+                className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2 focus:ring-brand-500 focus:border-brand-500" required />
             </div>
         </div>
         <div>
-          <label className="block font-medium text-gray-700">Vai trò (*)</label>
-          <select value={roleName} onChange={(e) => setRoleName(e.target.value)}
-            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 bg-white focus:ring-blue-500 focus:border-blue-500">
+          <label htmlFor="admin-create-role" className="block font-medium text-ink">Vai trò (*)</label>
+          <select id="admin-create-role" value={roleName} onChange={(e) => setRoleName(e.target.value)}
+            className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2 bg-surface focus:ring-brand-500 focus:border-brand-500">
             {/* Backend User Service API POST /users cần role là tên string ('customer', 'admin')
                 Hoặc, nếu createUser trong AuthContext có thể xử lý việc gửi roleId nếu backend /users yêu cầu ID.
                 Hiện tại AuthContext.createUser gửi `role` là string tên.
@@ -234,26 +235,30 @@ const Admin = () => {
 
 
   return (
-    <div className="flex min-h-screen">
-      <Sidebar /> {/* Fixed sidebar adjustment in component itself */}
-      <div className="flex flex-col w-full md:w-5/6 ml-0 md:ml-64">
+    <div className="flex min-h-screen bg-surface-muted">
+      <Sidebar />
+      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
         <Header />
          {notification.show && notification.onClose && (
           <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
         )}
-        <main className="flex-grow container mx-auto py-8 px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col sm:flex-row justify-between items-center mb-8 gap-3">
-            <h1 className="text-3xl sm:text-4xl font-bold text-gray-800">
-              Quản lý Người dùng
-            </h1>
-            {/* Add User Button: Uses PERMISSIONS.USER_CREATE from constants via AuthContext */}
-            <PermissionGate permission={PERMISSIONS.USER_CREATE}>
-              <button onClick={() => setIsCreateUserModalOpen(true)}
-                className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-5 rounded-lg transition duration-200 flex items-center justify-center text-sm shadow-md">
-                <PlusCircle className="h-5 w-5 mr-2" />Thêm người dùng
-              </button>
-            </PermissionGate>
-          </div>
+        <main className="flex-grow container mx-auto max-w-full py-6 px-4 sm:px-6 lg:px-8">
+          <PageHeader
+            title="Quản lý người dùng"
+            icon={Users}
+            description="Tạo tài khoản, kích hoạt và phân quyền truy cập hệ thống."
+            actions={(
+              <PermissionGate permission={PERMISSIONS.USER_CREATE}>
+                <button
+                  type="button"
+                  onClick={() => setIsCreateUserModalOpen(true)}
+                  className="bg-brand-600 hover:bg-brand-700 text-white font-semibold py-2 px-4 rounded-lg transition duration-200 inline-flex items-center text-sm shadow-sm"
+                >
+                  <PlusCircle className="h-5 w-5 mr-2" aria-hidden="true" />Thêm người dùng
+                </button>
+              </PermissionGate>
+            )}
+          />
           
           {/* TODO: Add Filters and Search UI here if needed */}
 
@@ -304,24 +309,22 @@ const Admin = () => {
                       <td className="px-5 py-3 text-center whitespace-nowrap">
                         {/* Update isActive via PUT /users/:id/activate or /deactivate, or directly via PUT /users/:id */}
                         <PermissionGate permission={PERMISSIONS.USER_MANAGE}>
-                            <button onClick={() => handleToggleUserActive(user.id, user.isActive)}
+                            <button type="button" onClick={() => handleToggleUserActive(user.id, user.isActive)}
                                 title={user.isActive ? "Vô hiệu hóa" : "Kích hoạt"}
-                                className={`p-1.5 rounded-full hover:bg-opacity-20 transition-colors ${user.isActive ? 'text-yellow-600 hover:bg-yellow-100' : 'text-green-600 hover:bg-green-100'}`}
-                                disabled={isProcessingAction || currentUser?.id === user.id /* Admin can't deactivate self */}
+                                aria-label={`${user.isActive ? "Vô hiệu hóa" : "Kích hoạt"} ${user.email}`}
+                                className={`p-1.5 rounded-full transition-colors ${user.isActive ? 'text-amber-700 hover:bg-amber-100' : 'text-status-ok-text hover:bg-status-ok-bg'}`}
+                                disabled={isProcessingAction || currentUser?.id === user.id}
                             >
-                                {user.isActive ? <UserX size={16} /> : <UserCheck size={16}/>}
+                                {user.isActive ? <UserX size={16} aria-hidden="true" /> : <UserCheck size={16} aria-hidden="true" />}
                             </button>
                         </PermissionGate>
-                        {/* Edit User (redirect to profile page or open a different modal) - Placeholder */}
-                        {/* <PermissionGate permission={PERMISSIONS.USER_UPDATE}>
-                           <button title="Sửa" className="p-1.5 text-blue-600 hover:bg-blue-100 rounded-full transition-colors ml-1 disabled:opacity-50" disabled={isProcessingAction}><Edit size={16}/></button>
-                        </PermissionGate> */}
                         <PermissionGate permission={PERMISSIONS.USER_DELETE}>
-                          <button onClick={() => handleDeleteUser(user.id, `${user.firstName} ${user.lastName}`)}
+                          <button type="button" onClick={() => handleDeleteUser(user.id, `${user.firstName} ${user.lastName}`)}
                             title="Xóa"
-                            className="p-1.5 text-red-600 hover:bg-red-100 rounded-full transition-colors ml-1 disabled:opacity-50"
-                            disabled={isProcessingAction || currentUser?.id === user.id /* Admin can't delete self */}>
-                            <Trash2 size={16}/>
+                            aria-label={`Xóa người dùng ${user.email}`}
+                            className="p-1.5 text-status-critical-text hover:bg-status-critical-bg rounded-full transition-colors ml-1 disabled:opacity-50"
+                            disabled={isProcessingAction || currentUser?.id === user.id}>
+                            <Trash2 size={16} aria-hidden="true"/>
                           </button>
                         </PermissionGate>
                       </td>

@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
 import Sidebar from '../../components/Sidebar';
+import PageHeader from '../../components/PageHeader';
 import aiAnalyticsService from '../../utils/aiAnalyticsService'; // Import updated service
 import NotificationToast from '../../components/NotificationToast';
 import { TrendingUp, BarChart3, Filter, AlertCircle, Info } from 'lucide-react'; // Changed BarChart to BarChart3 for variety
@@ -71,42 +72,48 @@ const AdvancedAnalytics = () => {
   }
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen bg-surface-muted">
       <Sidebar />
-      <div className="flex flex-col w-full md:w-5/6 ml-0 md:ml-64"> {/* Adjust margin */}
+      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
         <Header />
         {notification.show && notification.onClose && (
           <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
         )}
-        <main className="flex-grow p-4 sm:p-6 bg-gray-100">
-          <h1 className="text-2xl sm:text-3xl font-bold text-center mb-6 sm:mb-8 text-gray-700">
-             <TrendingUp size={30} className="inline-block mr-3 text-purple-500"/>Phân tích Nâng cao & Dự đoán AI
-          </h1>
+        <main className="flex-grow container mx-auto max-w-full p-4 sm:p-6">
+          <PageHeader
+            title="Phân tích nâng cao & dự đoán AI"
+            icon={TrendingUp}
+            description="Xem biểu đồ xu hướng dự đoán và phân tích tương quan từ dịch vụ AI."
+          />
 
-          <div className="mb-6 bg-white p-4 sm:p-6 rounded-xl shadow-lg border border-gray-200">
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-                {/* Tabs */}
-                <div className="flex border-b border-gray-200">
+          <div className="mb-6 bg-surface p-4 sm:p-6 rounded-xl shadow-sm border border-border">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div role="tablist" aria-label="Loại phân tích AI" className="flex border-b border-border">
                     <button
-                    className={`px-3 sm:px-4 py-2.5 font-medium text-sm sm:text-base border-b-2 transition-colors flex items-center ${selectedAnalysisType === 'prediction' ? 'text-blue-600 border-blue-600' : 'text-gray-500 hover:text-gray-700 border-transparent hover:border-gray-300'}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedAnalysisType === 'prediction'}
+                    className={`px-3 sm:px-4 py-2.5 font-medium text-sm sm:text-base border-b-2 transition-colors flex items-center whitespace-nowrap ${selectedAnalysisType === 'prediction' ? 'text-brand-700 border-brand-600' : 'text-ink-subtle hover:text-ink border-transparent hover:border-border-strong'}`}
                     onClick={() => setSelectedAnalysisType('prediction')} >
-                    <TrendingUp className="inline-block w-4 h-4 sm:w-5 sm:h-5 mr-2" /> Dự đoán
+                    <TrendingUp className="inline-block w-4 h-4 sm:w-5 sm:h-5 mr-2" aria-hidden="true" /> Dự đoán
                     </button>
                     <button
-                    className={`px-3 sm:px-4 py-2.5 font-medium text-sm sm:text-base border-b-2 transition-colors flex items-center ${selectedAnalysisType === 'correlation' ? 'text-blue-600 border-blue-600' : 'text-gray-500 hover:text-gray-700 border-transparent hover:border-gray-300'}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedAnalysisType === 'correlation'}
+                    className={`px-3 sm:px-4 py-2.5 font-medium text-sm sm:text-base border-b-2 transition-colors flex items-center whitespace-nowrap ${selectedAnalysisType === 'correlation' ? 'text-brand-700 border-brand-600' : 'text-ink-subtle hover:text-ink border-transparent hover:border-border-strong'}`}
                     onClick={() => setSelectedAnalysisType('correlation')} >
-                    <BarChart3 className="inline-block w-4 h-4 sm:w-5 sm:h-5 mr-2" /> Tương quan
+                    <BarChart3 className="inline-block w-4 h-4 sm:w-5 sm:h-5 mr-2" aria-hidden="true" /> Tương quan
                     </button>
                 </div>
-                 {/* Filters */}
-                <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3 text-sm">
-                    <Filter className="w-5 h-5 text-gray-500 hidden sm:block" />
-                    <label htmlFor="startDate" className="sr-only sm:not-sr-only font-medium text-gray-700">Từ:</label>
-                    <input type="date" id="startDate" value={filterStartDate} onChange={(e) => setFilterStartDate(e.target.value)} className="border border-gray-300 p-2 rounded-md focus:ring-1 focus:ring-blue-500"/>
-                    <label htmlFor="endDate" className="sr-only sm:not-sr-only font-medium text-gray-700">Đến:</label>
-                    <input type="date" id="endDate" value={filterEndDate} onChange={(e) => setFilterEndDate(e.target.value)} className="border border-gray-300 p-2 rounded-md focus:ring-1 focus:ring-blue-500"/>
-                    <button onClick={handleApplyFilters} disabled={isLoadingAnalytics}
-                        className="w-full sm:w-auto px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 transition text-sm disabled:opacity-70">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 text-sm">
+                    <Filter className="w-5 h-5 text-ink-subtle hidden sm:block shrink-0" aria-hidden="true" />
+                    <label htmlFor="startDate" className="font-medium text-ink sm:sr-only">Từ ngày</label>
+                    <input type="date" id="startDate" aria-label="Từ ngày" value={filterStartDate} onChange={(e) => setFilterStartDate(e.target.value)} className="border border-border-strong p-2 rounded-md focus:ring-2 focus:ring-brand-500"/>
+                    <label htmlFor="endDate" className="font-medium text-ink sm:sr-only">Đến ngày</label>
+                    <input type="date" id="endDate" aria-label="Đến ngày" value={filterEndDate} onChange={(e) => setFilterEndDate(e.target.value)} className="border border-border-strong p-2 rounded-md focus:ring-2 focus:ring-brand-500"/>
+                    <button type="button" onClick={handleApplyFilters} disabled={isLoadingAnalytics}
+                        className="w-full sm:w-auto px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition text-sm disabled:opacity-70">
                         Áp dụng
                     </button>
                 </div>

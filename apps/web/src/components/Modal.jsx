@@ -1,19 +1,96 @@
-import React from "react";
+import React, { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
 const Modal = ({ isOpen, onClose, title, children }) => {
+  const titleId = useId();
+  const dialogRef = useRef(null);
+  const previousFocusRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    previousFocusRef.current = document.activeElement;
+
+    const focusTimer = setTimeout(() => {
+      const panel = dialogRef.current;
+      if (!panel) return;
+      const focusables = panel.querySelectorAll(FOCUSABLE_SELECTOR);
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        panel.focus();
+      }
+    }, 0);
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose?.();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const panel = dialogRef.current;
+      if (!panel) return;
+      const focusables = Array.from(panel.querySelectorAll(FOCUSABLE_SELECTOR));
+      if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      clearTimeout(focusTimer);
+      document.removeEventListener("keydown", handleKeyDown);
+      if (previousFocusRef.current && typeof previousFocusRef.current.focus === "function") {
+        previousFocusRef.current.focus();
+      }
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0   bg-opacity-90 flex items-center justify-center z-50">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-8 relative animate-fadeIn">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose?.();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-5 sm:p-6 shadow-2xl animate-fadeIn"
+      >
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+          aria-label="Đóng hộp thoại"
+          className="absolute right-4 top-4 rounded-lg p-1 text-ink-subtle hover:bg-surface-muted hover:text-ink"
         >
-          <X size={24} />
+          <X size={22} aria-hidden="true" />
         </button>
-        <h2 className="text-2xl font-bold mb-6 text-center text-green-700">
+        <h2 id={titleId} className="mb-5 pr-8 text-xl sm:text-2xl font-bold text-center text-brand-700">
           {title}
         </h2>
         <div>{children}</div>

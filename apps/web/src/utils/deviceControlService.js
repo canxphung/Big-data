@@ -392,11 +392,25 @@ class DeviceControlService {
     return alerts;
   }
   
-  recordOperation(device, action, details) { /* ... as before ... */ 
+  recordOperation(device, action, details) {
       this.operationHistory.push({device, action, timestamp: new Date().toISOString(), ...details});
       if (this.operationHistory.length > 50) this.operationHistory.shift();
   }
-  // isCacheValid, notifyStatusSubscribers, subscribeToStatusUpdates, getPerformanceMetrics: Keep as before
+
+  notifyStatusSubscribers(deviceName, data) {
+      this.statusSubscribers.forEach((callback) => {
+          try {
+              callback(deviceName, data);
+          } catch (err) {
+              console.error("Status subscriber callback error:", err);
+          }
+      });
+  }
+
+  subscribeToStatusUpdates(callback) {
+      this.statusSubscribers.add(callback);
+      return () => this.statusSubscribers.delete(callback);
+  }
 
   getSafetyLimits(){ // Can be fetched from config if dynamic
       return this.safetyLimits;

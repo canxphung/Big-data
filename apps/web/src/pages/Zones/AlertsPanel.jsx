@@ -56,10 +56,10 @@ const AlertsPanel = ({ activeAlerts, activeError, greenhouseIds, sensors, timeZo
           <BellRing size={18} className="text-indigo-500" /> Cảnh báo
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-gray-300 p-0.5 text-xs">
+          <div role="tablist" aria-label="Chế độ xem cảnh báo" className="flex rounded-lg border border-gray-300 p-0.5 text-xs">
             {[['active', `Đang mở (${(activeAlerts || []).length})`], ['recent', '24 giờ qua']].map(([key, text]) => (
-              <button key={key} type="button" onClick={() => setTab(key)}
-                className={`rounded-md px-2.5 py-1 ${tab === key ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>
+              <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+                className={`whitespace-nowrap rounded-md px-2.5 py-1 ${tab === key ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>
                 {text}
               </button>
             ))}
@@ -71,9 +71,9 @@ const AlertsPanel = ({ activeAlerts, activeError, greenhouseIds, sensors, timeZo
             <option value="warning">Cảnh báo</option>
           </select>
           {tab === 'recent' && (
-            <button type="button" onClick={() => loadRecent(false)} title="Tải lại"
+            <button type="button" onClick={() => loadRecent(false)} title="Tải lại" aria-label="Tải lại cảnh báo"
               className="rounded-md p-1.5 text-gray-500 hover:bg-gray-100">
-              <RefreshCw size={14} className={recent.loading ? 'animate-spin' : ''} />
+              <RefreshCw size={14} className={recent.loading ? 'animate-spin' : ''} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -116,7 +116,7 @@ const AlertsPanel = ({ activeAlerts, activeError, greenhouseIds, sensors, timeZo
                     <td className="px-2 py-2 text-gray-700">{def?.label || a.sensor_type}</td>
                     <td className="px-2 py-2 text-gray-700">{RULE_LABEL[a.rule] || a.rule}</td>
                     <td className="px-2 py-2">
-                      <span className={`rounded-full border px-2 py-0.5 text-xs ${style.chip}`}>{style.label}</span>
+                      <span className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-xs ${style.chip}`}>{style.label}</span>
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-right text-gray-700">
                       {a.value === null || a.value === undefined ? '—'

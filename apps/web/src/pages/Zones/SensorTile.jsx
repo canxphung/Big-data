@@ -17,7 +17,7 @@ const SensorTile = ({ sensorType, definition, reading, active, onSelect }) => {
       <div className="flex items-start justify-between gap-2">
         <span className="text-xs font-medium text-gray-500">{definition?.label || sensorType}</span>
         {definition?.scope === 'greenhouse' && (
-          <span className="text-[10px] uppercase tracking-wide text-indigo-600 bg-indigo-50 rounded px-1">Nhà kính</span>
+          <span className="shrink-0 whitespace-nowrap text-[10px] uppercase tracking-wide text-indigo-600 bg-indigo-50 rounded px-1">Nhà kính</span>
         )}
       </div>
       <div className={`mt-1 text-xl font-bold ${reading && !stale ? 'text-gray-800' : 'text-gray-400'}`}>
@@ -25,10 +25,10 @@ const SensorTile = ({ sensorType, definition, reading, active, onSelect }) => {
         <span className="ml-1 text-sm font-normal text-gray-500">{definition?.unit}</span>
       </div>
       <div className="mt-2 flex items-center justify-between gap-2">
-        <span className={`text-xs rounded-full border px-2 py-0.5 ${style.chip}`}>
+        <span className={`whitespace-nowrap text-xs rounded-full border px-2 py-0.5 ${style.chip}`}>
           {!reading ? 'Chưa có dữ liệu' : stale ? 'Dữ liệu cũ' : style.label}
         </span>
-        <span className="text-[11px] text-gray-400">{reading ? formatAge(reading.age_s) : ''}</span>
+        <span className="whitespace-nowrap text-[11px] text-gray-400">{reading ? formatAge(reading.age_s) : ''}</span>
       </div>
     </button>
   );

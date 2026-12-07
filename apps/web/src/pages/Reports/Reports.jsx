@@ -3,6 +3,7 @@ import { AlertTriangle, FileText, RefreshCw } from 'lucide-react';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
 import Sidebar from '../../components/Sidebar';
+import PageHeader from '../../components/PageHeader';
 import Graph from '../../components/Graph';
 import DailyStatsPanel from '../Zones/DailyStatsPanel';
 import AlertsPanel from '../Zones/AlertsPanel';
@@ -56,39 +57,45 @@ const Reports = () => {
       <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
         <Header />
         <main className="flex-grow container mx-auto max-w-full py-6 px-4 sm:px-6 lg:px-8 space-y-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <h1 className="flex items-center text-2xl sm:text-3xl font-bold text-gray-700">
-                <FileText size={28} className="mr-3 text-indigo-500" /> Báo cáo dữ liệu
-              </h1>
-              <p className="mt-1 text-sm text-gray-500">Dữ liệu tổng hợp, thống kê B1 và cảnh báo Q4; không có báo cáo mẫu.</p>
-            </div>
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="text-sm text-gray-600">
-                <span className="mb-1 block">Zone</span>
-                <select
-                  className="min-w-44 rounded-lg border border-gray-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  value={selectedZone ? `${gh}/${zone}` : ''}
-                  onChange={(event) => {
-                    const [nextGh, nextZone] = event.target.value.split('/');
-                    selectZone(nextGh, nextZone);
-                  }}
-                  disabled={!greenhouses.length}
+          <PageHeader
+            title="Báo cáo dữ liệu"
+            icon={FileText}
+            iconClassName="text-indigo-500"
+            description="Dữ liệu tổng hợp, thống kê B1 và cảnh báo Q4; không có báo cáo mẫu."
+            meta={history.lastUpdated ? `Cập nhật gần nhất: ${history.lastUpdated.toLocaleString('vi-VN')}` : null}
+            actions={(
+              <>
+                <label htmlFor="reports-zone-select" className="text-sm text-gray-600">
+                  <span className="mb-1 block">Zone</span>
+                  <select
+                    id="reports-zone-select"
+                    className="min-w-44 rounded-lg border border-gray-300 bg-white px-3 py-2 focus:ring-2 focus:ring-indigo-500"
+                    value={selectedZone ? `${gh}/${zone}` : ''}
+                    onChange={(event) => {
+                      const [nextGh, nextZone] = event.target.value.split('/');
+                      selectZone(nextGh, nextZone);
+                    }}
+                    disabled={!greenhouses.length}
+                  >
+                    {!greenhouses.length && <option value="">Chưa có zone</option>}
+                    {greenhouses.map((greenhouse) => (
+                      <optgroup key={greenhouse.greenhouse_id} label={greenhouse.greenhouse_id}>
+                        {greenhouse.zones.map((item) => <option key={item.zone_id} value={`${greenhouse.greenhouse_id}/${item.zone_id}`}>{item.zone_id}</option>)}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => { history.refresh(); alerts.refresh(); }}
+                  disabled={history.loading}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-700 disabled:opacity-60"
                 >
-                  {!greenhouses.length && <option value="">Chưa có zone</option>}
-                  {greenhouses.map((greenhouse) => (
-                    <optgroup key={greenhouse.greenhouse_id} label={greenhouse.greenhouse_id}>
-                      {greenhouse.zones.map((item) => <option key={item.zone_id} value={`${greenhouse.greenhouse_id}/${item.zone_id}`}>{item.zone_id}</option>)}
-                    </optgroup>
-                  ))}
-                </select>
-              </label>
-              <button type="button" onClick={() => { history.refresh(); alerts.refresh(); }} disabled={history.loading}
-                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-700 disabled:opacity-60">
-                <RefreshCw size={16} className={history.loading || refreshing ? 'animate-spin' : ''} /> Làm mới
-              </button>
-            </div>
-          </div>
+                  <RefreshCw size={16} className={history.loading || refreshing ? 'animate-spin' : ''} aria-hidden="true" /> Làm mới
+                </button>
+              </>
+            )}
+          />
 
           {(topologyError || history.error || history.stale) && (
             <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">

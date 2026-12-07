@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
 import Sidebar from '../../components/Sidebar';
+import PageHeader from '../../components/PageHeader';
 import aiRecommendationsService from '../../utils/aiRecommendationsService'; // Updated service
 import NotificationToast from '../../components/NotificationToast';
 import { Lightbulb, Droplet, Thermometer, CalendarCheck, History, Send, AlertTriangle, CheckCircle, ListChecks, Clock4 } from 'lucide-react';
@@ -107,11 +108,12 @@ const RecommendationHistoryCard = ({ item, onResend }) => {
       )}
       
       {isActionable && onResend && (
-          <button 
+          <button
+            type="button"
             onClick={() => onResend(item.id)}
-            className="w-full mt-2 text-xs py-1.5 px-3 bg-blue-500 hover:bg-blue-600 text-white rounded-md transition-colors flex items-center justify-center"
+            className="w-full mt-2 text-xs py-1.5 px-3 bg-brand-600 hover:bg-brand-700 text-white rounded-md transition-colors flex items-center justify-center"
           >
-              <Send size={14} className="mr-1.5"/> Gửi lại lệnh tưới
+              <Send size={14} className="mr-1.5" aria-hidden="true"/> Gửi lại lệnh tưới
           </button>
       )}
     </div>
@@ -128,7 +130,7 @@ const daysOfWeekMap = [
   { value: 'sunday', label: 'Chủ nhật' },
 ];
 
-const OptimizedScheduleDisplay = ({ scheduleData }) => {
+const OptimizedScheduleDisplay = ({ scheduleData, onApplyUnavailable }) => {
   // scheduleData from GET /api/recommendation/optimize/schedule
   // { schedule: [{ day, schedule: [{ time, duration_minutes, effectiveness }] }], analysis_period_days, recommendation (text) }
   if (!scheduleData || !scheduleData.schedule || scheduleData.schedule.length === 0) {
@@ -165,11 +167,10 @@ const OptimizedScheduleDisplay = ({ scheduleData }) => {
             ))}
         </div>
         <div className="mt-4 text-center">
-            <button 
-                // onClick={() => aiRecommendationsService.applyOptimizedScheduleToCore(scheduleData)} // Placeholder for future
-                onClick={() => alert("Chức năng 'Áp dụng lịch' đang được phát triển!")}
-                className="px-6 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium transition-colors text-sm disabled:opacity-50"
-                // disabled={true} // Enable when implemented
+            <button
+                type="button"
+                onClick={() => onApplyUnavailable?.("Chức năng 'Áp dụng lịch' đang được phát triển.")}
+                className="px-6 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg font-medium transition-colors text-sm disabled:opacity-50"
             >
                 Áp dụng lịch tối ưu này (Tính năng đang phát triển)
             </button>
@@ -236,30 +237,33 @@ const AIRecommendationsPage = () => {
       }
   };
 
-  const tabButtonClass = (tabName) => 
-    `px-4 py-2.5 font-medium text-sm sm:text-base border-b-2 transition-colors hover:bg-gray-50 ${
-    activeTab === tabName ? 'border-blue-500 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'
+  const tabButtonClass = (tabName) =>
+    `px-4 py-2.5 font-medium text-sm sm:text-base border-b-2 transition-colors hover:bg-surface-subtle inline-flex items-center whitespace-nowrap ${
+    activeTab === tabName ? 'border-brand-600 text-brand-700' : 'border-transparent text-ink-subtle hover:text-ink'
   }`;
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen bg-surface-muted">
       <Sidebar />
-      <div className="flex flex-col w-full md:w-5/6 ml-0 md:ml-64">
+      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
         <Header />
         {notification.show && notification.onClose && (
           <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
         )}
-        <main className="flex-grow p-4 sm:p-6 bg-gray-100">
-          <h1 className="text-2xl sm:text-3xl font-bold text-center mb-6 sm:mb-8 text-gray-700">
-            <Lightbulb size={30} className="inline-block mr-3 text-yellow-400"/>Khuyến nghị Thông minh từ AI
-          </h1>
+        <main className="flex-grow container mx-auto max-w-full p-4 sm:p-6">
+          <PageHeader
+            title="Khuyến nghị thông minh từ AI"
+            icon={Lightbulb}
+            iconClassName="text-amber-500"
+            description="Lịch sử khuyến nghị tưới và gợi ý tối ưu lịch trình."
+          />
 
-          <div className="mb-6 border-b border-gray-200 flex justify-center">
-            <button className={tabButtonClass('history')} onClick={() => setActiveTab('history')}>
-                <History size={18} className="inline mr-1.5"/> Lịch sử Khuyến nghị
+          <div role="tablist" aria-label="Nhóm khuyến nghị AI" className="mb-6 border-b border-border flex flex-wrap justify-center gap-2">
+            <button type="button" role="tab" aria-selected={activeTab === 'history'} className={tabButtonClass('history')} onClick={() => setActiveTab('history')}>
+                <History size={18} className="mr-1.5" aria-hidden="true"/> Lịch sử khuyến nghị
             </button>
-            <button className={tabButtonClass('optimizedSchedule')} onClick={() => setActiveTab('optimizedSchedule')}>
-                <CalendarCheck size={18} className="inline mr-1.5"/> Lịch Tưới Tối ưu
+            <button type="button" role="tab" aria-selected={activeTab === 'optimizedSchedule'} className={tabButtonClass('optimizedSchedule')} onClick={() => setActiveTab('optimizedSchedule')}>
+                <CalendarCheck size={18} className="mr-1.5" aria-hidden="true"/> Lịch tưới tối ưu
             </button>
           </div>
 
@@ -277,7 +281,7 @@ const AIRecommendationsPage = () => {
 
           {activeTab === 'optimizedSchedule' && (
             isLoadingOptimized ? <Loading /> : (
-              <OptimizedScheduleDisplay scheduleData={optimizedSchedule} />
+              <OptimizedScheduleDisplay scheduleData={optimizedSchedule} onApplyUnavailable={(msg) => showToast(msg, "info")} />
             )
           )}
         </main>

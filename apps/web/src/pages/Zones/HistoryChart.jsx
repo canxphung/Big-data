@@ -49,16 +49,16 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
               + (data.truncated ? ' (đã cắt bớt)' : '') : ''}
           </span>
         </h3>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {RANGES.map((r) => (
-            <button key={r.key} type="button" onClick={() => setRangeKey(r.key)}
+            <button key={r.key} type="button" aria-pressed={rangeKey === r.key} onClick={() => setRangeKey(r.key)}
               className={`text-xs rounded-md px-2.5 py-1 border ${rangeKey === r.key
                 ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
               {r.label}
             </button>
           ))}
-          <button type="button" onClick={refresh} title="Tải lại" className="ml-1 p-1.5 rounded-md text-gray-500 hover:bg-gray-100">
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          <button type="button" onClick={refresh} title="Tải lại" aria-label="Tải lại biểu đồ lịch sử" className="ml-1 p-1.5 rounded-md text-gray-500 hover:bg-gray-100">
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
           </button>
         </div>
       </div>

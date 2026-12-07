@@ -60,7 +60,7 @@ const ZoneComparisonChart = ({ gh, sensorType, definition, timeZone }) => {
         </h3>
         <div className="flex items-center gap-1">
           {RANGES.map((r) => (
-            <button key={r.key} type="button" onClick={() => setRangeKey(r.key)}
+            <button key={r.key} type="button" aria-pressed={rangeKey === r.key} onClick={() => setRangeKey(r.key)}
               className={`text-xs rounded-md px-2.5 py-1 border ${rangeKey === r.key
                 ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
               {r.label}

@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, CheckCircle, Clock, RefreshCw, Wifi, WifiOff }
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
 import Sidebar from '../../components/Sidebar';
+import PageHeader from '../../components/PageHeader';
 import NotificationButton from '../../components/NotificationButton';
 import DevicesCard from '../Devices/DevicesCard';
 import { useSensorData } from '../../hooks/useSensorData';
@@ -48,48 +49,52 @@ const Home = () => {
         <Header />
         <NotificationButton />
         <main className="flex-grow p-4 sm:p-6">
-          <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-gray-800">Tổng quan nhà kính</h1>
-              <p className="mt-1 flex items-center gap-1.5 text-sm text-gray-500">
-                {error ? <WifiOff size={16} /> : <Wifi size={16} />}
-                {selectedLabel}
-                {lastUpdated ? ` · đo gần nhất ${lastUpdated.toLocaleString('vi-VN')}` : ' · chưa có thời điểm đo'}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="text-sm text-gray-600">
-                <span className="mb-1 block">Zone</span>
-                <select
-                  className="min-w-44 rounded-lg border border-gray-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  value={selectedZone ? `${selectedZone.gh}/${selectedZone.zone}` : ''}
-                  onChange={(event) => {
-                    const [nextGh, nextZone] = event.target.value.split('/');
-                    selectZone(nextGh, nextZone);
-                  }}
-                  disabled={!greenhouses.length}
+          <PageHeader
+            title="Tổng quan nhà kính"
+            description="Theo dõi nhanh các chỉ số chính và cảnh báo đang mở theo zone."
+            meta={(
+              <>
+                {error ? <WifiOff size={16} aria-hidden="true" /> : <Wifi size={16} aria-hidden="true" />}
+                <span>{selectedLabel}</span>
+                <span>{lastUpdated ? `· đo gần nhất ${lastUpdated.toLocaleString('vi-VN')}` : '· chưa có thời điểm đo'}</span>
+              </>
+            )}
+            actions={(
+              <>
+                <label htmlFor="home-zone-select" className="text-sm text-gray-600">
+                  <span className="mb-1 block">Zone</span>
+                  <select
+                    id="home-zone-select"
+                    className="min-w-44 rounded-lg border border-gray-300 bg-white px-3 py-2 focus:ring-2 focus:ring-brand-500"
+                    value={selectedZone ? `${selectedZone.gh}/${selectedZone.zone}` : ''}
+                    onChange={(event) => {
+                      const [nextGh, nextZone] = event.target.value.split('/');
+                      selectZone(nextGh, nextZone);
+                    }}
+                    disabled={!greenhouses.length}
+                  >
+                    {!greenhouses.length && <option value="">Chưa có zone</option>}
+                    {greenhouses.map((greenhouse) => (
+                      <optgroup key={greenhouse.greenhouse_id} label={greenhouse.greenhouse_id}>
+                        {greenhouse.zones.map((zone) => (
+                          <option key={zone.zone_id} value={`${greenhouse.greenhouse_id}/${zone.zone_id}`}>{zone.zone_id}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={refresh}
+                  disabled={refreshing}
+                  className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm text-white hover:bg-brand-700 disabled:opacity-60"
                 >
-                  {!greenhouses.length && <option value="">Chưa có zone</option>}
-                  {greenhouses.map((greenhouse) => (
-                    <optgroup key={greenhouse.greenhouse_id} label={greenhouse.greenhouse_id}>
-                      {greenhouse.zones.map((zone) => (
-                        <option key={zone.zone_id} value={`${greenhouse.greenhouse_id}/${zone.zone_id}`}>{zone.zone_id}</option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                onClick={refresh}
-                disabled={refreshing}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-60"
-              >
-                <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
-                {refreshing ? 'Đang cập nhật' : 'Làm mới'}
-              </button>
-            </div>
-          </div>
+                  <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />
+                  {refreshing ? 'Đang cập nhật' : 'Làm mới'}
+                </button>
+              </>
+            )}
+          />
 
           <div role="status" className={`mb-6 flex items-start gap-3 rounded-xl border p-4 ${summary.style}`}>
             <SummaryIcon size={22} className="mt-0.5 shrink-0" />
@@ -105,7 +110,7 @@ const Home = () => {
               <section aria-labelledby="home-sensors">
                 <div className="mb-3 flex items-center justify-between">
                   <h2 id="home-sensors" className="text-lg font-semibold text-gray-700">Cảm biến chính</h2>
-                  <span className="text-xs text-gray-500">{overallStatus}</span>
+                  <span className="text-xs font-medium text-gray-500">{statusStyle(overallStatus).label}</span>
                 </div>
                 {cards.some((card) => card.value !== null) ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

@@ -98,36 +98,36 @@ const PumpControl = ({ gh, zone, canControl, timeZone }) => {
 
       {canControl ? (
         <div className="mt-4 space-y-3">
-          <label className="flex items-center gap-2 text-sm text-gray-600">
-            Thời gian tưới
-            <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}
-              className="rounded-md border border-gray-300 px-2 py-1 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+            <label htmlFor="pump-duration-select" className="font-medium">Thời gian tưới</label>
+            <select id="pump-duration-select" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}
+              className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm">
               {DURATIONS.map((m) => <option key={m} value={m}>{m} phút</option>)}
             </select>
-          </label>
-          <div className="flex gap-2">
+          </div>
+          <div className="flex flex-wrap gap-2">
             <button type="button" disabled={sending} onClick={() => send('on')}
-              className="flex-1 rounded-lg bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">
+              className="flex-1 min-w-[7rem] rounded-lg bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">
               Bật {minutes} phút
             </button>
             <button type="button" disabled={sending} onClick={() => send('off')}
-              className="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+              className="flex-1 min-w-[5rem] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
               Tắt
             </button>
           </div>
         </div>
       ) : (
-        <p className="mt-4 text-xs text-gray-400">Chỉ quản trị viên hoặc quản lý mới điều khiển được bơm.</p>
+        <p className="mt-4 text-xs text-gray-500">Chỉ quản trị viên hoặc quản lý mới điều khiển được bơm.</p>
       )}
 
       {command && (
-        <p className={`mt-3 text-xs ${command.status === 'applied' ? 'text-emerald-700' : command.status === 'pending' ? 'text-gray-500' : 'text-red-600'}`}>
+        <p role="status" aria-live="polite" className={`mt-3 text-xs ${command.status === 'applied' ? 'text-emerald-700' : command.status === 'pending' ? 'text-gray-600' : 'text-red-600'}`}>
           Lệnh {command.action === 'on' ? 'bật' : 'tắt'}: {command.timedOut ? 'chưa có phản hồi, xem lại sau'
             : RESULT_TEXT[command.status] || command.status}
           {command.reason ? ` (${command.reason})` : ''}
         </p>
       )}
-      {sendError && <p className="mt-3 text-xs text-red-600">{sendError}</p>}
+      {sendError && <p role="alert" className="mt-3 text-xs text-red-600">{sendError}</p>}
     </div>
   );
 };

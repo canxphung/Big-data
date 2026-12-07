@@ -199,7 +199,12 @@ const SignUp = () => {
                             autoComplete={field.name === "email" ? "email" : field.name === "password" ? "new-password" : "off"}
                         />
                         {field.icon && (
-                            <button type="button" tabIndex={-1} onClick={field.onIconClick} className="absolute inset-y-0 right-0 px-3 flex items-center text-gray-500 hover:text-blue-600">
+                            <button
+                                type="button"
+                                onClick={field.onIconClick}
+                                aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                                className="absolute inset-y-0 right-0 px-3 flex items-center rounded text-ink-subtle hover:text-brand-600"
+                            >
                                 {field.icon}
                             </button>
                         )}

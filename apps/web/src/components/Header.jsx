@@ -1,40 +1,43 @@
 import React from "react";
+import { Link } from "react-router-dom";
 import { LogOut } from "lucide-react";
-import logo from "../assets/picture/water.png"; // Import logo
+import logo from "../assets/picture/water.png";
 import { useAuth } from "../contexts/authContextStore";
 
 const Header = () => {
   const { logout } = useAuth();
 
   const handleLogout = () => {
-    logout(); // Hàm logout trong AuthContext sẽ xử lý việc chuyển hướng
+    logout();
   };
 
   return (
-    <header className="bg-gray-800 text-white py-4">
-      <div className="container mx-auto flex justify-between items-center">
-        {/* Logo và tên */}
-        <div className="flex items-center justify-center flex-grow cursor-pointer">
-          <a href="/about">
-            <img src={logo} alt="HCMUT Logo" className="h-10 mr-3" />
-          </a>
-          <div className="text-lg font-bold">
-            <a href="/" className="">
-              Smart water
-            </a>
-          </div>
+    <header className="sticky top-0 z-30 border-b border-gray-700 bg-gray-800 px-4 py-3 pl-14 text-white md:pl-6">
+      <div className="container mx-auto flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Link
+            to="/about"
+            aria-label="Giới thiệu SmartWater"
+            className="shrink-0 rounded focus-visible:outline-white"
+          >
+            <img src={logo} alt="Logo SmartWater" className="h-9 w-9 object-contain" />
+          </Link>
+          <Link
+            to="/"
+            className="truncate text-lg font-bold tracking-tight hover:text-brand-200 focus-visible:outline-white rounded"
+          >
+            SmartWater
+          </Link>
         </div>
 
-        {/* Biểu tượng đăng xuất nằm ở bên phải và cách mép phải */}
-        <div className=" mx-3 border-t border-gray-700">
-          <button
-            onClick={handleLogout}
-            className="flex items-center w-full hover:bg-red-500 bg-red-600 px-3 py-2 rounded transition-colors"
-          >
-            <LogOut size={16} className="mr-2" />
-            <span>Đăng xuất</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-red-500 focus-visible:outline-white"
+        >
+          <LogOut size={16} aria-hidden="true" />
+          <span>Đăng xuất</span>
+        </button>
       </div>
     </header>
   );

@@ -1,17 +1,32 @@
 // src/components/NotificationButton.jsx
 import { useState, useRef, useEffect } from "react";
-import { Bell, BellDot, X } from "lucide-react"; // Added X for close button
+import { Bell, BellDot, X } from "lucide-react";
+
+const INITIAL_NOTIFICATIONS = [
+  {
+    id: 1,
+    title: "Hệ thống cập nhật",
+    message: "Phiên bản mới đã sẵn sàng",
+    time: "10 phút trước",
+    read: false,
+  },
+  {
+    id: 2,
+    title: "Cảnh báo độ ẩm",
+    message: "Kiểm tra các zone đang có cảnh báo trong bảng bên dưới",
+    time: "1 giờ trước",
+    read: true,
+  },
+];
 
 const NotificationButton = () => {
-  const [hasUnread, setHasUnread] = useState(true);
+  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
   const [isOpen, setIsOpen] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
   const popupRef = useRef(null);
-  const buttonRef = useRef(null); // Ref for the button itself
+  const buttonRef = useRef(null);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
-      // Check if click is outside popup AND outside the button
       if (
         popupRef.current && !popupRef.current.contains(event.target) &&
         buttonRef.current && !buttonRef.current.contains(event.target)
@@ -19,164 +34,112 @@ const NotificationButton = () => {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape" && isOpen) {
+        setIsOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
 
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen]);
 
-  const notifications = [
-    {
-      id: 1,
-      title: "Hệ thống cập nhật",
-      message: "Phiên bản mới 2.0 đã sẵn sàng",
-      time: "10 phút trước",
-      read: false,
-    },
-    {
-      id: 2,
-      title: "Cảnh báo nhiệt độ",
-      message: "Nhiệt độ vượt ngưỡng tại khu vực A",
-      time: "1 giờ trước",
-      read: true,
-    },
-    {
-      id: 3,
-      title: "Bảo trì hệ thống",
-      message: "Hệ thống sẽ bảo trì vào 02:00 - 04:00",
-      time: "1 ngày trước",
-      read: true,
-    },
-  ];
-
-  const togglePopup = () => {
-    setIsOpen(!isOpen);
-    if (!isOpen && hasUnread) {
-      // Simulate marking as read - in a real app, this would involve an API call or state update
-      // For now, let's just visually remove the dot
-      // setHasUnread(false); // This would remove the dot immediately upon opening
-    }
-  };
+  const unreadCount = notifications.filter((n) => !n.read).length;
+  const hasUnread = unreadCount > 0;
 
   const markAllAsRead = () => {
-    // Placeholder: In a real app, update notification states and call API
-    notifications.forEach(n => n.read = true); // This is a local mutation, not ideal for React state
-    setHasUnread(false); // Update the visual indicator
-    // You'd typically refetch notifications or update them in a global state
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
-  const unreadCount = notifications.filter(n => !n.read).length;
-  useEffect(() => {
-    setHasUnread(unreadCount > 0);
-  }, [unreadCount]);
-
-
   return (
-    <div
-      className="fixed z-50 
-        top-4 right-10  
-        md:top-6 md:right-12 /* Adjusted medium screen positioning */
-        lg:top-8 lg:right-16 /* Adjusted large screen positioning */
-        xl:top-10 xl:right-[6.25rem] /* 100px, equivalent to 25 units if 1 unit = 0.25rem */
-        transition-all duration-300"
-    //   ref={popupRef} // Ref should be on the popup itself for outside click to work correctly with button
-    >
-      <button
-        ref={buttonRef} // Assign ref to the button
-        onClick={togglePopup}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
-        className={`relative w-12 h-12 rounded-full flex items-center justify-center shadow-lg transition-all duration-300
-          ${
-            isOpen
-              ? "bg-gray-300 hover:bg-gray-400 dark:bg-gray-600 dark:hover:bg-gray-700"
-              : "bg-white hover:bg-gray-100 dark:bg-gray-700 dark:hover:bg-gray-600"
-          }
-          ${isHovered ? "scale-110 shadow-xl" : "scale-100"}`}
-        aria-label="Notifications"
-      >
-        {hasUnread ? (
-          <BellDot className="w-6 h-6 text-amber-500 dark:text-amber-400" />
-        ) : (
-          <Bell className="w-6 h-6 text-gray-700 dark:text-gray-300" />
-        )}
-         {hasUnread && unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full px-1.5 py-0.5">
-            {unreadCount}
-          </span>
-        )}
-      </button>
-
-      <div
-        className={`absolute right-full mr-2 top-1/2 -translate-y-1/2 
-          bg-gray-800 dark:bg-gray-700 text-white text-xs px-2 py-1 rounded-md 
-          transition-opacity duration-300 pointer-events-none 
-          ${isHovered && !isOpen ? "opacity-100" : "opacity-0"}
-          hidden md:block 
-        `}
-      >
-        Thông báo
-      </div>
-
+    <div className="fixed bottom-5 right-5 z-30">
       {isOpen && (
-        <div 
-          ref={popupRef} // Assign ref to the popup
-          className="absolute right-0 mt-2 w-72 sm:w-80 bg-white dark:bg-gray-800 rounded-lg shadow-xl overflow-hidden border border-gray-200 dark:border-gray-700 origin-top-right animate-fadeIn"
-          // Adjusted positioning: top-full for below button, or right-0 for side
+        <div
+          ref={popupRef}
+          role="region"
+          aria-label="Danh sách thông báo"
+          className="absolute bottom-14 right-0 w-72 sm:w-80 overflow-hidden rounded-lg border border-border bg-surface shadow-xl animate-fadeIn"
         >
-          <div className="p-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700 flex justify-between items-center">
-            <h3 className="font-semibold text-gray-800 dark:text-white">
-              Thông báo
-            </h3>
-            <button onClick={() => setIsOpen(false)} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
-                <X size={20} />
+          <div className="flex items-center justify-between border-b border-border bg-surface-subtle p-3">
+            <h3 className="font-semibold text-ink">Thông báo</h3>
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                buttonRef.current?.focus();
+              }}
+              aria-label="Đóng thông báo"
+              className="rounded p-1 text-ink-subtle hover:bg-surface-muted hover:text-ink"
+            >
+              <X size={18} aria-hidden="true" />
             </button>
           </div>
-          <div className="max-h-80 overflow-y-auto"> {/* Reduced max-h for better fit */}
+          <div className="max-h-72 overflow-y-auto">
             {notifications.length > 0 ? (
               notifications.map((notification) => (
                 <div
                   key={notification.id}
-                  className={`p-3 border-b border-gray-100 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors cursor-pointer
-                    ${
-                      !notification.read
-                        ? "bg-amber-50 dark:bg-amber-900/20"
-                        : ""
-                    }`}
-                  // onClick={() => handleNotificationClick(notification.id)} // Optional: handle click on individual notification
+                  className={`border-b border-border p-3 transition-colors ${!notification.read ? "bg-status-warning-bg" : "bg-surface"}`}
                 >
-                  <div className="flex justify-between items-start">
-                    <h4 className="font-medium text-sm text-gray-800 dark:text-white">
-                      {notification.title}
-                    </h4>
-                    <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                      {notification.time}
-                    </span>
+                  <div className="flex items-start justify-between gap-2">
+                    <h4 className="text-sm font-medium text-ink">{notification.title}</h4>
+                    <span className="whitespace-nowrap text-xs text-ink-subtle">{notification.time}</span>
                   </div>
-                  <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
-                    {notification.message}
-                  </p>
+                  <p className="mt-1 text-sm text-ink-muted">{notification.message}</p>
                 </div>
               ))
             ) : (
-              <div className="p-4 text-center text-gray-500 dark:text-gray-400">
+              <div className="p-4 text-center text-sm text-ink-subtle">
                 Không có thông báo mới
               </div>
             )}
           </div>
-          <div className="p-2 text-center border-t border-gray-200 dark:border-gray-700 flex justify-between items-center">
-            <button 
-                onClick={markAllAsRead}
-                className="text-sm text-blue-500 hover:text-blue-700 dark:hover:text-blue-400 disabled:opacity-50"
-                disabled={!hasUnread}
+          <div className="flex items-center justify-between border-t border-border p-2">
+            <button
+              type="button"
+              onClick={markAllAsRead}
+              className="rounded px-2 py-1 text-sm text-brand-600 hover:text-brand-700 disabled:opacity-50"
+              disabled={!hasUnread}
             >
               Đánh dấu đã đọc
             </button>
-            <button className="text-sm text-blue-500 hover:text-blue-700 dark:hover:text-blue-400">
-              Xem tất cả
+            <button
+              type="button"
+              onClick={() => setIsOpen(false)}
+              className="rounded px-2 py-1 text-sm text-ink-muted hover:text-ink"
+            >
+              Đóng
             </button>
           </div>
         </div>
       )}
+
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setIsOpen((prev) => !prev)}
+        className={`relative flex h-12 w-12 items-center justify-center rounded-full border border-border shadow-lg transition-all duration-200 ${
+          isOpen ? "bg-surface-muted" : "bg-surface hover:bg-surface-subtle"
+        }`}
+        aria-label={`Thông báo (${unreadCount} chưa đọc)`}
+        aria-expanded={isOpen}
+      >
+        {hasUnread ? (
+          <BellDot className="h-6 w-6 text-status-warning" aria-hidden="true" />
+        ) : (
+          <Bell className="h-6 w-6 text-ink" aria-hidden="true" />
+        )}
+        {hasUnread && (
+          <span className="absolute -right-1 -top-1 rounded-full bg-status-critical px-1.5 py-0.5 text-xs font-semibold text-white">
+            {unreadCount}
+          </span>
+        )}
+      </button>
     </div>
   );
 };

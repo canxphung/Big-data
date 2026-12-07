@@ -3,6 +3,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
 import Sidebar from '../../components/Sidebar';
+import PageHeader from '../../components/PageHeader';
 import aiChatService from '../../utils/aiChatService'; // Updated service
 import NotificationToast from '../../components/NotificationToast';
 import { Send, Bot, User2, RotateCcw } from 'lucide-react'; // Added RotateCcw for reset
@@ -85,26 +86,31 @@ const AIChat = () => {
   ];
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen bg-surface-muted">
       <Sidebar />
-      <div className="flex flex-col w-full md:w-5/6 ml-0 md:ml-64">
+      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
         <Header />
         {notification.show && notification.onClose && (
           <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose}/>
         )}
-        <main className="flex-grow p-4 sm:p-6 bg-gray-100">
-          <div className="flex justify-between items-center mb-6">
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-700 flex items-center">
-                <Bot size={30} className="mr-3 text-blue-500"/>AI Chatbot Nhà Kính
-            </h1>
-            <button 
-                onClick={handleResetChat} 
+        <main className="flex-grow container mx-auto max-w-full p-4 sm:p-6">
+          <PageHeader
+            title="Trợ lý AI nhà kính"
+            icon={Bot}
+            description="Hỏi đáp nhanh tình trạng nhà kính và gợi ý vận hành."
+            actions={(
+              <button
+                type="button"
+                onClick={handleResetChat}
                 title="Bắt đầu cuộc trò chuyện mới"
-                className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors"
-            >
-                <RotateCcw size={20}/>
-            </button>
-          </div>
+                aria-label="Làm mới cuộc trò chuyện"
+                className="inline-flex items-center gap-2 rounded-lg border border-border-strong bg-surface px-3 py-2 text-sm text-ink-muted hover:bg-surface-subtle hover:text-brand-600 transition-colors"
+              >
+                <RotateCcw size={16} aria-hidden="true" />
+                <span>Làm mới</span>
+              </button>
+            )}
+          />
           
 
           <div className="flex flex-col h-[calc(100vh-230px)] sm:h-[calc(100vh-260px)] max-w-3xl mx-auto bg-white rounded-xl shadow-2xl overflow-hidden border border-gray-200">
@@ -156,12 +162,13 @@ const AIChat = () => {
             </div>
             
             {chatHistory.length <= 1 && !isLoading && (
-                <div className="p-2.5 border-t border-gray-200 flex flex-wrap gap-1.5 sm:gap-2 justify-center">
+                <div className="p-2.5 border-t border-border flex flex-wrap gap-1.5 sm:gap-2 justify-center">
                     {quickReplies.map(reply => (
-                        <button 
-                            key={reply} 
+                        <button
+                            type="button"
+                            key={reply}
                             onClick={() => handleSendMessage(null, reply)}
-                            className="px-2.5 sm:px-3 py-1 sm:py-1.5 bg-blue-50 text-blue-600 rounded-full text-xs hover:bg-blue-100 transition-colors border border-blue-200"
+                            className="px-2.5 sm:px-3 py-1 sm:py-1.5 bg-brand-50 text-brand-700 rounded-full text-xs hover:bg-brand-100 transition-colors border border-brand-200"
                         >
                             {reply}
                         </button>
@@ -169,16 +176,23 @@ const AIChat = () => {
                 </div>
             )}
 
-            <form onSubmit={handleSendMessage} className="p-3 border-t border-gray-200 flex items-center gap-2 bg-white">
-              <input type="text" value={message} onChange={(e) => setMessage(e.target.value)}
+            <form onSubmit={handleSendMessage} className="p-3 border-t border-border flex items-center gap-2 bg-surface">
+              <input
+                type="text"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                aria-label="Nhập tin nhắn cho trợ lý AI"
                 placeholder="Hỏi AI hoặc ra lệnh..."
-                className="flex-grow p-2.5 sm:p-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-400 text-sm"
+                className="flex-grow min-w-0 p-2.5 sm:p-3 border border-border-strong rounded-xl focus:ring-2 focus:ring-brand-500 text-sm"
                 disabled={isLoading}
-                onKeyPress={(e) => { if (e.key === 'Enter' && !e.shiftKey && message.trim()) { e.preventDefault(); handleSendMessage(e);}}}/>
-              <button type="submit"
-                className="bg-blue-600 hover:bg-blue-700 text-white p-2.5 sm:p-3 rounded-xl flex items-center justify-center transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                disabled={isLoading || !message.trim()}>
-                <Send className="w-5 h-5" />
+              />
+              <button
+                type="submit"
+                aria-label="Gửi tin nhắn"
+                className="bg-brand-600 hover:bg-brand-700 text-white p-2.5 sm:p-3 rounded-xl flex items-center justify-center transition-colors disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+                disabled={isLoading || !message.trim()}
+              >
+                <Send className="w-5 h-5" aria-hidden="true" />
               </button>
             </form>
           </div>

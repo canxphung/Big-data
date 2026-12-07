@@ -1,5 +1,5 @@
 // src/pages/Authentication/User.jsx
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
@@ -46,34 +46,37 @@ const ChangePasswordModal = ({ isOpen, onClose, onChangePassword, isLoading }) =
     <Modal isOpen={isOpen} onClose={onClose} title="Đổi mật khẩu">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700">Mật khẩu hiện tại</label> {/* Changed from "cũ" */}
+          <label htmlFor="oldPassword" className="block text-sm font-medium text-ink">Mật khẩu hiện tại</label>
           <input
+            id="oldPassword"
             type="password"
             value={oldPassword}
             onChange={(e) => setOldPassword(e.target.value)}
-            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+            className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2"
             required
             autoComplete="current-password"
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-gray-700">Mật khẩu mới</label>
+          <label htmlFor="newPassword" className="block text-sm font-medium text-ink">Mật khẩu mới</label>
           <input
+            id="newPassword"
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+            className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2"
             required
             autoComplete="new-password"
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-gray-700">Xác nhận mật khẩu mới</label>
+          <label htmlFor="confirmPassword" className="block text-sm font-medium text-ink">Xác nhận mật khẩu mới</label>
           <input
+            id="confirmPassword"
             type="password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
-            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+            className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2"
             required
             autoComplete="new-password"
           />
@@ -114,27 +117,29 @@ const User = () => {
   const navigate = useNavigate();
   
   const [userInfo, setUserInfo] = useState({
-    firstName: "", lastName: "", email: "", phone: "", address: "", profileImage: "https://via.placeholder.com/150", birth: ""
-  }); 
-  
+    firstName: "", lastName: "", email: "", phone: "", address: "", profileImage: "", birth: ""
+  });
+  const [imageLoadError, setImageLoadError] = useState(false);
+  const fileInputRef = useRef(null);
+
   const [isEditProfileModalOpen, setIsEditProfileModalOpen] = useState(false);
   const [isChangePasswordModalOpen, setIsChangePasswordModalOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [notification, setNotification] = useState({ show: false, message: "", type: "success" });
-  console.log('Full currentUser:', currentUser);
+
   useEffect(() => {
     if (!authLoading && !currentUser) {
       navigate("/login-as");
     } else if (currentUser) {
+      setImageLoadError(false);
       setUserInfo({
         firstName: currentUser.firstName || "",
         lastName: currentUser.lastName || "",
         email: currentUser.email || "",
         phone: currentUser.phone || "",
         address: currentUser.address || "",
-        profileImage: currentUser.profileImage || "https://via.placeholder.com/150",
-        birth: currentUser.birth || "", 
-        // Include other relevant fields from currentUser if they exist for the form
+        profileImage: currentUser.profileImage || "",
+        birth: currentUser.birth || "",
         username: currentUser.username || ""
       });
     }
@@ -280,9 +285,9 @@ const User = () => {
   const currentUserRoles = Array.isArray(currentUser.roles) ? currentUser.roles.map(r => typeof r === 'string' ? r : r.name) : [];
 
   return (
-    <div className="flex min-h-screen bg-gray-100">
+    <div className="flex min-h-screen bg-surface-muted">
       <Sidebar />
-      <div className="flex flex-col w-full md:w-5/6 ml-0 md:ml-64">
+      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
         <Header />
         {notification.show && notification.onClose && (
           <NotificationToast
@@ -292,33 +297,48 @@ const User = () => {
           />
         )}
 
-        <main className="flex-grow container mx-auto py-8 px-4 sm:px-6 lg:px-8">
-          <div className="bg-white p-6 rounded-xl shadow-xl mb-8">
+        <main className="flex-grow container mx-auto max-w-full py-6 px-4 sm:px-6 lg:px-8">
+          <div className="bg-surface p-5 sm:p-6 rounded-xl shadow-sm border border-border mb-8">
             <div className="flex flex-col md:flex-row items-center md:items-start mb-8">
               <div className="relative mb-6 md:mb-0 md:mr-8">
-                <img
-                  src={userInfo.profileImage || "https://via.placeholder.com/150"}
-                  alt="Profile"
-                  className="w-32 h-32 rounded-full object-cover border-4 border-blue-500 shadow-md"
-                />
+                {userInfo.profileImage && !imageLoadError ? (
+                  <img
+                    src={userInfo.profileImage}
+                    alt="Ảnh đại diện"
+                    onError={() => setImageLoadError(true)}
+                    className="w-28 h-28 sm:w-32 sm:h-32 rounded-full object-cover border-4 border-brand-600 shadow-md"
+                  />
+                ) : (
+                  <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-full border-4 border-brand-600 bg-brand-50 text-brand-700 flex items-center justify-center shadow-md" aria-label="Ảnh đại diện mặc định">
+                    <UserIcon size={48} aria-hidden="true" />
+                  </div>
+                )}
                 <PermissionGate permission={PERMISSIONS.EDIT_PROFILE}>
-                  <label className="absolute bottom-1 right-1 bg-blue-600 text-white p-2.5 rounded-full hover:bg-blue-700 transition cursor-pointer shadow-md">
-                    <Camera size={18} />
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleProfileImageChange}
-                      className="hidden"
-                      disabled={isProcessing}
-                    />
-                  </label>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleProfileImageChange}
+                    className="sr-only"
+                    aria-label="Chọn ảnh đại diện"
+                    disabled={isProcessing}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isProcessing}
+                    aria-label="Thay đổi ảnh đại diện"
+                    className="absolute bottom-1 right-1 bg-brand-600 text-white p-2.5 rounded-full hover:bg-brand-700 transition shadow-md disabled:opacity-60"
+                  >
+                    <Camera size={18} aria-hidden="true" />
+                  </button>
                 </PermissionGate>
               </div>
-              <div className="text-center md:text-left">
-                <h1 className="text-3xl font-bold text-gray-800">
-                  {displayFullName || currentUser.username || "Chưa có tên"} {/* Fallback to username */}
+              <div className="text-center md:text-left min-w-0">
+                <h1 className="text-2xl sm:text-3xl font-bold text-ink break-words">
+                  {displayFullName || currentUser.username || "Chưa có tên"}
                 </h1>
-                <p className="text-gray-600 mt-1">{currentUser.email}</p>
+                <p className="text-ink-muted mt-1 break-all">{currentUser.email}</p>
                 <div className="mt-2 flex flex-wrap justify-center md:justify-start gap-2">
                     {currentUserRoles.map(roleName => (
                          <span
@@ -336,18 +356,19 @@ const User = () => {
             <div className="flex flex-wrap gap-2 mb-6">
                 <PermissionGate permission={PERMISSIONS.EDIT_PROFILE}>
                     <button
+                    type="button"
                     onClick={() => setIsEditProfileModalOpen(true)}
-                    className="flex items-center py-2 px-4 bg-blue-500 text-white text-sm rounded-lg hover:bg-blue-600 transition duration-300 shadow"
+                    className="flex items-center py-2 px-4 bg-brand-600 text-white text-sm rounded-lg hover:bg-brand-700 transition duration-300 shadow"
                     >
-                        <Edit3 size={16} className="mr-2"/> Chỉnh sửa hồ sơ
+                        <Edit3 size={16} className="mr-2" aria-hidden="true"/> Chỉnh sửa hồ sơ
                     </button>
                 </PermissionGate>
-                 {/* Change Password is a permission of the user themselves */}
                  <button
+                    type="button"
                     onClick={() => setIsChangePasswordModalOpen(true)}
-                    className="flex items-center py-2 px-4 bg-orange-500 text-white text-sm rounded-lg hover:bg-orange-600 transition duration-300 shadow"
+                    className="flex items-center py-2 px-4 bg-amber-600 text-white text-sm rounded-lg hover:bg-amber-700 transition duration-300 shadow"
                     >
-                        <KeyRound size={16} className="mr-2"/> Đổi mật khẩu
+                        <KeyRound size={16} className="mr-2" aria-hidden="true"/> Đổi mật khẩu
                     </button>
             </div>
 
@@ -433,8 +454,9 @@ const User = () => {
                  <div className="mt-6 p-6 border rounded-lg bg-white shadow-md">
                     <h2 className="text-xl font-semibold text-gray-800 mb-4 flex items-center"><Users size={20} className="mr-2 text-purple-500" /> Quản lý Người dùng</h2>
                     <button
+                        type="button"
                         onClick={() => navigate("/admin")}
-                        className="w-full py-2.5 px-4 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition duration-300 flex items-center justify-center shadow"
+                        className="w-full py-2.5 px-4 bg-brand-600 text-white rounded-lg hover:bg-brand-700 transition duration-300 flex items-center justify-center shadow"
                     >
                         Đi đến trang quản lý tất cả người dùng
                     </button>
@@ -448,33 +470,33 @@ const User = () => {
             <form onSubmit={handleSaveProfile} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Họ</label>
-                  <input name="firstName" value={userInfo.firstName} onChange={handleFormChange} className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2" />
+                  <label htmlFor="profile-firstName" className="block text-sm font-medium text-ink mb-1">Họ</label>
+                  <input id="profile-firstName" name="firstName" value={userInfo.firstName} onChange={handleFormChange} className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Tên</label>
-                  <input name="lastName" value={userInfo.lastName} onChange={handleFormChange} className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2" />
+                  <label htmlFor="profile-lastName" className="block text-sm font-medium text-ink mb-1">Tên</label>
+                  <input id="profile-lastName" name="lastName" value={userInfo.lastName} onChange={handleFormChange} className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2" />
                 </div>
                  <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Tên đăng nhập</label>
-                  <input name="username" value={userInfo.username} onChange={handleFormChange} className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2" />
+                  <label htmlFor="profile-username" className="block text-sm font-medium text-ink mb-1">Tên đăng nhập</label>
+                  <input id="profile-username" name="username" value={userInfo.username} onChange={handleFormChange} className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2" />
                 </div>
                  <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Ngày sinh</label>
-                  <input name="birth" type="date" value={userInfo.birth ? userInfo.birth.split('T')[0] : ''} onChange={handleFormChange} className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2" />
+                  <label htmlFor="profile-birth" className="block text-sm font-medium text-ink mb-1">Ngày sinh</label>
+                  <input id="profile-birth" name="birth" type="date" value={userInfo.birth ? userInfo.birth.split('T')[0] : ''} onChange={handleFormChange} className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2" />
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-                <input name="email" type="email" value={userInfo.email} onChange={handleFormChange} className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2" />
+                <label htmlFor="profile-email" className="block text-sm font-medium text-ink mb-1">Email</label>
+                <input id="profile-email" name="email" type="email" value={userInfo.email} onChange={handleFormChange} className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Số điện thoại</label>
-                <input name="phone" value={userInfo.phone} onChange={handleFormChange} className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2" />
+                <label htmlFor="profile-phone" className="block text-sm font-medium text-ink mb-1">Số điện thoại</label>
+                <input id="profile-phone" name="phone" value={userInfo.phone} onChange={handleFormChange} className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Địa chỉ</label>
-                <input name="address" value={userInfo.address} onChange={handleFormChange} className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2" />
+                <label htmlFor="profile-address" className="block text-sm font-medium text-ink mb-1">Địa chỉ</label>
+                <input id="profile-address" name="address" value={userInfo.address} onChange={handleFormChange} className="mt-1 block w-full border border-border-strong rounded-md shadow-sm p-2" />
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button type="button" onClick={() => setIsEditProfileModalOpen(false)} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 transition-colors">Hủy</button>

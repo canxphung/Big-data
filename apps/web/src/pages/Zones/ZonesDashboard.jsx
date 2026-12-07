@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, BellRing, Droplets, LayoutGrid, RefreshCw } from 'lucide-react';
 import Sidebar from '../../components/Sidebar';
 import Header from '../../components/Header';
+import PageHeader from '../../components/PageHeader';
 import { useAuth } from '../../contexts/authContextStore';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
@@ -108,24 +109,25 @@ const ZonesDashboard = () => {
   return (
     <div className="flex min-h-screen bg-gray-100">
       <Sidebar />
-      <div className="flex flex-col w-full md:w-5/6 ml-0 md:ml-64">
+      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
         <Header />
-        <main className="flex-grow container mx-auto py-6 px-4 sm:px-6 lg:px-8 space-y-6">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-gray-700 flex items-center">
-                <LayoutGrid size={28} className="mr-3 text-indigo-500" /> Giám sát nhà kính
-              </h1>
-              <p className="text-sm text-gray-500 mt-1">
-                Dữ liệu pipeline Big Data · cập nhật mỗi {REFRESH_MS / 1000} giây
-                {lastUpdated ? ` · lần cuối ${formatTime(lastUpdated)}` : ''}
-              </p>
-            </div>
-            <button type="button" onClick={refresh}
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">
-              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Làm mới
-            </button>
-          </div>
+        <main className="flex-grow container mx-auto max-w-full py-6 px-4 sm:px-6 lg:px-8 space-y-6">
+          <PageHeader
+            title="Giám sát nhà kính"
+            icon={LayoutGrid}
+            iconClassName="text-indigo-500"
+            description="Lưới 12 zone từ pipeline Big Data, cập nhật tự động theo chu kỳ."
+            meta={`Cập nhật mỗi ${REFRESH_MS / 1000} giây${lastUpdated ? ` · lần cuối ${formatTime(lastUpdated)}` : ''}`}
+            actions={(
+              <button
+                type="button"
+                onClick={refresh}
+                className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+              >
+                <RefreshCw size={16} className={loading ? 'animate-spin' : ''} aria-hidden="true" /> Làm mới
+              </button>
+            )}
+          />
 
           {error && (
             <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -211,7 +213,9 @@ const ZonesDashboard = () => {
             <section className="space-y-3 scroll-mt-4" ref={detailRef}>
               <h2 className="text-lg font-semibold text-gray-700">
                 Chi tiết {selected.gh} / {selected.zone}
-                <span className="ml-2 text-xs font-normal text-gray-400">bấm vào một cảm biến để xem lịch sử</span>
+                <span className="mt-0.5 block text-xs font-normal text-gray-500 sm:mt-0 sm:ml-2 sm:inline">
+                  Bấm vào một cảm biến để xem lịch sử
+                </span>
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 {Object.keys(sensors).map((name) => (
