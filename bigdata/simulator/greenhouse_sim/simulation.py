@@ -5,6 +5,7 @@ lớp MQTT (hoặc stdout, hoặc test) gửi đi. Toàn bộ chạy trên một
 """
 import json
 import logging
+import math
 import random
 import uuid
 from collections import OrderedDict
@@ -92,6 +93,7 @@ class Device:
     topic: str
     sensor: SensorDef
     next_due: datetime
+    publish_period_s: float
     battery: float
     battery_drain_per_hour: float
     rssi_base: int
@@ -119,20 +121,24 @@ class Simulation:
                  start: datetime, tz_offset_hours: float = 7.0, primary_zones: Iterable[str] = ("gh01/z1",),
                  auto_refill: bool = True, boot_id: Optional[str] = None,
                  max_catch_up_s: Optional[float] = DEFAULT_MAX_CATCH_UP_S,
-                 faults: Optional[FaultConfig] = None, dataset_id: Optional[str] = None):
+                 faults: Optional[FaultConfig] = None, dataset_id: Optional[str] = None,
+                 publish_scale: float = 1.0):
         if start.tzinfo is None:
             raise ValueError("start phải có timezone")
+        if not math.isfinite(publish_scale) or publish_scale <= 0:
+            raise ValueError("publish_scale phải là số hữu hạn > 0")
         self.catalog = catalog
         self.now = start
         self.max_catch_up_s = max_catch_up_s  # None: phát mọi mẫu (dùng cho test/backfill)
         self.dataset_id = dataset_id  # backfill: mỗi lượt một dataset_id; realtime: không gửi trường này
+        self.publish_scale = float(publish_scale)
         self.rng = random.Random(seed)
         # boot_id đổi mỗi lần khởi động → (device_id, boot_id, seq) và message_id không trùng giữa các lần chạy.
         self.boot_id = boot_id or str(uuid.uuid4())
         self._id_rng = random.Random(f"{seed}:{self.boot_id}")
         self.model = GreenhouseModel.create(greenhouses, zones_per_greenhouse, self.rng, start,
                                             tz_offset_hours, auto_refill)
-        self.max_step_s = float(min(s.period_s for s in catalog.sensors.values()))
+        self.max_step_s = float(min(s.period_s for s in catalog.sensors.values())) / self.publish_scale
         self.primary_zones = set(primary_zones)
         self.stats = {"sensor_events": 0, "pump_states": 0, "command_results": 0, "commands": 0,
                       "commands_rejected": 0}
@@ -181,10 +187,11 @@ class Simulation:
 
     def _add_device(self, device_id, gh_id, zone_id, node, topic, sensor: SensorDef) -> None:
         # Lệch pha ngẫu nhiên trong một chu kỳ để 111 luồng không gửi dồn cùng một giây.
-        phase = self.rng.uniform(0, sensor.period_s)
+        publish_period_s = sensor.period_s / self.publish_scale
+        phase = self.rng.uniform(0, publish_period_s)
         self.devices.append(Device(
             device_id=device_id, greenhouse_id=gh_id, zone_id=zone_id, node=node, topic=topic, sensor=sensor,
-            next_due=self.now + timedelta(seconds=phase),
+            next_due=self.now + timedelta(seconds=phase), publish_period_s=publish_period_s,
             battery=self.rng.uniform(70, 100),
             battery_drain_per_hour=self.rng.uniform(0.02, 0.08),
             rssi_base=self.rng.randint(-80, -55),
@@ -262,7 +269,7 @@ class Simulation:
                     continue
                 if emit_from is not None and t < emit_from:
                     while device.next_due <= t:
-                        device.next_due += timedelta(seconds=device.sensor.period_s)
+                        device.next_due += timedelta(seconds=device.publish_period_s)
                     continue
                 out.extend(self._sensor_event(device, t))
             out.extend(self.faults.release(self, t))
@@ -291,7 +298,7 @@ class Simulation:
             true_value = self.model.greenhouses[device.greenhouse_id].value(device.sensor.sensor_type)
         else:
             true_value = self.model.zone(device.greenhouse_id, device.zone_id).value(device.sensor.sensor_type)
-        drain = device.battery_drain_per_hour * device.sensor.period_s / 3600
+        drain = device.battery_drain_per_hour * device.publish_period_s / 3600
         device.battery = max(5.0, device.battery - drain)
         payload = {
             "schema_version": SCHEMA_VERSION,
@@ -314,9 +321,9 @@ class Simulation:
         if self.dataset_id is not None:
             payload["dataset_id"] = self.dataset_id
         device.seq += 1
-        device.next_due += timedelta(seconds=device.sensor.period_s)
+        device.next_due += timedelta(seconds=device.publish_period_s)
         if device.next_due <= t:  # bị trễ (máy ngủ, lag): bỏ mẫu đã lỡ, không xả dồn
-            device.next_due = t + timedelta(seconds=device.sensor.period_s)
+            device.next_due = t + timedelta(seconds=device.publish_period_s)
         self.stats["sensor_events"] += 1
         return payload
 

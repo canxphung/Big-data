@@ -18,6 +18,7 @@ from greenhouse_sim.catalog import load_catalog  # noqa: E402
 from greenhouse_sim.simulation import Simulation, iso_utc  # noqa: E402
 from greenhouse_sim.runner import run_realtime, utc_now  # noqa: E402
 from greenhouse_sim.state_store import CommandStateStore  # noqa: E402
+from greenhouse_sim.__main__ import profile_settings  # noqa: E402
 
 CATALOG = load_catalog(ROOT / "packages" / "contracts" / "sensor_catalog.json")
 SCHEMA = json.loads((ROOT / "packages" / "contracts" / "schemas" / "sensor_event.v1.schema.json").read_text())
@@ -80,6 +81,28 @@ class TopologyTest(unittest.TestCase):
             (ROOT / "packages" / "contracts" / "sensor_catalog.json").read_text())["topology"]["streams"])
         rate = sum(1 / d.sensor.period_s for d in sim.devices)
         self.assertAlmostEqual(rate, 16.7, places=1)
+
+    def test_profiles_and_publish_scale_keep_realtime_timestamps(self):
+        self.assertEqual(profile_settings("dev", CATALOG),
+                         {"greenhouses": 1, "zones": 1, "publish_scale": 1.0})
+        self.assertEqual(profile_settings("medium", CATALOG),
+                         {"greenhouses": 10, "zones": 8, "publish_scale": 5.0})
+        self.assertEqual(profile_settings("load", CATALOG),
+                         {"greenhouses": 50, "zones": 10, "publish_scale": 10.0})
+        with self.assertRaises(ValueError):
+            profile_settings("unknown", CATALOG)
+
+        normal, fast = make_sim(), make_sim(publish_scale=5)
+        normal_events = sensor_events(run(normal, 120, step_s=1))
+        fast_events = sensor_events(run(fast, 120, step_s=1))
+        self.assertGreater(len(fast_events), len(normal_events) * 4)
+        self.assertLess(len(fast_events), len(normal_events) * 6)
+        self.assertTrue(all(d.publish_period_s == d.sensor.period_s / 5 for d in fast.devices))
+        self.assertTrue(all(event["event_time"] <= iso_utc(fast.now) for event in fast_events))
+        with self.assertRaises(ValueError):
+            make_sim(publish_scale=0)
+        with self.assertRaises(ValueError):
+            make_sim(publish_scale=float("nan"))
 
     def test_water_level_is_greenhouse_scope_and_only_primary_zone_takes_commands(self):
         sim = make_sim()

@@ -18,6 +18,23 @@ from .simulation import Simulation, parse_primary_zones
 from .state_store import CommandStateStore
 
 
+PROFILES = {
+    "dev": {"greenhouses": 1, "zones": 1, "publish_scale": 1.0},
+    "demo": {"greenhouses": None, "zones": None, "publish_scale": 1.0},
+    "medium": {"greenhouses": 10, "zones": 8, "publish_scale": 5.0},
+    "load": {"greenhouses": 50, "zones": 10, "publish_scale": 10.0},
+}
+
+
+def profile_settings(name, catalog):
+    if name not in PROFILES:
+        raise ValueError(f"SIM_PROFILE phải là {', '.join(PROFILES)}")
+    settings = dict(PROFILES[name])
+    settings["greenhouses"] = settings["greenhouses"] or catalog.greenhouses
+    settings["zones"] = settings["zones"] or catalog.zones_per_greenhouse
+    return settings
+
+
 def _env_bool(name: str, default: bool) -> bool:
     value = os.getenv(name)
     if value is None or value == "":
@@ -28,6 +45,11 @@ def _env_bool(name: str, default: bool) -> bool:
 def _env_int(name: str, default: int) -> int:
     value = os.getenv(name)
     return int(value) if value not in (None, "") else default
+
+
+def _env_float(name: str, default: float) -> float:
+    value = os.getenv(name)
+    return float(value) if value not in (None, "") else default
 
 
 def main() -> None:
@@ -44,8 +66,10 @@ def main() -> None:
     log = logging.getLogger("greenhouse_sim")
 
     catalog = load_catalog()
-    greenhouses = args.greenhouses or _env_int("SIM_GREENHOUSES", catalog.greenhouses)
-    zones = args.zones or _env_int("SIM_ZONES_PER_GREENHOUSE", catalog.zones_per_greenhouse)
+    profile = profile_settings(os.getenv("SIM_PROFILE") or "demo", catalog)
+    greenhouses = args.greenhouses or _env_int("SIM_GREENHOUSES", profile["greenhouses"])
+    zones = args.zones or _env_int("SIM_ZONES_PER_GREENHOUSE", profile["zones"])
+    publish_scale = _env_float("SIM_TIME_SCALE", profile["publish_scale"])
     start = utc_now()
     # Mặc định theo topology.timezone của catalog; SIM_TZ_OFFSET_HOURS chỉ để ghi đè khi thử nghiệm.
     tz_override = os.getenv("SIM_TZ_OFFSET_HOURS", "").strip()
@@ -60,10 +84,11 @@ def main() -> None:
         primary_zones=parse_primary_zones(os.getenv("SIM_PRIMARY_ZONES", "gh01/z1")),
         auto_refill=_env_bool("SIM_TANK_AUTO_REFILL", True),
         faults=FaultConfig.from_env(os.environ, run_id=""),
+        publish_scale=publish_scale,
     )
-    rate = sum(1 / d.sensor.period_s for d in sim.devices)
-    log.info("catalog %s, %d greenhouse × %d zone → %d luồng, ≈%.1f msg/s, boot_id=%s, primary=%s, UTC%+g (%s)",
-             catalog.version, greenhouses, zones, len(sim.devices), rate, sim.boot_id,
+    rate = sum(1 / d.publish_period_s for d in sim.devices)
+    log.info("catalog %s, %d greenhouse × %d zone ×%.3g tần suất → %d luồng, ≈%.1f msg/s, boot_id=%s, primary=%s, UTC%+g (%s)",
+             catalog.version, greenhouses, zones, publish_scale, len(sim.devices), rate, sim.boot_id,
              ",".join(sorted(sim.primary_zones)) or "-", tz_offset_hours,
              "SIM_TZ_OFFSET_HOURS" if tz_override else catalog.timezone)
     fc = sim.fault_config

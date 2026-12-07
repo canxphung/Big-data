@@ -23,13 +23,37 @@ Xem dữ liệu trên broker:
 docker compose --profile pipeline exec mosquitto mosquitto_sub -v -t 'greenhouse/#'
 ```
 
+## Profile realtime và cấu hình nhỏ
+
+`SIM_PROFILE` chọn topology và hệ số tần suất phát; biến topology/tần suất đặt riêng sẽ ghi đè preset.
+
+| Profile | Topology | `SIM_TIME_SCALE` | Tốc độ danh nghĩa |
+| --- | --- | --- | --- |
+| `dev` | 1 nhà kính × 1 zone | 1 | ≈1,5 msg/s |
+| `demo` | 3 × 4 theo catalog | 1 | ≈16,7 msg/s |
+| `medium` | 10 × 8 | 5 | ≈551,7 msg/s |
+| `load` | 50 × 10 | 10 | ≈6.895 msg/s |
+
+`SIM_TIME_SCALE` chỉ rút ngắn chu kỳ lấy mẫu/phát; mô hình vật lý vẫn tiến theo giờ thật và `event_time` là thời điểm lấy mẫu thực, không phải giờ chạy nhanh về tương lai. Các số trên là tốc độ danh nghĩa từ chu kỳ catalog, không phải capacity đã nghiệm thu. `make up MODE=bigdata PIPELINE=1 DEV_SMALL=1` dùng `infra/compose/dev-small.yaml` để chạy toàn app với topology 1×1; không dùng số đo của cấu hình này làm kết quả full demo.
+
+Nếu `.env` đã đặt `SIM_GREENHOUSES`, `SIM_ZONES_PER_GREENHOUSE` hoặc `SIM_TIME_SCALE`, đặt cả ba biến đó bằng chuỗi rỗng ở đầu lệnh để preset quyết định đủ topology và tần suất:
+
+```bash
+SIM_GREENHOUSES= SIM_ZONES_PER_GREENHOUSE= SIM_TIME_SCALE= SIM_PROFILE=medium make up MODE=pipeline
+SIM_GREENHOUSES= SIM_ZONES_PER_GREENHOUSE= SIM_TIME_SCALE= SIM_PROFILE=load make up MODE=pipeline
+```
+
+Chỉ chạy medium/load trong một lượt benchmark riêng, không chạy cùng batch.
+
 ## Cấu hình (biến môi trường)
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
 | `MQTT_HOST` / `MQTT_PORT` | `localhost` / `1883` | Broker |
 | `MQTT_USERNAME` / `MQTT_PASSWORD` / `MQTT_TLS` | trống / trống / `false` | Cho broker cloud (R4) |
-| `SIM_GREENHOUSES` / `SIM_ZONES_PER_GREENHOUSE` | theo catalog (3 / 4) | Quy mô; 3 × 4 = 111 luồng, ≈ 16,7 msg/s |
+| `SIM_PROFILE` | `demo` | `dev` / `demo` / `medium` / `load` theo bảng trên |
+| `SIM_GREENHOUSES` / `SIM_ZONES_PER_GREENHOUSE` | theo profile | Ghi đè topology của profile |
+| `SIM_TIME_SCALE` | theo profile | Hệ số tần suất phát > 0; không tăng tốc giờ mô phỏng realtime |
 | `SIM_SEED` | `42` | Cùng seed → cùng diễn biến vật lý |
 | `SIM_PRIMARY_ZONES` | `gh01/z1` | Zone nhận lệnh bơm từ core; zone khác tự tưới (bật < 30 %, tắt > 60 %) |
 | `SIM_TZ_OFFSET_HOURS` | theo catalog | Ghi đè độ lệch giờ cho chu kỳ ngày/đêm; mặc định lấy từ `topology.timezone` |
@@ -141,7 +165,8 @@ của một ngày qua N ngày, nhanh hết mức CPU (khoảng 28 nghìn bản/s
 - Không zone nào nhận lệnh từ core, không nhận lệnh chèn lỗi: lịch sử không phát lệnh điều khiển thật.
 - `boot_id` = `dataset_id` = `backfill-{run_id}`. Cùng spec (run_id, ngày, số ngày, topology, seed, cấu hình lỗi)
   cho cùng bản tin và cùng `message_id`.
-- Hết khoảng thời gian thì đóng lượt: bản tin late/duplicate còn giữ được gửi kèm nhãn, lỗi kéo dài có bản `end`.
+- Chính sách timestamp: `event_time` nằm trong khoảng lịch sử mô phỏng của manifest, còn `ingest_time` trong envelope là giờ thật lúc ghi Kafka. Hai giá trị không được thay cho nhau; dữ liệu backfill chỉ vào topic/thư mục riêng, không làm mới Redis live hay mở alert.
+- Khi kết thúc lượt: bản tin late/duplicate còn giữ được gửi kèm nhãn, lỗi kéo dài có bản `end`.
 - `BackfillTally` đếm số dòng silver kỳ vọng mỗi ngày UTC cho manifest.
 
 Ghi Kafka ở `mqtt_bridge/backfill.py` (image bridge), nạp lake ở `bigdata/spark/batch/backfill_ingest.py`:
@@ -162,5 +187,5 @@ make test-bigdata   # python3 -m unittest discover -s bigdata/tests -v
 
 ## Chưa làm
 
-- Profile medium/load (A02-06); CLI replay dataset ngoài (Intel Lab).
+- Chạy benchmark medium/load trên stack thật; CLI replay dataset ngoài (Intel Lab).
 - Trạng thái vật lý (độ ẩm đất, bồn) khởi tạo lại mỗi lần restart.

@@ -272,7 +272,7 @@ class FaultInjector:
         elif fault == "dropout":
             end_at = t + timedelta(seconds=duration_s)
             silent = sorted(d.device_id for d in sim.devices if d.node == node_key
-                            and silence_gap_s(d.next_due, d.sensor.period_s, t, end_at) > d.sensor.stale_after_s)
+                            and silence_gap_s(d.next_due, d.publish_period_s, t, end_at) > d.sensor.stale_after_s)
             ep.details["silent_expected"] = silent
             expected = ["device_silent"] if silent else []
         elif fault in ("pump_fault", "leak"):
