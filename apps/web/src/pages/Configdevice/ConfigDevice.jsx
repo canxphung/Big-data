@@ -6,7 +6,8 @@ import Sidebar from "../../components/Sidebar";
 import deviceControlService from "../../utils/deviceControlService"; // Updated service
 import { Clock, Sun, Settings, Droplet, Power, Zap, AlertTriangle, CheckCircle, RefreshCw, Info } from "lucide-react";
 import Modal from "../../components/Modal";
-import { useAuth, PermissionGate, PERMISSIONS } from "../../contexts/AuthContext";
+import { PermissionGate } from "../../contexts/AuthContext";
+import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
 
 const ConfigDevice = () => {

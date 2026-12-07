@@ -1,28 +1,13 @@
-import React from "react";
-import { Line } from "react-chartjs-2";
+import React, { useMemo } from "react";
 import {
-  Chart as ChartJS,
-  CategoryScale, // Trục X (thời gian/labels)
-  LinearScale, // Trục Y (giá trị)
-  PointElement,
-  LineElement,
-  Title,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
   Tooltip,
-  Legend,
-  Filler, // Để tô màu vùng dưới đường line (nếu cần)
-} from "chart.js";
-
-// Đăng ký các thành phần cần thiết cho ChartJS
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler
-);
+  XAxis,
+  YAxis,
+} from "recharts";
 
 const SensorChart = ({
   title,
@@ -30,105 +15,67 @@ const SensorChart = ({
   yAxisLabel = "Value",
   lineColor = "rgb(75, 192, 192)",
 }) => {
-  const options = {
-    responsive: true, // Biểu đồ tự điều chỉnh kích thước
-    maintainAspectRatio: false, // Cho phép tỉ lệ khung hình thay đổi
-    plugins: {
-      legend: {
-        display: false, // Ẩn chú giải mặc định (chỉ có 1 đường dữ liệu)
-      },
-      title: {
-        display: true,
-        text: title, // Hiển thị tiêu đề biểu đồ
-        font: {
-          size: 16,
-        },
-        color: "#333",
-        padding: {
-          top: 10,
-          bottom: 15,
-        },
-      },
-      tooltip: {
-        mode: "index",
-        intersect: false,
-        callbacks: {
-          label: function (context) {
-            let label = context.dataset.label || "";
-            if (label) {
-              label += ": ";
-            }
-            if (context.parsed.y !== null) {
-              label += `${context.parsed.y} ${
-                yAxisLabel === "Value" ? "" : yAxisLabel
-              }`; // Thêm đơn vị vào tooltip
-            }
-            return label;
-          },
-        },
-      },
-    },
-    scales: {
-      x: {
-        title: {
-          display: true,
-          text: "Thời gian (Giờ trong ngày)",
-          font: {
-            size: 12,
-          },
-          color: "#666",
-        },
-        grid: {
-          display: false, // Ẩn lưới dọc
-        },
-      },
-      y: {
-        title: {
-          display: true,
-          text: yAxisLabel, // Nhãn trục Y
-          font: {
-            size: 14,
-          },
-          color: "#666",
-        },
-        beginAtZero: true, // Bắt đầu trục Y từ 0 (tùy chỉnh nếu cần)
-        // Có thể thêm min, max ở đây nếu cần cố định khoảng giá trị trục Y
-        // min: 0,
-        // max: 50
-      },
-    },
-    interaction: {
-      mode: "nearest",
-      axis: "x",
-      intersect: false,
-    },
-  };
+  const data = useMemo(() => {
+    const labels = chartData?.labels || [];
+    const values = chartData?.values || [];
+    return labels.map((label, index) => ({
+      label,
+      value: values[index] ?? null,
+    }));
+  }, [chartData]);
 
-  const data = {
-    labels: chartData.labels || [], // Nhãn trục X (vd: ['00:00', '02:00', ...])
-    datasets: [
-      {
-        label: title, // Nhãn cho dataset (hiển thị trong tooltip)
-        data: chartData.values || [], // Mảng giá trị trục Y
-        borderColor: lineColor,
-        backgroundColor: lineColor
-          .replace("rgb", "rgba")
-          .replace(")", ", 0.1)"), // Màu nền dưới đường line (nhạt hơn)
-        tension: 0.3, // Làm mịn đường line
-        borderWidth: 2,
-        pointBackgroundColor: lineColor,
-        pointRadius: 3,
-        pointHoverRadius: 5,
-        // fill: true, // Tô màu vùng dưới đường line
-      },
-    ],
-  };
+  const unitSuffix = yAxisLabel === "Value" ? "" : ` ${yAxisLabel}`;
 
-  // Cần có container với chiều cao xác định để biểu đồ hiển thị
   return (
-    <div className="bg-white p-4 rounded-lg shadow h-72 md:h-80">
-      {/* Đặt chiều cao cố định hoặc min-height */}
-      <Line options={options} data={data} />
+    <div className="bg-white p-4 rounded-lg shadow h-72 md:h-80 flex flex-col">
+      {title && (
+        <h3 className="text-base font-semibold text-center text-[#333] mb-3">
+          {title}
+        </h3>
+      )}
+      <div className="flex-1 min-h-0">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data} margin={{ top: 8, right: 16, bottom: 20, left: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 12, fill: "#666" }}
+              label={{
+                value: "Thời gian (Giờ trong ngày)",
+                position: "insideBottom",
+                offset: -12,
+                fontSize: 12,
+                fill: "#666",
+              }}
+            />
+            <YAxis
+              tick={{ fontSize: 12, fill: "#666" }}
+              label={{
+                value: yAxisLabel,
+                angle: -90,
+                position: "insideLeft",
+                fontSize: 13,
+                fill: "#666",
+              }}
+            />
+            <Tooltip
+              formatter={(value) => [
+                value === null || value === undefined ? "—" : `${value}${unitSuffix}`,
+                title || "Giá trị",
+              ]}
+            />
+            <Line
+              type="monotone"
+              dataKey="value"
+              name={title}
+              stroke={lineColor}
+              strokeWidth={2}
+              dot={{ r: 3, fill: lineColor }}
+              activeDot={{ r: 5 }}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
     </div>
   );
 };

@@ -1,7 +1,8 @@
 import React from "react";
-import { FaSignOutAlt } from "react-icons/fa"; // Import biểu tượng đăng xuất từ react-icons
+import { LogOut } from "lucide-react";
 import logo from "../assets/picture/water.png"; // Import logo
-import { useAuth } from "../contexts/AuthContext";
+import { useAuth } from "../contexts/authContextStore";
+
 const Header = () => {
   const { logout } = useAuth();
 
@@ -15,7 +16,7 @@ const Header = () => {
         {/* Logo và tên */}
         <div className="flex items-center justify-center flex-grow cursor-pointer">
           <a href="/about">
-          <img src={logo} alt="HCMUT Logo" className="h-10 mr-3" />
+            <img src={logo} alt="HCMUT Logo" className="h-10 mr-3" />
           </a>
           <div className="text-lg font-bold">
             <a href="/" className="">
@@ -30,7 +31,7 @@ const Header = () => {
             onClick={handleLogout}
             className="flex items-center w-full hover:bg-red-500 bg-red-600 px-3 py-2 rounded transition-colors"
           >
-            <FaSignOutAlt className="mr-2" />
+            <LogOut size={16} className="mr-2" />
             <span>Đăng xuất</span>
           </button>
         </div>

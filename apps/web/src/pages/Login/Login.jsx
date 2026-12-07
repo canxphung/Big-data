@@ -1,9 +1,9 @@
 // Login.jsx
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useLocation } from "react-router-dom";
-import { AiFillEye, AiFillEyeInvisible } from "react-icons/ai";
+import { Eye, EyeOff } from "lucide-react";
 import avatar from "../../assets/picture/water.png"; // Make sure path is correct
-import { useAuth } from "../../contexts/AuthContext";
+import { useAuth } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
 
 const Login = () => {
@@ -129,9 +129,9 @@ const Login = () => {
                 aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
               >
                 {showPassword ? (
-                  <AiFillEye size={22} />
+                  <Eye size={22} />
                 ) : (
-                  <AiFillEyeInvisible size={22} />
+                  <EyeOff size={22} />
                 )}
               </button>
             </div>

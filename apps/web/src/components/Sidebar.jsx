@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { useAuth, AdminGate, PermissionGate } from '../contexts/AuthContext';
+import { AdminGate, PermissionGate } from '../contexts/AuthContext';
+import { useAuth } from '../contexts/authContextStore';
 import { PERMISSIONS } from '../utils/constants';
 import { Home, LayoutDashboard, LayoutGrid, Settings, User, Users, Bot, Lightbulb, Activity, LogOut, FileText, Menu, X } from 'lucide-react';
 

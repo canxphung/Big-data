@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, BellRing, Droplets, LayoutGrid, RefreshCw } from 'lucide-react';
 import Sidebar from '../../components/Sidebar';
 import Header from '../../components/Header';
-import { useAuth } from '../../contexts/AuthContext';
+import { useAuth } from '../../contexts/authContextStore';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
 import ZoneCard from './ZoneCard';

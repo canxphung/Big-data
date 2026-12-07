@@ -4,12 +4,13 @@ import { useNavigate } from "react-router-dom";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
 import Sidebar from "../../components/Sidebar";
-import { useAuth, PermissionGate, PERMISSIONS } from "../../contexts/AuthContext"; // PERMISSIONS imported correctly
+import { PermissionGate } from "../../contexts/AuthContext";
+import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
 import Modal from "../../components/Modal";
 import api from "../../utils/api";
 import { API_ENDPOINTS } from "../../utils/constants"; // Import API_ENDPOINTS
-import { Camera, Edit3, KeyRound, Activity, ShieldCheck, Users, LogIn, Mail, Phone, MapPin, CalendarDays } from 'lucide-react';
+import { Camera, Edit3, KeyRound, Activity, ShieldCheck, Users, LogIn, Mail, Phone, MapPin, CalendarDays, User as UserIcon } from 'lucide-react';
 
 const ChangePasswordModal = ({ isOpen, onClose, onChangePassword, isLoading }) => {
   // ... (Modal component remains the same)
@@ -356,9 +357,9 @@ const User = () => {
                 <h2 className="text-xl font-semibold text-gray-800 mb-4 border-b pb-2">Thông tin cá nhân</h2>
                 <dl className="space-y-3">
                   {[
-                    { label: "Họ", value: userInfo.firstName, icon: User },
-                    { label: "Tên", value: userInfo.lastName, icon: User },
-                    { label: "Tên đăng nhập", value: userInfo.username, icon: User },
+                    { label: "Họ", value: userInfo.firstName, icon: UserIcon },
+                    { label: "Tên", value: userInfo.lastName, icon: UserIcon },
+                    { label: "Tên đăng nhập", value: userInfo.username, icon: UserIcon },
                     { label: "Email", value: currentUser.email, icon: Mail },
                     { label: "SĐT", value: userInfo.phone, icon: Phone },
                     { label: "Địa chỉ", value: userInfo.address, icon: MapPin },

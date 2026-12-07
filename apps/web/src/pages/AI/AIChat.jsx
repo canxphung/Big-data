@@ -6,7 +6,7 @@ import Sidebar from '../../components/Sidebar';
 import aiChatService from '../../utils/aiChatService'; // Updated service
 import NotificationToast from '../../components/NotificationToast';
 import { Send, Bot, User2, RotateCcw } from 'lucide-react'; // Added RotateCcw for reset
-import { useAuth } from '../../contexts/AuthContext';
+import { useAuth } from '../../contexts/authContextStore';
 
 const AIChat = () => {
   const [message, setMessage] = useState('');

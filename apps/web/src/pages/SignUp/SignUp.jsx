@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import avatar from "../../assets/picture/water.png"; // Make sure path is correct
-import { useAuth } from "../../contexts/AuthContext";
+import { useAuth } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
 import { Eye, EyeOff, CheckCircle, Zap as ZapIcon } from 'lucide-react'; // Using ZapIcon to avoid conflict with local Zap
 
@@ -37,7 +37,6 @@ const SignUp = () => {
     if (authError) {
         showToast(authError, "error");
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authError]);
 
 

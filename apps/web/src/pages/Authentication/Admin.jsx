@@ -3,7 +3,8 @@ import React, { useState, useEffect, useCallback } from "react";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
 import Sidebar from "../../components/Sidebar";
-import { useAuth, PERMISSIONS, PermissionGate } from "../../contexts/AuthContext"; // Import PERMISSIONS from AuthContext
+import { PermissionGate } from "../../contexts/AuthContext";
+import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
 import { useNavigate } from "react-router-dom";
 import Modal from "../../components/Modal";
 import NotificationToast from "../../components/NotificationToast";
@@ -162,7 +163,6 @@ const Admin = () => {
       }
       setIsLoadingPage(false);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, fetchUsers, loadSystemRolesAndPermissions]); // Dependencies of the memoized function
 
   useEffect(() => {

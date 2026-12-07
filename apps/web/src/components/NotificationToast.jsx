@@ -1,9 +1,21 @@
 // src/components/NotificationToast.jsx
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle, XCircle, Info, X } from 'lucide-react';
 
 const NotificationToast = ({ message, type = 'info', onClose, duration = 3000 }) => {
   const [isVisible, setIsVisible] = useState(true);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const handleClose = useCallback(() => {
+    setIsVisible(false);
+    if (onCloseRef.current) {
+      setTimeout(onCloseRef.current, 300); // Wait for fade out animation
+    }
+  }, []);
 
   useEffect(() => {
     if (duration > 0) {
@@ -13,14 +25,7 @@ const NotificationToast = ({ message, type = 'info', onClose, duration = 3000 })
 
       return () => clearTimeout(timer);
     }
-  }, [duration]);
-
-  const handleClose = () => {
-    setIsVisible(false);
-    if (onClose) {
-      setTimeout(onClose, 300); // Wait for fade out animation
-    }
-  };
+  }, [duration, handleClose]);
 
   if (!isVisible) return null;
 

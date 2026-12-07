@@ -3,9 +3,9 @@ import React, { useState, useEffect } from "react";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
 import Sidebar from "../../components/Sidebar";
-import { ScheduleProvider, useSchedule } from "../../contexts/ScheduleContext";
-import { FcEditImage, FcFullTrash } from "react-icons/fc";
-import { CalendarDays, Clock, Timer, Repeat, Info, CheckSquare, Square, RefreshCw } from 'lucide-react'; // Added RefreshCw
+import { ScheduleProvider } from "../../contexts/ScheduleContext";
+import { useSchedule } from "../../contexts/scheduleContextStore";
+import { CalendarDays, Clock, Timer, Repeat, Info, CheckSquare, Square, RefreshCw, Pencil, Trash2 } from 'lucide-react'; // Added RefreshCw
 import NotificationToast from "../../components/NotificationToast";
 
 const daysOfWeekMap = [
@@ -272,8 +272,8 @@ const ScheduleContent = () => {
                                 </span>
                             </td>
                             <td className="p-3 text-center">
-                                <button onClick={() => handleEditEvent(event)} title="Chỉnh sửa" className="p-1.5 hover:bg-yellow-100 rounded-full text-yellow-600 transition-colors"><FcEditImage className="w-4 h-4" /></button>
-                                <button onClick={() => handleDeleteEvent(event.id)} title="Xóa" className="p-1.5 hover:bg-red-100 rounded-full text-red-600 transition-colors ml-1"><FcFullTrash className="w-4 h-4" /></button>
+                                <button onClick={() => handleEditEvent(event)} title="Chỉnh sửa" className="p-1.5 hover:bg-yellow-100 rounded-full text-yellow-600 transition-colors"><Pencil className="w-4 h-4" /></button>
+                                <button onClick={() => handleDeleteEvent(event.id)} title="Xóa" className="p-1.5 hover:bg-red-100 rounded-full text-red-600 transition-colors ml-1"><Trash2 className="w-4 h-4" /></button>
                             </td>
                             </tr>
                         ))}

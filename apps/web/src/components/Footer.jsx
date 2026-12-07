@@ -1,6 +1,6 @@
 import React from "react";
 import logo from "../assets/picture/water.png";
-import { FaFacebook, FaTwitter, FaLinkedin } from "react-icons/fa";
+import { Facebook, Twitter, Linkedin } from "lucide-react";
 
 const Footer = () => {
   return (
@@ -14,13 +14,13 @@ const Footer = () => {
 
           <div className="flex space-x-4 mb-3 sm:mb-0">
             <a href="#" className="text-gray-300 hover:text-blue-400">
-              <FaFacebook size={20} />
+              <Facebook size={20} />
             </a>
             <a href="#" className="text-gray-300 hover:text-blue-400">
-              <FaTwitter size={20} />
+              <Twitter size={20} />
             </a>
             <a href="#" className="text-gray-300 hover:text-blue-400">
-              <FaLinkedin size={20} />
+              <Linkedin size={20} />
             </a>
           </div>
 
