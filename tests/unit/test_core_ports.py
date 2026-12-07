@@ -96,6 +96,20 @@ class FakeRedis:
         self.values = {}
         self.redis = MagicMock()
         self.redis.lrange.return_value = []
+        self.redis.set.side_effect = self._raw_set
+        self.redis.eval.side_effect = self._release_raw
+
+    def _raw_set(self, key, value, nx=False, ex=None, px=None):
+        if nx and key in self.values:
+            return False
+        self.values[key] = value
+        return True
+
+    def _release_raw(self, script, count, key, token):
+        if self.values.get(key) == token:
+            del self.values[key]
+            return 1
+        return 0
 
     def get(self, key, default=None):
         return self.values.get(key, default)
@@ -261,6 +275,43 @@ class InjectionTest(unittest.TestCase):
         scheduler = IrrigationScheduler(document_store=store, redis_client=FakeRedis(),
                                         pump_controller=MagicMock(), config=FakeConfig())
         self.assertEqual([s['id'] for s in scheduler.get_schedules()], ['s1'])
+
+    def test_scheduler_workers_share_a_per_minute_claim(self):
+        store, redis = MemoryDocumentStore(), FakeRedis()
+        now = datetime.now()
+        schedule = {'name': 'shared', 'days': [now.strftime('%A').lower()],
+                    'start_time': now.strftime('%H:%M'), 'duration': 60}
+        workers = []
+        pump = MagicMock()
+        pump.get_status.return_value = {'is_on': False}
+        pump.turn_on.return_value = {'success': True, 'message': 'accepted'}
+        for _ in range(2):
+            IrrigationScheduler._instance = None
+            worker = IrrigationScheduler(document_store=store, redis_client=redis,
+                                         pump_controller=pump, config=FakeConfig())
+            workers.append(worker)
+        workers[0].add_schedule(schedule)
+        for worker in workers:
+            worker.load_schedules()
+
+        first = workers[0].check_schedules()
+        second = workers[1].check_schedules()
+        repeated = workers[0].check_schedules()
+        self.assertEqual(len(first['actions_taken']), 1)
+        self.assertEqual(second['actions_taken'][0]['skipped'], 'already_claimed')
+        self.assertEqual(repeated['actions_taken'][0]['skipped'], 'already_claimed')
+        pump.turn_on.assert_called_once()
+
+    def test_scheduler_fails_closed_when_redis_lock_is_unavailable(self):
+        redis = FakeRedis()
+        redis.redis.set.side_effect = ConnectionError('offline')
+        pump = MagicMock()
+        scheduler = IrrigationScheduler(document_store=MemoryDocumentStore(), redis_client=redis,
+                                        pump_controller=pump, config=FakeConfig())
+        result = scheduler.check_schedules()
+        self.assertEqual(result['skipped'], 'lock_unavailable')
+        pump.check_scheduled_actions.assert_not_called()
+        pump.turn_on.assert_not_called()
 
     def test_pump_command_rejected_by_gateway_does_not_mark_pump_on(self):
         actuator = FakeActuator(accept=False)

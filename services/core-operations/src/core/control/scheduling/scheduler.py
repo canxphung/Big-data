@@ -7,6 +7,7 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime, timedelta, timezone
 import threading
 import time
+import uuid
 
 # Tránh circular import
 # from src.infrastructure import ServiceFactory
@@ -51,6 +52,9 @@ class IrrigationScheduler:
         # Khóa Redis cho lịch tưới
         self.redis_key_prefix = self.config.get('redis.key_prefixes.irrigation_schedule', 'schedule:')
         self.redis_schedules_key = f"{self.redis_key_prefix}schedules"
+        self.worker_lock_key = f"{self.redis_key_prefix}worker-check-lock"
+        self.worker_lock_ttl_s = int(self.config.get('control.scheduler.worker_lock_ttl', 120))
+        self.schedule_claim_ttl_s = int(self.config.get('control.scheduler.claim_ttl', 172800))
         
         # Lấy WaterPumpController
         self.pump_controller = pump_controller or WaterPumpController()
@@ -378,23 +382,51 @@ class IrrigationScheduler:
                 "message": f"Error deleting schedule: {str(e)}"
             }
     
+    def _claim(self, key: str, ttl_s: int) -> Optional[str]:
+        token = uuid.uuid4().hex
+        acquired = self.redis_client.redis.set(key, token, nx=True, ex=ttl_s)
+        return token if acquired else None
+
+    def _release_claim(self, key: str, token: str) -> None:
+        self.redis_client.redis.eval(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then "
+            "return redis.call('del', KEYS[1]) else return 0 end",
+            1, key, token,
+        )
+
     def check_schedules(self) -> Dict[str, Any]:
+        """Một worker giữ lease cho cả lượt; mỗi lịch chỉ được claim một lần trong phút đến hạn."""
+        now = datetime.now()
+        result = {"checked_at": now.isoformat(), "matched_schedules": [], "actions_taken": []}
+        token = None
+        try:
+            token = self._claim(self.worker_lock_key, self.worker_lock_ttl_s)
+            if token is None:
+                result["skipped"] = "another_worker"
+                return result
+            return self._check_schedules_locked(now, result)
+        except Exception as exc:
+            logger.error(f"Cannot acquire irrigation scheduler lease: {exc}")
+            result["skipped"] = "lock_unavailable"
+            result["error"] = str(exc)
+            return result
+        finally:
+            if token is not None:
+                try:
+                    self._release_claim(self.worker_lock_key, token)
+                except Exception as exc:
+                    logger.error(f"Cannot release irrigation scheduler lease: {exc}")
+
+    def _check_schedules_locked(self, now: datetime, result: Dict[str, Any]) -> Dict[str, Any]:
         """
         Kiểm tra và thực hiện các lịch tưới nếu đến thời gian.
         
         Returns:
             Dict chứa kết quả kiểm tra
         """
-        now = datetime.now()
         current_time = now.strftime("%H:%M")
         current_day = now.strftime("%A").lower()
-        
-        result = {
-            "checked_at": now.isoformat(),
-            "matched_schedules": [],
-            "actions_taken": []
-        }
-        
+
         # Đảm bảo pump controller đã thực hiện các tác vụ theo lịch
         pump_check = self.pump_controller.check_scheduled_actions()
         
@@ -423,7 +455,18 @@ class IrrigationScheduler:
             
             # Bật máy bơm với thời lượng được chỉ định
             duration = int(schedule.get('duration', 300))  # mặc định 5 phút
-            
+            claim_key = (f"{self.redis_key_prefix}run:{schedule.get('id')}:"
+                         f"{now.strftime('%Y%m%dT%H%M')}")
+            claim_token = self._claim(claim_key, self.schedule_claim_ttl_s)
+            if claim_token is None:
+                result["actions_taken"].append({
+                    "schedule_id": schedule.get('id'),
+                    "action": "turn_on_pump",
+                    "success": False,
+                    "skipped": "already_claimed",
+                })
+                continue
+
             try:
                 pump_result = self.pump_controller.turn_on(
                     duration=duration,
@@ -434,6 +477,9 @@ class IrrigationScheduler:
                     }
                 )
                 
+                if not pump_result["success"]:
+                    self._release_claim(claim_key, claim_token)
+
                 result["actions_taken"].append({
                     "schedule_id": schedule.get('id'),
                     "schedule_name": schedule.get('name'),
