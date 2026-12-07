@@ -1,17 +1,17 @@
 // src/utils/sensorCollectors.js
 
-import { SensorType, SensorStatus, getSensorConfig, toBackendKey } from './sensorTypes';
+import { SensorType, SensorStatus, getSensorConfig } from './sensorTypes';
 
 /**
  * Class cơ bản cho SensorReading
  */
 export class SensorReading {
   constructor(data = {}) {
-    this.value = data.value || 0;
+    this.value = data.value ?? null;
     this.unit = data.unit || '';
-    this.timestamp = data.timestamp ? new Date(data.timestamp) : new Date();
+    this.timestamp = data.timestamp ? new Date(data.timestamp) : null;
     this.status = data.status || SensorStatus.UNKNOWN;
-    this.feedId = data.feedId || `feed_${Date.now()}`;
+    this.feedId = data.feedId || null;
     this.sensorType = data.sensorType || data.sensor_type;
     this.metadata = data.metadata || {};
   }
@@ -23,7 +23,7 @@ export class SensorReading {
     return {
       value: this.value,
       unit: this.unit,
-      timestamp: this.timestamp.toISOString(),
+      timestamp: this.timestamp?.toISOString() || null,
       status: this.status,
       feedId: this.feedId,
       sensor_type: this.sensorType,
@@ -42,6 +42,7 @@ export class SensorReading {
    * Kiểm tra xem reading có quá cũ không
    */
   isStale(maxAgeMs = 5 * 60 * 1000) { // 5 phút
+    if (!this.timestamp || Number.isNaN(this.timestamp.getTime())) return true;
     return Date.now() - this.timestamp.getTime() > maxAgeMs;
   }
 }
@@ -146,7 +147,7 @@ export class LightSensorCollector extends BaseSensorCollector {
     if (!reading.isValid()) return null;
     
     const value = reading.value;
-    const { low, high, optimal } = this.config.thresholds;
+    const { low, high } = this.config.thresholds;
     
     if (value < low) {
       return {

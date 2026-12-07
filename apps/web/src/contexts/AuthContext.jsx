@@ -68,7 +68,6 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     const handleAuthFailure = (event) => {
-      console.log('Auth failure detected in AuthContext:', event.detail);
       setAuthError(event.detail.message || ERROR_MESSAGES.UNAUTHORIZED);
       clearAuthDataAndRedirect();
     };
@@ -102,9 +101,7 @@ export const AuthProvider = ({ children }) => {
     
     try {
       const userDetailResponse = await api.get(API_ENDPOINTS.USERS.BY_ID(baseUserData.id));
-      console.log("userDetailResponse", userDetailResponse);
       const completeUserData = userDetailResponse.data;
-      console.log("completeUserData", completeUserData);
       
       if (completeUserData && (completeUserData.id || completeUserData._id)) {
         // Extract permissions and roles
@@ -119,7 +116,6 @@ export const AuthProvider = ({ children }) => {
         // If user has no custom permissions, assign default permissions based on role
         if (permissions.length === 0 && completeUserData.role) {
           permissions = DEFAULT_ROLE_PERMISSIONS[completeUserData.role] || [];
-          console.log(`Assigning default permissions for role ${completeUserData.role}:`, permissions);
         }
         
         // Convert to string arrays
@@ -134,13 +130,7 @@ export const AuthProvider = ({ children }) => {
         localStorage.setItem(STORAGE_KEYS.USER_DATA, JSON.stringify(completeUserData));
         localStorage.setItem(STORAGE_KEYS.PERMISSIONS, JSON.stringify(permissionStrings));
         localStorage.setItem(STORAGE_KEYS.USER_ROLES, JSON.stringify(roleStrings));
-        
-        console.log("User data loaded successfully:", {
-          userId: completeUserData.id || completeUserData._id,
-          email: completeUserData.email,
-          roles: roleStrings,
-          permissions: permissionStrings
-        });
+
       } else {
         throw new Error("Invalid complete user data from server");
       }
@@ -172,13 +162,12 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const login = async (email, password, type = "customer") => {
+  const login = async (email, password) => {
     setLoading(true);
     setAuthError("");
     try {
       const response = await api.post(API_ENDPOINTS.AUTH.LOGIN, { email, password });
       const { user, tokens } = response.data;
-      console.log("Login response:", response.data);
       
       if (tokens?.accessToken && user?.id) {
         api.setTokens(tokens.accessToken, tokens.refreshToken);

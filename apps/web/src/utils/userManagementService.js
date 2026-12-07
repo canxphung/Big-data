@@ -542,7 +542,7 @@ class UserManagementService {
    * Validate user data with greenhouse-specific validation rules
    * This ensures data integrity and business rule compliance
    */
-  validateUserData(userData, operation = 'create', currentUser = null) {
+  validateUserData(userData, operation = 'create') {
     const errors = [];
     const suggestions = [];
 

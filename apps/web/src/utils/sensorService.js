@@ -1,301 +1,213 @@
-// src/utils/sensorService.js
 import api from './api';
 import { API_ENDPOINTS } from './constants';
 import { SensorStatus } from './sensorTypes';
+import { getCatalog, getReadings, getAggregates, getZoneLatest, getZones } from './bigdataService';
+
+const BACKEND_TYPES = { moisture: 'humidity', soil: 'soil_moisture' };
+const STATUS_RANK = { unknown: 0, normal: 1, warning: 2, critical: 3 };
+
+const backendType = (type) => BACKEND_TYPES[type] || type;
+const validDate = (value) => {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+async function resolveZone(gh, zone, signal) {
+  if (gh && zone) return { gh, zone, topology: null };
+  const topology = await getZones(signal);
+  for (const greenhouse of topology.greenhouses || []) {
+    if (greenhouse.zones?.length) {
+      return { gh: greenhouse.greenhouse_id, zone: greenhouse.zones[0].zone_id, topology };
+    }
+  }
+  return { gh: null, zone: null, topology };
+}
+
+function transformLatest(catalog, latest, gh, zone) {
+  const definitions = Object.fromEntries((catalog?.sensors || []).map((item) => [item.sensor_type, item]));
+  const readings = latest?.readings || {};
+  const sensors = {};
+  let latestEventTime = null;
+  let overallStatus = SensorStatus.UNKNOWN;
+
+  Object.entries(readings).forEach(([type, reading]) => {
+    const definition = definitions[type];
+    const eventTime = validDate(reading?.event_time);
+    if (eventTime && (!latestEventTime || eventTime > latestEventTime)) latestEventTime = eventTime;
+    if (reading && !reading.is_stale && (STATUS_RANK[reading.status] || 0) > (STATUS_RANK[overallStatus] || 0)) {
+      overallStatus = reading.status;
+    }
+    const sensor = {
+      value: reading?.value ?? null,
+      unit: definition?.unit || reading?.unit || '',
+      status: reading?.is_stale ? SensorStatus.UNKNOWN : (reading?.status || SensorStatus.UNKNOWN),
+      timestamp: reading?.event_time || null,
+      served_at: reading?.served_at || null,
+      sensor_type: type,
+      analysis: reading?.analysis || null,
+      feedId: reading?.device_id || null,
+      metadata: reading?.metadata || null,
+      isStale: Boolean(reading?.is_stale),
+      ageSeconds: reading?.age_seconds ?? null,
+      scope: reading?.scope || definition?.scope || null,
+    };
+    sensors[type] = sensor;
+  });
+
+  if (sensors.humidity) sensors.moisture = { ...sensors.humidity, sensor_type: 'moisture' };
+  if (sensors.soil_moisture) sensors.soil = { ...sensors.soil_moisture, sensor_type: 'soil' };
+
+  return {
+    sensors,
+    overall_status: overallStatus,
+    analysis_summary: latest?.analysis_summary || null,
+    irrigation_recommendation: latest?.irrigation_recommendation || null,
+    timestamp: latestEventTime?.toISOString() || null,
+    served_at: latest?.served_at || null,
+    source: 'bigdata',
+    greenhouse_id: gh,
+    zone_id: zone,
+    is_stale: Boolean(latest?.is_stale),
+    empty: Object.keys(readings).length === 0,
+  };
+}
 
 class SensorService {
   constructor() {
     this.cache = new Map();
-    this.cacheTimeout = 30000; // 30 seconds
+    this.cacheTimeout = 30000;
     this.subscribers = [];
   }
 
-  /**
-   * Subscribe to sensor data updates
-   */
   subscribe(callback) {
     this.subscribers.push(callback);
     return () => {
-      this.subscribers = this.subscribers.filter(cb => cb !== callback);
+      this.subscribers = this.subscribers.filter((cb) => cb !== callback);
     };
   }
 
-  /**
-   * Notify all subscribers
-   */
   notifySubscribers(data) {
-    this.subscribers.forEach(callback => callback(data));
+    this.subscribers.forEach((callback) => callback(data));
   }
 
-  /**
-   * Get cache key
-   */
   getCacheKey(type, params = {}) {
     return `${type}_${JSON.stringify(params)}`;
   }
 
-  /**
-   * Check if cache is valid
-   */
   isCacheValid(key) {
     const cached = this.cache.get(key);
-    if (!cached) return false;
-    
-    const now = Date.now();
-    return now - cached.timestamp < this.cacheTimeout;
+    return Boolean(cached && Date.now() - cached.timestamp < this.cacheTimeout);
   }
 
-  /**
-   * Get from cache
-   */
   getFromCache(key) {
-    const cached = this.cache.get(key);
-    return cached ? cached.data : null;
+    return this.cache.get(key)?.data || null;
   }
 
-  /**
-   * Set cache
-   */
   setCache(key, data) {
-    this.cache.set(key, {
-      data,
-      timestamp: Date.now()
-    });
+    this.cache.set(key, { data, timestamp: Date.now() });
   }
 
-  /**
-   * Clear cache
-   */
   clearCache() {
     this.cache.clear();
   }
 
-  /**
-   * Get cache stats
-   */
   getCacheStats() {
-    const stats = {
-      size: this.cache.size,
-      entries: []
-    };
-
+    const entries = [];
     this.cache.forEach((value, key) => {
-      stats.entries.push({
-        key,
-        age: Date.now() - value.timestamp,
-        expired: !this.isCacheValid(key)
-      });
+      entries.push({ key, age: Date.now() - value.timestamp, expired: !this.isCacheValid(key) });
     });
-
-    return stats;
+    return { size: this.cache.size, entries };
   }
 
-  /**
-   * Create default sensor data structure
-   */
-  createDefaultSensorData() {
-    return {
-      sensors: {
-        temperature: {
-          value: null,
-          unit: '°C',
-          status: SensorStatus.UNKNOWN,
-          timestamp: null,
-          sensor_type: 'temperature',
-          analysis: null
-        },
-        moisture: {
-          value: null,
-          unit: '%',
-          status: SensorStatus.UNKNOWN,
-          timestamp: null,
-          sensor_type: 'moisture',
-          analysis: null
-        },
-        light: {
-          value: null,
-          unit: 'Lux',
-          status: SensorStatus.UNKNOWN,
-          timestamp: null,
-          sensor_type: 'light',
-          analysis: null
-        },
-        soil: {
-          value: null,
-          unit: '%',
-          status: SensorStatus.UNKNOWN,
-          timestamp: null,
-          sensor_type: 'soil',
-          analysis: null
-        }
-      },
-      overall_status: SensorStatus.UNKNOWN,
-      analysis_summary: null,
-      irrigation_recommendation: null,
-      timestamp: new Date().toISOString(),
-      source: 'default'
-    };
+  attachStaleData(error, cacheKey) {
+    const cachedData = this.getFromCache(cacheKey);
+    if (cachedData) error.staleData = { ...cachedData, is_stale: true, stale: true };
+    return error;
   }
 
-  /**
-   * Transform API response to standard format
-   */
-  transformSensorData(apiResponse) {
-    if (!apiResponse || !apiResponse.sensors) {
-      return this.createDefaultSensorData();
+  async fetchCurrentSensorData(forceRefresh = false, options = {}) {
+    if (typeof forceRefresh === 'object') {
+      options = forceRefresh;
+      forceRefresh = false;
     }
-
-    const transformed = {
-      sensors: {},
-      overall_status: apiResponse.overall_status || SensorStatus.UNKNOWN,
-      analysis_summary: apiResponse.analysis_summary || null,
-      irrigation_recommendation: apiResponse.irrigation_recommendation || null,
-      timestamp: apiResponse.timestamp || new Date().toISOString(),
-      source: apiResponse.source || 'api'
-    };
-
-    // Transform each sensor
-    Object.entries(apiResponse.sensors).forEach(([key, sensor]) => {
-      transformed.sensors[key] = {
-        value: sensor.value,
-        unit: sensor.unit,
-        status: sensor.status || SensorStatus.UNKNOWN,
-        timestamp: sensor.timestamp,
-        sensor_type: key,
-        analysis: sensor.analysis || null,
-        feedId: sensor.feedId,
-        metadata: sensor.metadata
-      };
-    });
-
-    return transformed;
-  }
-
-  /**
-   * Fetch current sensor data
-   */
-  async fetchCurrentSensorData(forceRefresh = false) {
-    const cacheKey = this.getCacheKey('current');
-    
-    if (!forceRefresh && this.isCacheValid(cacheKey)) {
-      return this.getFromCache(cacheKey);
-    }
+    const { gh, zone, signal } = options;
+    const cacheKey = this.getCacheKey('current', { gh, zone });
+    if (!forceRefresh && this.isCacheValid(cacheKey)) return this.getFromCache(cacheKey);
 
     try {
-      const response = await api.get(API_ENDPOINTS.CORE_OPERATIONS.SENSORS.SNAPSHOT);
-      const data = this.transformSensorData(response.data);
-      
-      this.setCache(cacheKey, data);
-      this.notifySubscribers(data);
-      
-      return data;
-    } catch (error) {
-      console.error('Error fetching sensor data:', error);
-      
-      // Return cached data if available, even if expired
-      const cachedData = this.getFromCache(cacheKey);
-      if (cachedData) {
+      const [catalog, selected] = await Promise.all([getCatalog(signal), resolveZone(gh, zone, signal)]);
+      if (!selected.gh || !selected.zone) {
         return {
-          ...cachedData,
-          error: error.message,
-          source: 'cache_fallback'
+          sensors: {}, overall_status: SensorStatus.UNKNOWN, analysis_summary: null,
+          irrigation_recommendation: null, timestamp: null, served_at: null, source: 'bigdata',
+          greenhouse_id: null, zone_id: null, is_stale: false, empty: true,
         };
       }
-      
-      // Return default data with error
-      return {
-        ...this.createDefaultSensorData(),
-        error: error.message,
-        source: 'default_fallback_error'
-      };
+      const latest = await getZoneLatest(selected.gh, selected.zone, signal);
+      const data = transformLatest(catalog, latest, selected.gh, selected.zone);
+      this.setCache(cacheKey, data);
+      this.notifySubscribers(data);
+      return data;
+    } catch (error) {
+      throw this.attachStaleData(error, cacheKey);
     }
   }
 
-  /**
-   * Fetch historical data
-   */
   async fetchHistoricalData(options = {}) {
-    const { hours = 24, sensorTypes = ['temperature', 'moisture', 'light', 'soil'], forceRefresh = false } = options;
-    
-    const cacheKey = this.getCacheKey('history', { hours, sensorTypes });
-    
-    if (!forceRefresh && this.isCacheValid(cacheKey)) {
-      return this.getFromCache(cacheKey);
-    }
+    const {
+      hours = 24, sensorTypes = ['temperature', 'moisture', 'light', 'soil'],
+      forceRefresh = false, gh, zone, signal,
+    } = options;
+    const cacheKey = this.getCacheKey('history', { hours, sensorTypes, gh, zone });
+    if (!forceRefresh && this.isCacheValid(cacheKey)) return this.getFromCache(cacheKey);
 
     try {
-      // This is a placeholder - you'll need to implement the actual API endpoint
-      // For now, return mock data
-      const mockData = {
-        chartData: {},
-        timestamp: new Date().toISOString(),
-        source: 'mock',
-        period_hours: hours
+      const selected = await resolveZone(gh, zone, signal);
+      if (!selected.gh || !selected.zone) {
+        return { chartData: {}, timestamp: null, source: 'bigdata', period_hours: hours, empty: true };
+      }
+      const to = new Date();
+      const from = new Date(to.getTime() - hours * 3600e3);
+      const results = await Promise.all(sensorTypes.map(async (requestedType) => {
+        const sensorType = backendType(requestedType);
+        const result = hours <= 6
+          ? await getReadings({ gh: selected.gh, zone: selected.zone, sensorType, from, to, signal })
+          : await getAggregates({ gh: selected.gh, zone: selected.zone, sensorType, from, to, signal });
+        const items = [...result.items].reverse();
+        const timestamps = items.map((item) => item.event_time || item.window_start);
+        return [requestedType, {
+          labels: timestamps.map((value) => validDate(value)?.toLocaleString('vi-VN', {
+            day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+          }) || '—'),
+          timestamps,
+          values: items.map((item) => item.value ?? item.avg ?? null),
+          unit: result.unit,
+          truncated: result.truncated,
+        }];
+      }));
+      const chartData = Object.fromEntries(results);
+      const allTimes = Object.values(chartData).flatMap((chart) => chart.timestamps);
+      const latestTime = allTimes.sort().at(-1) || null;
+      const data = {
+        chartData, timestamp: latestTime, source: 'bigdata', period_hours: hours,
+        greenhouse_id: selected.gh, zone_id: selected.zone, empty: allTimes.length === 0,
       };
-
-      sensorTypes.forEach(type => {
-        const dataPoints = 24; // 24 data points for the period
-        mockData.chartData[type] = {
-          labels: Array.from({ length: dataPoints }, (_, i) => {
-            const date = new Date();
-            date.setHours(date.getHours() - (dataPoints - i));
-            return date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-          }),
-          values: Array.from({ length: dataPoints }, () => {
-            switch (type) {
-              case 'temperature': return 20 + Math.random() * 15;
-              case 'moisture': return 40 + Math.random() * 30;
-              case 'light': return 500 + Math.random() * 1500;
-              case 'soil': return 30 + Math.random() * 40;
-              default: return 0;
-            }
-          })
-        };
-      });
-
-      this.setCache(cacheKey, mockData);
-      return mockData;
+      this.setCache(cacheKey, data);
+      return data;
     } catch (error) {
-      console.error('Error fetching historical data:', error);
-      return {
-        chartData: {},
-        error: error.message,
-        timestamp: new Date().toISOString(),
-        source: 'error'
-      };
+      throw this.attachStaleData(error, cacheKey);
     }
   }
 
-  /**
-   * Analyze specific sensor
-   */
   async analyzeSensor(sensorType, collectFresh = false) {
-    try {
-      const endpoint = API_ENDPOINTS.CORE_OPERATIONS.SENSORS.ANALYZE_SPECIFIC(sensorType);
-      const response = await api.get(endpoint, {
-        params: { collect_fresh: collectFresh }
-      });
-      
-      return response.data;
-    } catch (error) {
-      console.error(`Error analyzing ${sensorType}:`, error);
-      throw error;
-    }
+    const endpoint = API_ENDPOINTS.CORE_OPERATIONS.SENSORS.ANALYZE_SPECIFIC(backendType(sensorType));
+    const response = await api.get(endpoint, { params: { collect_fresh: collectFresh } });
+    return response.data;
   }
 
-  /**
-   * Get recommendation for sensor
-   */
-  getRecommendation(sensorType) {
-    // This would typically come from the analysis or a separate endpoint
-    const recommendations = {
-      temperature: 'Duy trì nhiệt độ trong khoảng 20-30°C cho cây trồng phát triển tốt nhất',
-      moisture: 'Độ ẩm không khí lý tưởng là 60-80%',
-      light: 'Cung cấp 12-16 giờ ánh sáng mỗi ngày cho cây trồng',
-      soil: 'Giữ độ ẩm đất ở mức 40-60% cho hầu hết các loại cây'
-    };
-    
-    return recommendations[sensorType] || 'Không có khuyến nghị cụ thể';
+  getRecommendation() {
+    return null;
   }
 }
 

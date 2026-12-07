@@ -13,6 +13,7 @@ export function usePolling(fetcher, intervalMs, deps = []) {
 
   useEffect(() => {
     let cancelled = false;
+    let running = false;
     let timer = null;
     const controller = new AbortController();
     setLoading(true);
@@ -21,6 +22,8 @@ export function usePolling(fetcher, intervalMs, deps = []) {
 
     const run = async () => {
       clearTimeout(timer);
+      if (running) return;
+      running = true;
       try {
         const result = await fetcher(controller.signal);
         if (cancelled) return;
@@ -28,8 +31,12 @@ export function usePolling(fetcher, intervalMs, deps = []) {
         setError(null);
         setLastUpdated(new Date());
       } catch (err) {
-        if (!cancelled) setError(err);
+        if (!cancelled) {
+          if (err.staleData) setData(err.staleData);
+          setError(err);
+        }
       } finally {
+        running = false;
         if (!cancelled) {
           setLoading(false);
           if (intervalMs) timer = setTimeout(run, intervalMs);

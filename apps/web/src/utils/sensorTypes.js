@@ -27,64 +27,17 @@ export const SensorUnit = {
   SOIL: '%'
 };
 
-export const SensorThresholds = {
-  temperature: {
-    critical_low: 10,
-    warning_low: 15,
-    optimal_min: 20,
-    optimal_max: 30,
-    warning_high: 35,
-    critical_high: 40
-  },
-  moisture: {
-    critical_low: 20,
-    warning_low: 30,
-    optimal_min: 50,
-    optimal_max: 80,
-    warning_high: 85,
-    critical_high: 90
-  },
-  light: {
-    critical_low: 100,
-    warning_low: 300,
-    optimal_min: 500,
-    optimal_max: 1500,
-    warning_high: 1800,
-    critical_high: 2000
-  },
-  soil: {
-    critical_low: 20,
-    warning_low: 30,
-    optimal_min: 40,
-    optimal_max: 60,
-    warning_high: 70,
-    critical_high: 80
-  }
+const SENSOR_PRESENTATION = {
+  temperature: { name: 'Nhiệt độ', unit: '°C' },
+  moisture: { name: 'Độ ẩm không khí', unit: '%' },
+  humidity: { name: 'Độ ẩm không khí', unit: '%' },
+  light: { name: 'Ánh sáng', unit: 'Lux' },
+  soil: { name: 'Độ ẩm đất', unit: '%' },
+  soil_moisture: { name: 'Độ ẩm đất', unit: '%' },
 };
 
-export const getStatusFromValue = (sensorType, value) => {
-  if (value === null || value === undefined) {
-    return SensorStatus.UNKNOWN;
-  }
-
-  const thresholds = SensorThresholds[sensorType];
-  if (!thresholds) {
-    return SensorStatus.UNKNOWN;
-  }
-
-  if (value <= thresholds.critical_low) {
-    return SensorStatus.CRITICAL_LOW;
-  } else if (value <= thresholds.warning_low) {
-    return SensorStatus.WARNING_LOW;
-  } else if (value >= thresholds.critical_high) {
-    return SensorStatus.CRITICAL_HIGH;
-  } else if (value >= thresholds.warning_high) {
-    return SensorStatus.WARNING_HIGH;
-  } else if (value >= thresholds.optimal_min && value <= thresholds.optimal_max) {
-    return SensorStatus.OPTIMAL;
-  } else {
-    return SensorStatus.NORMAL;
-  }
+export const getSensorConfig = (sensorType) => SENSOR_PRESENTATION[sensorType] || {
+  name: sensorType, unit: '',
 };
 
 export const getStatusColor = (status) => {

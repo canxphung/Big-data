@@ -145,7 +145,7 @@ class AIRecommendationsService {
   // Placeholder for applying an optimized schedule.
   // This would involve taking the schedule from getOptimizedSchedule()
   // and then making multiple calls to Core Ops's POST /control/schedules or PUT /control/schedules/{id}
-  async applyOptimizedScheduleToCore(optimizedScheduleData) {
+  async applyOptimizedScheduleToCore() {
       console.warn("applyOptimizedScheduleToCore is a complex operation and currently a placeholder.");
       // Logic:
       // 1. Potentially delete or deactivate existing Core Ops schedules.

@@ -116,7 +116,6 @@ const Admin = () => {
   const { 
     currentUser, // For conditional rendering or checks if needed
     isAdmin, 
-    users: usersFromContext, // List of users from AuthContext
     fetchUsers, 
     deleteUser, 
     createUser,

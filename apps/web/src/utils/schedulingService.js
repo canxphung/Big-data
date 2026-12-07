@@ -1,6 +1,6 @@
 // utils/schedulingService.js
 import api from "./api";
-import { API_ENDPOINTS, ERROR_MESSAGES } from "./constants";
+import { API_ENDPOINTS, ERROR_MESSAGES, HTTP_STATUS } from "./constants";
 
 class SchedulingService {
   constructor() {
@@ -121,7 +121,7 @@ class SchedulingService {
 // ... (code khác) ...
 
   async getIrrigationHistory(options = {}) {
-    const { days = 7, forceRefresh = false } = options; // forceRefresh chưa được dùng, có thể thêm logic cache sau
+    const { days = 7 } = options;
 
     try {
       console.log("Fetching irrigation history from Core Ops:", API_ENDPOINTS.CORE_OPERATIONS.CONTROL.HISTORY, { params: { days } });

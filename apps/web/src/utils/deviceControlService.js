@@ -201,7 +201,7 @@ class DeviceControlService {
           this._updateCacheAndNotify('light_status_detail', lightData, 'light');
           return { success: true, data: lightData };
         }
-      } catch (e) { /* fallback failed */ }
+      } catch { /* fallback failed */ }
       return {success: false, error: "Không thể lấy trạng thái đèn."}
     }
     // ... implementation using LIGHT_STATUS_ENDPOINT ...

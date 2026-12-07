@@ -10,6 +10,9 @@ import { formatAge, timeFormatter } from './zoneFormat';
 
 const REFRESH_MS = 10000;
 const QUERY_LABEL = {
+  q1_bronze: 'Q1 · thô → Bronze',
+  q6_ground_truth: 'Q6 · nhãn lỗi → Bronze',
+  q6_irrigation_events: 'Q6 · lịch sử tưới → Bronze',
   q5_serving: 'Q5 · mới nhất → Redis',
   q2_raw_cassandra: 'Q2 · điểm thô → Cassandra',
   q3_agg_1m: 'Q3 · tổng hợp 1 phút',

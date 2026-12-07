@@ -36,7 +36,7 @@ const ConfigDevice = () => {
   const [originalLightSensorThresholds, setOriginalLightSensorThresholds] = useState({ min: 200, max: 10000, optimal_min: 1000, optimal_max: 7000 });
 
   // Modals
-  const [showMoistureModal, setShowMoistureModal] = useState(false);
+  const [, setShowMoistureModal] = useState(false);
   const [showLightModal, setShowLightModal] = useState(false);
   
   // Debounce timers (still useful for sliders if not sending every change immediately)

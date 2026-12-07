@@ -21,7 +21,7 @@ const SignUp = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState({ show: false, message: "", type: "success" });
 
-  const { register, authError, setAuthError, updateUserProfile, currentUser } = useAuth(); // Added updateUserProfile and currentUser
+  const { register, authError, setAuthError } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -46,7 +46,7 @@ const SignUp = () => {
   };
 
   const validateForm = () => {
-    const { firstName, lastName, email, password, phone, birth, address, username } = formData;
+    const { firstName, lastName, email, password, phone, username } = formData;
     if (!firstName || !lastName || !email || !password || !username ) { // Username is required in form but may not be in initial register API call
       showToast("Vui lòng điền các trường Họ, Tên, Email, Tên đăng nhập và Mật khẩu.", "error");
       return false;

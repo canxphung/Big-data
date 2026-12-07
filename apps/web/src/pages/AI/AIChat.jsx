@@ -60,7 +60,7 @@ const AIChat = () => {
         setChatHistory(prev => [...prev, errorResponseEntry]);
         showToast(errorMsg, "error");
       }
-    } catch (error) { 
+    } catch {
       const genericErrorMsg = 'Xin lỗi, đã có lỗi xảy ra khi giao tiếp với AI.';
       setChatHistory((prev) => [...prev, { sender: 'ai', text: genericErrorMsg, isError: true, timestamp: new Date().toISOString() }]);
       showToast(genericErrorMsg, "error");

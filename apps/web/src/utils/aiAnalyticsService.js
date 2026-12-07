@@ -64,7 +64,7 @@ class AIAnalyticsService {
   }
   
   async getAnalyticsChartData(type, options = {}) {
-    const { startDate, endDate, forceRefresh = false, days = 30 } = options; // days default cho API
+    const { days = 30 } = options;
     
     try {
       if (type === 'prediction') {

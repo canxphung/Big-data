@@ -12,6 +12,8 @@ class ApiClient {
       },
     });
 
+    this.refreshPromise = null;
+    this.authFailureHandled = false;
     this.setupInterceptors();
   }
 
@@ -32,45 +34,35 @@ class ApiClient {
     );
 
     this.client.interceptors.response.use(
-      (response) => {
-        if (response.config.metadata) {
-          const duration = new Date() - response.config.metadata.startTime;
-          console.log(`API Call: ${response.config.method?.toUpperCase()} ${response.config.url} - ${duration}ms`);
-        }
-        return response;
-      },
+      (response) => response,
       async (error) => {
-        // Request bị hủy chủ động (AbortController khi unmount/đổi zone): không phải lỗi mạng, không log.
         if (axios.isCancel(error)) {
           return Promise.reject(error);
         }
         const originalRequest = error.config;
 
-        if (error.response) {
+        if (error.response && originalRequest) {
           const { status, data } = error.response;
+          const canRefresh = status === HTTP_STATUS.UNAUTHORIZED
+            && !originalRequest._retryAttempted
+            && !this.isAuthenticationEndpoint(originalRequest.url);
 
-          if (status === HTTP_STATUS.UNAUTHORIZED && !originalRequest._retryAttempted) {
+          if (canRefresh) {
             originalRequest._retryAttempted = true;
             try {
               const newToken = await this.refreshAccessToken();
-              if (newToken) {
-                originalRequest.headers.Authorization = `Bearer ${newToken}`;
-                return this.client(originalRequest);
-              }
+              originalRequest.headers.Authorization = `Bearer ${newToken}`;
+              return this.client(originalRequest);
             } catch (refreshError) {
-              console.error('Token refresh failed:', refreshError);
-              this.handleAuthenticationFailure(refreshError.message || ERROR_MESSAGES.REFRESH_FAILED);
-              // Return a structured error after auth failure
               return Promise.reject(this.createStandardError(refreshError, HTTP_STATUS.UNAUTHORIZED));
             }
           }
-          // If token refresh was attempted and failed, or if it's another error type.
-          if(status === HTTP_STATUS.UNAUTHORIZED && originalRequest._retryAttempted){
-              this.handleAuthenticationFailure(ERROR_MESSAGES.UNAUTHORIZED);
+
+          if (status === HTTP_STATUS.UNAUTHORIZED && originalRequest._retryAttempted) {
+            this.handleAuthenticationFailure(ERROR_MESSAGES.UNAUTHORIZED);
           }
 
-          const standardError = this.parseServiceError(data, status, originalRequest.url);
-          return Promise.reject(standardError);
+          return Promise.reject(this.parseServiceError(data, status, originalRequest.url));
         }
 
         if (error.request) {
@@ -79,7 +71,7 @@ class ApiClient {
             message: ERROR_MESSAGES.NETWORK_ERROR,
             status: 0, // Typically 0 for network errors
             isNetworkError: true,
-            url: originalRequest.url
+            url: originalRequest?.url
           });
         }
 
@@ -187,6 +179,7 @@ class ApiClient {
     if (refreshToken) {
       localStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, refreshToken);
     }
+    this.authFailureHandled = false;
   }
 
   clearAuthData() {
@@ -197,51 +190,56 @@ class ApiClient {
     localStorage.removeItem(STORAGE_KEYS.USER_ROLES);
   }
 
-  async refreshAccessToken() {
+  isAuthenticationEndpoint(url = '') {
+    return [
+      API_ENDPOINTS.AUTH.LOGIN,
+      API_ENDPOINTS.AUTH.REGISTER,
+      API_ENDPOINTS.AUTH.REFRESH_TOKEN,
+    ].some((endpoint) => url.includes(endpoint));
+  }
+
+  refreshAccessToken() {
+    if (!this.refreshPromise) {
+      this.refreshPromise = this.performRefresh()
+        .finally(() => {
+          this.refreshPromise = null;
+        });
+    }
+    return this.refreshPromise;
+  }
+
+  async performRefresh() {
     const refreshToken = this.getRefreshToken();
     if (!refreshToken) {
-      console.warn('No refresh token available for refresh.');
       this.handleAuthenticationFailure(ERROR_MESSAGES.REFRESH_FAILED);
       throw this.createStandardError({ message: ERROR_MESSAGES.REFRESH_FAILED }, HTTP_STATUS.UNAUTHORIZED);
     }
 
     try {
-      // Directly use axios to avoid interceptor loop on refresh failure for /auth/refresh-token
       const response = await axios.post(
-        `${API_BASE_URL}${API_ENDPOINTS.AUTH.REFRESH_TOKEN}`, // Ensure this path is correct AFTER gateway
+        `${API_BASE_URL}${API_ENDPOINTS.AUTH.REFRESH_TOKEN}`,
         { refreshToken },
-        { 
-            headers: {'Content-Type': 'application/json'},
-            timeout: 10000 // Shorter timeout for refresh token
-        } 
+        { headers: { 'Content-Type': 'application/json' }, timeout: 10000 }
       );
-
       const { accessToken, refreshToken: newRefreshToken } = response.data;
-      
-      if (accessToken) {
-        this.setTokens(accessToken, newRefreshToken || refreshToken);
-        console.log("Token refreshed successfully.");
-        return accessToken;
+      if (!accessToken) {
+        throw new Error(ERROR_MESSAGES.REFRESH_FAILED);
       }
-      // If API returns 200 but no accessToken, it's an issue.
-      console.error('Token refresh response missing access token.');
-      this.handleAuthenticationFailure(ERROR_MESSAGES.REFRESH_FAILED);
-      throw this.createStandardError({ message: ERROR_MESSAGES.REFRESH_FAILED }, HTTP_STATUS.UNAUTHORIZED);
-
+      this.setTokens(accessToken, newRefreshToken || refreshToken);
+      return accessToken;
     } catch (error) {
-      console.error('Token refresh API call failed:', error.response?.data || error.message);
-      // Specific handling if refresh token itself is invalid/expired (e.g., BE returns 401/403 on refresh)
-      if(error.response && (error.response.status === HTTP_STATUS.UNAUTHORIZED || error.response.status === HTTP_STATUS.FORBIDDEN)){
-        this.handleAuthenticationFailure(error.response.data?.detail || error.response.data?.error || ERROR_MESSAGES.UNAUTHORIZED);
-      } else {
-        this.handleAuthenticationFailure(ERROR_MESSAGES.REFRESH_FAILED); // Generic failure if not specific auth error
-      }
-      throw this.createStandardError(error.response?.data || error, error.response?.status || HTTP_STATUS.UNAUTHORIZED);
+      const status = error.response?.status;
+      const message = status === HTTP_STATUS.UNAUTHORIZED || status === HTTP_STATUS.FORBIDDEN
+        ? ERROR_MESSAGES.UNAUTHORIZED
+        : ERROR_MESSAGES.REFRESH_FAILED;
+      this.handleAuthenticationFailure(message);
+      throw this.createStandardError(error, status || HTTP_STATUS.UNAUTHORIZED);
     }
   }
 
   handleAuthenticationFailure(errorMessage = ERROR_MESSAGES.UNAUTHORIZED) {
-    console.warn("Authentication failure:", errorMessage);
+    if (this.authFailureHandled) return;
+    this.authFailureHandled = true;
     this.clearAuthData();
     window.dispatchEvent(new CustomEvent('authFailure', {
       detail: { message: errorMessage }

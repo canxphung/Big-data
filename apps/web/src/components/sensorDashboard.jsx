@@ -160,7 +160,8 @@ const SensorDashboard = () => {
     hasWarnings,
     getProblematicSensors,
     getOverallStatus,
-    isOnline
+    isOnline,
+    selectedZone
   } = useSensorData({
     autoRefresh: true,
     refreshInterval: 30000 // 30 giây
@@ -173,6 +174,8 @@ const SensorDashboard = () => {
     refresh: refreshHistory
   } = useSensorHistory({
     hours: 24,
+    gh: selectedZone?.gh,
+    zone: selectedZone?.zone,
     autoRefresh: true,
     refreshInterval: 300000 // 5 phút
   });
@@ -306,7 +309,7 @@ const SensorDashboard = () => {
       </div>
 
       {/* Debug Info (có thể ẩn trong production) */}
-      {process.env.NODE_ENV === 'development' && (
+      {import.meta.env.DEV && (
         <details className="bg-gray-100 p-4 rounded">
           <summary className="cursor-pointer font-medium">Debug Info</summary>
           <pre className="mt-2 text-xs overflow-auto">

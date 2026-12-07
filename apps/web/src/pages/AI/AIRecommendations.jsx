@@ -1,5 +1,5 @@
 // src/pages/AI/AIRecommendations.jsx
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
 import Sidebar from '../../components/Sidebar';
@@ -117,6 +117,16 @@ const RecommendationHistoryCard = ({ item, onResend }) => {
     </div>
   );
 };
+
+const daysOfWeekMap = [
+  { value: 'monday', label: 'Thứ hai' },
+  { value: 'tuesday', label: 'Thứ ba' },
+  { value: 'wednesday', label: 'Thứ tư' },
+  { value: 'thursday', label: 'Thứ năm' },
+  { value: 'friday', label: 'Thứ sáu' },
+  { value: 'saturday', label: 'Thứ bảy' },
+  { value: 'sunday', label: 'Chủ nhật' },
+];
 
 const OptimizedScheduleDisplay = ({ scheduleData }) => {
   // scheduleData from GET /api/recommendation/optimize/schedule
