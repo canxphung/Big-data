@@ -6,18 +6,24 @@ export BUILDX_NO_DEFAULT_ATTESTATIONS ?= 1
 AI ?= 0
 PIPELINE ?= 0
 SERVER ?= 0
-COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
+DEV_SMALL ?= 0
+COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap test-contracts test-unit test-bigdata test-spark test-integration test-gateway test-all build up down config smoke logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status
+.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status
 
 help:
 	@echo "Available commands:"
 	@echo "  make bootstrap       - Create local .env files from .env.example if missing"
+	@echo "  make doctor          - Check runtime, required env via Compose, ports, disk and live endpoints"
+	@echo "  make manifest        - Capture Python/Node/Go/Spark/Java/Scala, images and connector hashes"
 	@echo "  make test-contracts  - Run contract & catalog invariant tests"
 	@echo "  make test-unit       - Run offline unit tests"
 	@echo "  make test-bigdata    - Run simulator/pipeline unit tests (no broker needed)"
 	@echo "  make test-spark      - Build the Spark image and run Spark transform tests inside it"
-	@echo "  make test-integration - Live tests; skipped unless REDIS_TEST_URL points at a throwaway Redis"
+	@echo "  make test-integration - Integration tests; skipped unless REDIS_TEST_URL points at a throwaway Redis"
+	@echo "  make test-core-scripts - Offline core assertions; cloud/API/live tests remain skipped"
+	@echo "  make test-live       - Cloud/API tests against a live stack (pump also needs RUN_PUMP_LIVE_TESTS=1)"
+	@echo "  make fault-downlink - Crash after MQTT PUBACK before Kafka commit in an isolated Compose project"
 	@echo "  make test-gateway    - Run API Gateway Go unit tests"
 	@echo "  make test-all        - Run all offline test suites"
 	@echo "  make config          - Validate selected Compose mode (bigdata/legacy/tools/pipeline)"
@@ -44,6 +50,12 @@ help:
 bootstrap:
 	./scripts/bootstrap.sh
 
+doctor:
+	python3 scripts/doctor.py --mode $(MODE)
+
+manifest:
+	python3 scripts/capture_versions.py
+
 test-contracts:
 	python3 -m unittest discover -s tests/contracts -v
 
@@ -61,10 +73,16 @@ test-spark:
 test-integration:
 	python3 -m unittest discover -s tests/integration -v
 
+test-core-scripts:
+	PYTHONPATH=services/core-operations python3 -m unittest discover -s services/core-operations/test -v
+
+test-live:
+	RUN_LIVE_TESTS=1 PYTHONPATH=services/core-operations python3 -m unittest discover -s services/core-operations/test -v
+
 test-gateway:
 	cd services/api-gateway && go test ./... -count=1
 
-test-all: test-contracts test-unit test-bigdata test-gateway
+test-all: test-contracts test-unit test-bigdata test-core-scripts test-gateway
 
 config:
 	$(COMPOSE) config -q
@@ -80,6 +98,9 @@ down:
 
 smoke:
 	python3 scripts/smoke_stack.py
+
+fault-downlink:
+	python3 scripts/fault_downlink.py --no-build
 
 logs:
 	$(COMPOSE) logs -f --tail=100

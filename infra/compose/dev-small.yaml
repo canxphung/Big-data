@@ -1,0 +1,7 @@
+services:
+  simulator:
+    environment:
+      SIM_PROFILE: dev
+      SIM_GREENHOUSES: "1"
+      SIM_ZONES_PER_GREENHOUSE: "1"
+      SIM_TIME_SCALE: "1"

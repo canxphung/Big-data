@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Spark 3.5.7 (Scala 2.12, Java 17, Python 3.10) + connector Kafka/Cassandra, chạy các streaming query và job
+# Spark 3.5.7 (Scala 2.12, Java 11, Python 3.10) + connector Kafka/Cassandra, chạy các streaming query và job
 # batch trong bigdata/spark (service spark_streaming và spark_batch dùng chung image). Build qua compose:
 # context ./infra/spark, additional_contexts `app` (bigdata/spark) và `contracts` (packages/contracts). Cần BuildKit.
 FROM spark:3.5.7-python3
