@@ -1,7 +1,7 @@
 // src/pages/SignUp/SignUp.jsx
 import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import avatar from "../../assets/picture/water.png"; // Make sure path is correct
+import BrandLogo from "../../components/ui/BrandLogo";
 import { useAuth } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
 import { Eye, EyeOff, CheckCircle, Zap as ZapIcon } from 'lucide-react'; // Using ZapIcon to avoid conflict with local Zap
@@ -132,12 +132,9 @@ const SignUp = () => {
     <div className="flex flex-col md:flex-row min-h-screen w-full overflow-x-hidden">
       <div className="hidden md:flex md:w-2/5 bg-gradient-to-br from-brand-700 to-brand-accent relative p-12 flex-col justify-center">
         <div>
-            <div className="flex items-center mb-4">
-                <img src={avatar} alt="SmartWater Logo" className="w-10 h-10 mr-2"/>
-                <span className="text-3xl font-bold">
-                    <span className="text-brand-100">Smart</span>
-                    <span className="text-white">Water</span>
-                </span>
+            <div className="mb-4 flex items-center gap-2.5 text-white">
+                <BrandLogo size={36} variant="mono" />
+                <span className="text-3xl font-bold">SmartWater</span>
             </div>
             <h1 className="text-4xl lg:text-5xl font-bold text-white mb-6 leading-tight">
                 Tham gia cùng Chúng tôi
@@ -166,10 +163,10 @@ const SignUp = () => {
 
       <div className="w-full md:w-3/5 bg-surface flex items-center justify-center py-8 px-4 sm:px-8 lg:px-12">
         <div className="w-full max-w-xl">
-          <div className="md:hidden flex flex-col items-center mb-8">
-            <img src={avatar} className="w-16 h-16 mb-2" alt="logo" />
-            <div className="flex font-sans font-bold text-2xl">
-              <span className="text-brand-600">Smart</span><span className="text-brand-accent">Water</span>
+          <div className="md:hidden mb-8 flex flex-col items-center">
+            <BrandLogo size={48} />
+            <div className="mt-2 font-sans text-2xl font-bold">
+              <span className="text-brand-700">Smart</span><span className="text-accent-700">Water</span>
             </div>
           </div>
 

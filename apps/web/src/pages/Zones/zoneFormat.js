@@ -34,7 +34,7 @@ export const STATUS_STYLE = {
     bg: 'bg-status-stale-bg',
     border: 'border-status-stale-border',
     text: 'text-status-stale-text',
-    label: 'Không rõ',
+    label: 'Chưa có',
   },
 };
 

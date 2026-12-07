@@ -7,7 +7,7 @@ import { AlertTriangle } from 'lucide-react';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAggregates } from '../../utils/bigdataService';
 import { formatValue, timeFormatter } from './zoneFormat';
-import { CHART_UI, ZONE_SERIES_COLORS } from '../../utils/chartTheme';
+import { CHART_UI, zoneSeriesStroke } from '../../utils/chartTheme';
 
 const RANGES = [
   { key: '6h', label: '6 giờ', ms: 6 * 3600e3 },
@@ -52,17 +52,17 @@ const ZoneComparisonChart = ({ gh, sensorType, definition, timeZone }) => {
   const label = (key) => (key === GREENHOUSE_KEY ? 'Nhà kính' : `Zone ${key}`);
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h3 className="font-semibold text-gray-700">
+    <div className="rounded-xl border border-border bg-surface p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold text-ink">
           So sánh các zone của {gh}: {definition?.label || sensorType}
-          <span className="ml-2 text-xs font-normal text-gray-400">trung bình 1 phút</span>
+          <span className="ml-2 text-xs font-normal text-ink-subtle">trung bình 1 phút</span>
         </h3>
-        <div className="flex items-center gap-1">
+        <div className="inline-flex rounded-lg border border-border bg-surface-muted p-0.5">
           {RANGES.map((r) => (
             <button key={r.key} type="button" aria-pressed={rangeKey === r.key} onClick={() => setRangeKey(r.key)}
-              className={`text-xs rounded-md px-2.5 py-1 border ${rangeKey === r.key
-                ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${rangeKey === r.key
+                ? 'bg-brand-700 text-white' : 'text-ink-muted hover:text-ink'}`}>
               {r.label}
             </button>
           ))}
@@ -70,15 +70,15 @@ const ZoneComparisonChart = ({ gh, sensorType, definition, timeZone }) => {
       </div>
       <div className="h-64">
         {error && !data ? (
-          <div className="h-full flex flex-col items-center justify-center text-red-600 text-sm gap-2">
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-status-critical-text">
             <AlertTriangle size={22} /> {errorMessage(error)}
           </div>
         ) : loading && !data ? (
-          <div className="h-full flex items-center justify-center">
-            <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-indigo-500" />
+          <div className="flex h-full items-center justify-center">
+            <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-t-2 border-brand-700" />
           </div>
         ) : rows.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-sm text-gray-400">
+          <div className="flex h-full items-center justify-center text-sm text-ink-subtle">
             Chưa có cửa sổ đã chốt trong {range.label} qua
           </div>
         ) : (
@@ -89,13 +89,19 @@ const ZoneComparisonChart = ({ gh, sensorType, definition, timeZone }) => {
                 tick={{ fontSize: 11, fill: CHART_UI.axisText }} minTickGap={40} />
               <YAxis tick={{ fontSize: 11, fill: CHART_UI.axisText }} width={48} domain={['auto', 'auto']}
                 tickFormatter={(v) => formatValue(sensorType, v)} />
-              <Tooltip labelFormatter={formatFull}
-                formatter={(value, name) => [`${formatValue(sensorType, value)} ${data.unit}`, label(name)]} />
+              <Tooltip
+                cursor={{ stroke: CHART_UI.cursor, strokeDasharray: '3 3' }}
+                labelFormatter={formatFull}
+                formatter={(value, name) => [`${formatValue(sensorType, value)} ${data.unit}`, label(name)]}
+              />
               <Legend formatter={label} wrapperStyle={{ fontSize: 12 }} />
-              {series.map((key, i) => (
-                <Line key={key} dataKey={key} name={key} stroke={ZONE_SERIES_COLORS[i % ZONE_SERIES_COLORS.length]} strokeWidth={1.5}
-                  dot={false} isAnimationActive={false} />
-              ))}
+              {series.map((key, i) => {
+                const lineStyle = zoneSeriesStroke(i);
+                return (
+                  <Line key={key} dataKey={key} name={key} stroke={lineStyle.color} strokeWidth={lineStyle.width}
+                    dot={false} isAnimationActive={false} />
+                );
+              })}
             </LineChart>
           </ResponsiveContainer>
         )}

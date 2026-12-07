@@ -86,7 +86,7 @@ const Modal = ({ isOpen, onClose, title, children }) => {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-5 sm:p-6 shadow-2xl animate-fadeIn"
+        className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-surface p-5 text-ink shadow-md animate-fadeIn sm:p-6"
       >
         <button
           type="button"
@@ -94,9 +94,9 @@ const Modal = ({ isOpen, onClose, title, children }) => {
           aria-label="Đóng hộp thoại"
           className="absolute right-4 top-4 rounded-lg p-1 text-ink-subtle hover:bg-surface-muted hover:text-ink"
         >
-          <X size={22} aria-hidden="true" />
+          <X size={20} aria-hidden="true" />
         </button>
-        <h2 id={titleId} className="mb-5 pr-8 text-xl sm:text-2xl font-bold text-center text-brand-700">
+        <h2 id={titleId} className="mb-5 pr-8 text-lg font-bold text-ink sm:text-xl">
           {title}
         </h2>
         <div>{children}</div>

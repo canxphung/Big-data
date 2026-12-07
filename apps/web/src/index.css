@@ -1,60 +1,89 @@
 @import "tailwindcss";
+@import "./fonts.css";
 
 @theme {
-  --color-brand-50: #eff6ff;
-  --color-brand-100: #dbeafe;
-  --color-brand-200: #bfdbfe;
-  --color-brand-400: #60a5fa;
-  --color-brand-500: #3b82f6;
-  --color-brand-600: #2563eb;
-  --color-brand-700: #1d4ed8;
-  --color-brand-800: #1e40af;
-  --color-brand-accent: #0891b2;
-  --color-brand-accent-dark: #0e7490;
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
+  /* Hướng D1=A ("Lá và nước"): teal #0f766e, sky #0369a1, trung tính slate */
+  --color-brand-50: #f0fdfa;
+  --color-brand-100: #ccfbf1;
+  --color-brand-200: #99f6e4;
+  --color-brand-400: #2dd4bf;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #0d9488;
+  --color-brand-700: #0f766e;
+  --color-brand-800: #115e59;
+
+  --color-accent-50: #f0f9ff;
+  --color-accent-100: #e0f2fe;
+  --color-accent-600: #0284c7;
+  --color-accent-700: #0369a1;
+  --color-brand-accent: #0369a1;
+  --color-brand-accent-dark: #075985;
+
+  --color-danger-50: #fef2f2;
+  --color-danger-200: #fecaca;
+  --color-danger-600: #dc2626;
+  --color-danger-700: #b91c1c;
+  --color-danger-800: #991b1b;
+
+  --color-canvas: #f8fafc;
   --color-surface: #ffffff;
-  --color-surface-muted: #f3f4f6;
-  --color-surface-subtle: #f9fafb;
+  --color-surface-muted: #f1f5f9;
+  --color-surface-subtle: #f8fafc;
 
-  --color-ink: #1f2937;
-  --color-ink-strong: #111827;
-  --color-ink-muted: #4b5563;
-  --color-ink-subtle: #6b7280;
+  --color-ink: #0f172a;
+  --color-ink-strong: #0f172a;
+  --color-ink-muted: #475569;
+  --color-ink-subtle: #64748b;
 
-  --color-border: #e5e7eb;
-  --color-border-strong: #d1d5db;
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+  --color-border-control: #64748b;
 
-  --color-status-ok: #059669;
-  --color-status-ok-bg: #ecfdf5;
-  --color-status-ok-border: #a7f3d0;
-  --color-status-ok-text: #047857;
+  /* Màu trạng thái (WCAG & phân biệt mù màu + luôn đi kèm icon và chữ) */
+  --color-status-ok: #15803d;
+  --color-status-ok-bg: #f0fdf4;
+  --color-status-ok-border: #bbf7d0;
+  --color-status-ok-text: #15803d;
 
-  --color-status-warning: #d97706;
-  --color-status-warning-bg: #fffbeb;
-  --color-status-warning-border: #fcd34d;
-  --color-status-warning-text: #b45309;
+  --color-status-warning: #c2410c;
+  --color-status-warning-bg: #fff7ed;
+  --color-status-warning-border: #fed7aa;
+  --color-status-warning-text: #c2410c;
 
-  --color-status-critical: #dc2626;
+  --color-status-critical: #991b1b;
   --color-status-critical-bg: #fef2f2;
-  --color-status-critical-border: #fca5a5;
-  --color-status-critical-text: #b91c1c;
+  --color-status-critical-border: #fecaca;
+  --color-status-critical-text: #991b1b;
 
-  --color-status-stale: #6b7280;
-  --color-status-stale-bg: #f9fafb;
-  --color-status-stale-border: #e5e7eb;
-  --color-status-stale-text: #4b5563;
+  --color-status-stale: #475569;
+  --color-status-stale-bg: #f1f5f9;
+  --color-status-stale-border: #cbd5e1;
+  --color-status-stale-text: #475569;
 }
 
 @layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
   a:focus-visible,
   button:focus-visible,
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid var(--color-brand-600);
+    outline: 2px solid var(--color-brand-700);
     outline-offset: 2px;
   }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes fadeIn {
@@ -69,15 +98,5 @@
 }
 
 .animate-fadeIn {
-  animation: fadeIn 0.3s ease-out;
-}
-@keyframes fadeOut {
-  from {
-    opacity: 1;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(0.95);
-  }
+  animation: fadeIn 0.2s ease-out;
 }

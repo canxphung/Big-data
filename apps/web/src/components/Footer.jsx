@@ -1,7 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { Facebook, Twitter, Linkedin } from "lucide-react";
-import logo from "../assets/picture/water.png";
+import BrandLogo from "./ui/BrandLogo";
 
 const Footer = () => {
   return (
@@ -9,7 +9,7 @@ const Footer = () => {
       <div className="container mx-auto px-4">
         <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
           <div className="flex items-center">
-            <img src={logo} alt="Logo SmartWater" className="mr-3 h-9 w-9 object-contain" />
+            <BrandLogo size={32} className="mr-3" />
             <p className="text-lg font-bold">SmartWater</p>
           </div>
 

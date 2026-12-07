@@ -40,24 +40,26 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
   const hasBand = points.some((p) => p.max !== null && p.max !== p.min);
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h3 className="font-semibold text-gray-700">
+    <div className="rounded-xl border border-border bg-surface p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold text-ink">
           Lịch sử: {definition?.label || sensorType}
-          <span className="ml-2 text-xs font-normal text-gray-400">
+          <span className="ml-2 text-xs font-normal text-ink-subtle tabular-nums">
             {data ? `${data.items.length.toLocaleString('vi-VN')} ${range.source === 'raw' ? 'điểm' : 'cửa sổ 1 phút'}`
               + (data.truncated ? ' (đã cắt bớt)' : '') : ''}
           </span>
         </h3>
-        <div className="flex flex-wrap items-center gap-1">
-          {RANGES.map((r) => (
-            <button key={r.key} type="button" aria-pressed={rangeKey === r.key} onClick={() => setRangeKey(r.key)}
-              className={`text-xs rounded-md px-2.5 py-1 border ${rangeKey === r.key
-                ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
-              {r.label}
-            </button>
-          ))}
-          <button type="button" onClick={refresh} title="Tải lại" aria-label="Tải lại biểu đồ lịch sử" className="ml-1 p-1.5 rounded-md text-gray-500 hover:bg-gray-100">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex rounded-lg border border-border bg-surface-muted p-0.5">
+            {RANGES.map((r) => (
+              <button key={r.key} type="button" aria-pressed={rangeKey === r.key} onClick={() => setRangeKey(r.key)}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${rangeKey === r.key
+                  ? 'bg-brand-700 text-white' : 'text-ink-muted hover:text-ink'}`}>
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={refresh} title="Tải lại" aria-label="Tải lại biểu đồ lịch sử" className="rounded-md p-1.5 text-ink-subtle hover:bg-surface-muted hover:text-ink">
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
           </button>
         </div>
@@ -65,15 +67,15 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
 
       <div className="h-72">
         {error && !data ? (
-          <div className="h-full flex flex-col items-center justify-center text-red-600 text-sm gap-2">
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-status-critical-text">
             <AlertTriangle size={22} /> {errorMessage(error)}
           </div>
         ) : loading && !data ? (
-          <div className="h-full flex items-center justify-center">
-            <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-indigo-500" />
+          <div className="flex h-full items-center justify-center">
+            <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-t-2 border-brand-700" />
           </div>
         ) : points.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-sm text-gray-400">
+          <div className="flex h-full items-center justify-center text-sm text-ink-subtle">
             Không có dữ liệu trong {range.label} qua
           </div>
         ) : (
@@ -86,22 +88,24 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
                 tickFormatter={(v) => formatValue(sensorType, v)} />
               {rule && (rule.normal_min !== null || rule.normal_max !== null) && (
                 <ReferenceArea y1={rule.normal_min ?? undefined} y2={rule.normal_max ?? undefined}
-                  fill={CHART_SERIES.normalBand} fillOpacity={0.07} ifOverflow="hidden" />
+                  fill={CHART_SERIES.normalBand} fillOpacity={0.9} ifOverflow="hidden" />
               )}
-              <Tooltip labelFormatter={formatFull}
+              <Tooltip
+                cursor={{ stroke: CHART_UI.cursor, strokeDasharray: '3 3' }}
+                labelFormatter={formatFull}
                 formatter={(value, name) => [
                   Array.isArray(value) ? value.map((v) => formatValue(sensorType, v)).join(' – ') : formatValue(sensorType, value),
                   name === 'avg' ? `Trung bình (${data.unit})` : `Min – max (${data.unit})`]} />
               {hasBand && (
-                <Area dataKey={(p) => (p.min === null ? null : [p.min, p.max])} name="range" stroke="none" fill={CHART_SERIES.primaryBand} fillOpacity={0.12}
+                <Area dataKey={(p) => (p.min === null ? null : [p.min, p.max])} name="range" stroke="none" fill={CHART_SERIES.primaryBand} fillOpacity={0.14}
                   isAnimationActive={false} />
               )}
-              <Line dataKey="avg" name="avg" stroke={CHART_SERIES.primary} strokeWidth={1.75} dot={false} isAnimationActive={false} />
+              <Line dataKey="avg" name="avg" stroke={CHART_SERIES.primary} strokeWidth={2} dot={false} isAnimationActive={false} />
             </ComposedChart>
           </ResponsiveContainer>
         )}
       </div>
-      <p className="mt-2 text-[11px] text-gray-400">
+      <p className="mt-2 text-[11px] text-ink-subtle">
         {range.source === 'raw' ? 'Nguồn: điểm đo thô.' : 'Nguồn: tổng hợp 1 phút đã chốt (trễ khoảng 3 phút).'}
         {rule ? ` Vùng xanh: khoảng bình thường theo catalog (${rule.normal_min ?? '−∞'} – ${rule.normal_max ?? '+∞'} ${definition.unit}).` : ''}
         {data && error ? ` Lần tải gần nhất lỗi: ${errorMessage(error)}` : ''}

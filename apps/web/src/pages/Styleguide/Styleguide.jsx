@@ -409,7 +409,7 @@ const Styleguide = () => {
         <section className="rounded-xl border bg-white p-4 sm:p-6" style={{ borderColor: '#e2e8f0' }}>
           <h2 className="text-xl font-bold">3. Thang chữ &amp; số đo tabular-nums (Quyết định D4)</h2>
           <p className="mt-1 text-sm" style={{ color: '#475569' }}>
-            Bản phác thảo G0 dùng font hệ thống không tải CDN; ở G1 sẽ dùng <strong>Be Vietnam Pro</strong> tự host nếu D4 chốt. Cỡ chuẩn: 12 / 14 / 16 / 20 / 24 / 30 px.
+            Font <strong>Be Vietnam Pro</strong> tự host (woff2 vietnamese + latin, ≤ 120 kB) với <code className="text-xs">tabular-nums</code> cho số đo. Cỡ chuẩn: 12 / 14 / 16 / 20 / 24 / 30 px.
           </p>
           <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="space-y-3">

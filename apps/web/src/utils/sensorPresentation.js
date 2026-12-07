@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle, Clock } from 'lucide-react';
+import { AlertTriangle, CheckCircle, Clock, ShieldAlert } from 'lucide-react';
 import { statusStyle } from '../pages/Zones/zoneFormat';
 
 export const PRIMARY_SENSOR_TYPES = ['temperature', 'humidity', 'light', 'soil_moisture'];
@@ -7,7 +7,7 @@ const STATUS_ICON = {
   normal: CheckCircle,
   optimal: CheckCircle,
   warning: AlertTriangle,
-  critical: AlertTriangle,
+  critical: ShieldAlert,
   unknown: Clock,
 };
 
@@ -18,7 +18,7 @@ export function sensorStatusPresentation(status = 'unknown') {
     ...style,
     icon: STATUS_ICON[status] || STATUS_ICON.unknown,
     label: normalized === 'unknown' || !['normal', 'warning', 'critical'].includes(normalized)
-      ? 'Chưa có dữ liệu'
+      ? 'Chưa có'
       : style.label,
   };
 }

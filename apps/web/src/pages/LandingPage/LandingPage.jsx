@@ -1,6 +1,6 @@
 import React from "react";
 import { useNavigate, Link } from "react-router-dom";
-import avatar from "../../assets/picture/water.png";
+import BrandLogo from "../../components/ui/BrandLogo";
 
 const LandingPage = () => {
   const navigate = useNavigate();
@@ -22,24 +22,16 @@ const LandingPage = () => {
             </div>
           </div>
 
-          <div className="hidden md:block mt-10">
-            <img
-              src={avatar}
-              alt="Biểu tượng SmartWater"
-              className="w-64 h-64 object-cover rounded-full border-4 border-white shadow-2xl"
-            />
+          <div className="hidden md:flex mt-8 h-40 w-40 items-center justify-center rounded-2xl bg-surface text-brand-700 shadow-lg">
+            <BrandLogo size={96} />
           </div>
         </div>
 
         <div className="w-full md:w-1/2">
           <div className="bg-surface rounded-2xl p-6 sm:p-8 shadow-2xl border border-border">
             <div className="flex flex-col items-center">
-              <div className="md:hidden mb-8">
-                <img
-                  src={avatar}
-                  alt="Biểu tượng SmartWater"
-                  className="w-36 h-36 object-cover rounded-full border-4 border-brand-600 shadow-lg"
-                />
+              <div className="md:hidden mb-6 flex h-24 w-24 items-center justify-center rounded-2xl border border-border bg-surface text-brand-700">
+                <BrandLogo size={60} />
               </div>
 
               <h1 className="text-3xl sm:text-5xl text-brand-700 font-semibold">

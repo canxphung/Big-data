@@ -1,7 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { LogOut } from "lucide-react";
-import logo from "../assets/picture/water.png";
+import BrandLogo from "./ui/BrandLogo";
 import { useAuth } from "../contexts/authContextStore";
 
 const Header = ({ actions = null }) => {
@@ -20,7 +20,7 @@ const Header = ({ actions = null }) => {
             aria-label="Giới thiệu SmartWater"
             className="shrink-0 rounded focus-visible:outline-white"
           >
-            <img src={logo} alt="Logo SmartWater" className="h-8 w-8 object-contain sm:h-9 sm:w-9" />
+            <BrandLogo size={32} />
           </Link>
           <Link
             to="/"

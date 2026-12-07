@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useLocation } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
-import avatar from "../../assets/picture/water.png"; // Make sure path is correct
+import BrandLogo from "../../components/ui/BrandLogo";
 import { useAuth } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
 
@@ -68,10 +68,10 @@ const Login = () => {
     <div className="flex min-h-screen w-full overflow-hidden">
       <div className="hidden md:flex w-2/5 bg-surface flex-col justify-center px-16 items-center">
         <div className="flex flex-col gap-2 justify-center items-center">
-          <img src={avatar} alt="logo" className="w-20" />
+          <BrandLogo size={64} />
           <div className="text-3xl font-bold flex items-center gap-1">
-            <span className="text-brand-600">Smart</span>
-            <span className="text-brand-accent">Water</span>
+            <span className="text-brand-700">Smart</span>
+            <span className="text-accent-700">Water</span>
           </div>
         </div>
         <div className="mt-20 flex flex-col items-center justify-between">

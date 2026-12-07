@@ -31,19 +31,16 @@ const NotificationToast = ({ message, type = 'info', onClose, duration = 3000 })
 
   const styles = {
     success: {
-      bgColor: 'bg-green-500',
+      bgColor: 'bg-status-ok-bg text-status-ok-text border-status-ok-border',
       icon: CheckCircle,
-      borderColor: 'border-green-600'
     },
     error: {
-      bgColor: 'bg-red-500', 
+      bgColor: 'bg-status-critical-bg text-status-critical-text border-status-critical-border',
       icon: XCircle,
-      borderColor: 'border-red-600'
     },
     info: {
-      bgColor: 'bg-blue-500',
+      bgColor: 'bg-surface text-ink border-border',
       icon: Info,
-      borderColor: 'border-blue-600'
     }
   };
 
@@ -52,20 +49,21 @@ const NotificationToast = ({ message, type = 'info', onClose, duration = 3000 })
 
   return (
     <div
-      className={`fixed bottom-4 right-4 p-4 rounded-lg shadow-lg text-white flex items-center z-50 
-                  transition-all duration-300 transform
-                  ${currentStyle.bgColor} ${currentStyle.borderColor} border
-                  ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'}`}
+      role="status"
+      className={`fixed bottom-4 right-4 z-50 flex items-center rounded-xl border p-4 shadow-md transition-all duration-200 ${currentStyle.bgColor} ${
+        isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
+      }`}
       style={{ minWidth: '250px', maxWidth: '400px' }}
     >
-      <Icon className="w-5 h-5 mr-3 flex-shrink-0" />
-      <span className="flex-1 text-sm">{message}</span>
+      <Icon className="mr-3 h-5 w-5 shrink-0" aria-hidden="true" />
+      <span className="flex-1 text-sm font-medium">{message}</span>
       <button
+        type="button"
         onClick={handleClose}
-        className="ml-3 p-1 rounded-full hover:bg-white/20 transition-colors"
-        aria-label="Close notification"
+        className="ml-3 rounded-lg p-1 opacity-75 transition-opacity hover:opacity-100"
+        aria-label="Đóng thông báo"
       >
-        <X className="w-4 h-4" />
+        <X className="h-4 w-4" aria-hidden="true" />
       </button>
     </div>
   );
