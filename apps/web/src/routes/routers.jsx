@@ -20,6 +20,7 @@ const AIRecommendations = lazy(() => import("../pages/AI/AIRecommendations"));
 const AIChat = lazy(() => import("../pages/AI/AIChat"));
 const AdvancedAnalytics = lazy(() => import("../pages/AI/AdvancedAnalytics"));
 const ZonesDashboard = lazy(() => import("../pages/Zones/ZonesDashboard"));
+const Styleguide = import.meta.env.DEV ? lazy(() => import("../pages/Styleguide/Styleguide")) : null;
 
 export const router = createBrowserRouter([
   {
@@ -42,6 +43,9 @@ export const router = createBrowserRouter([
         path: "/unauthorized",
         element: <Unauthorized />,
       },
+      ...(import.meta.env.DEV && Styleguide
+        ? [{ path: "/styleguide", element: <Styleguide /> }]
+        : []),
 
       // Protected routes - require login
       {
