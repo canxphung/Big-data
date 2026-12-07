@@ -57,13 +57,13 @@ const NotificationButton = () => {
   };
 
   return (
-    <div className="fixed bottom-5 right-5 z-30">
+    <div className="relative">
       {isOpen && (
         <div
           ref={popupRef}
           role="region"
           aria-label="Danh sách thông báo"
-          className="absolute bottom-14 right-0 w-72 sm:w-80 overflow-hidden rounded-lg border border-border bg-surface shadow-xl animate-fadeIn"
+          className="fixed inset-x-4 top-16 z-40 overflow-hidden rounded-lg border border-border bg-surface text-ink shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
         >
           <div className="flex items-center justify-between border-b border-border bg-surface-subtle p-3">
             <h3 className="font-semibold text-ink">Thông báo</h3>
@@ -123,19 +123,19 @@ const NotificationButton = () => {
         ref={buttonRef}
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`relative flex h-12 w-12 items-center justify-center rounded-full border border-border shadow-lg transition-all duration-200 ${
-          isOpen ? "bg-surface-muted" : "bg-surface hover:bg-surface-subtle"
+        className={`relative flex h-9 w-9 items-center justify-center rounded-lg border border-gray-600 text-white transition-colors focus-visible:outline-white ${
+          isOpen ? "bg-gray-600" : "bg-gray-700 hover:bg-gray-600"
         }`}
         aria-label={`Thông báo (${unreadCount} chưa đọc)`}
         aria-expanded={isOpen}
       >
         {hasUnread ? (
-          <BellDot className="h-6 w-6 text-status-warning" aria-hidden="true" />
+          <BellDot className="h-5 w-5 text-amber-300" aria-hidden="true" />
         ) : (
-          <Bell className="h-6 w-6 text-ink" aria-hidden="true" />
+          <Bell className="h-5 w-5 text-gray-200" aria-hidden="true" />
         )}
         {hasUnread && (
-          <span className="absolute -right-1 -top-1 rounded-full bg-status-critical px-1.5 py-0.5 text-xs font-semibold text-white">
+          <span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
             {unreadCount}
           </span>
         )}

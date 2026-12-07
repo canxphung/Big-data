@@ -4,7 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, BellRing, RefreshCw } from 'lucide-react';
 import { errorMessage, getAlerts } from '../../utils/bigdataService';
-import { RULE_LABEL, statusStyle, timeFormatter } from './zoneFormat';
+import { formatAlertNumber, formatRuleLabel, statusStyle, timeFormatter } from './zoneFormat';
 
 const PAGE = 50;
 const byStartDesc = (a, b) => (a.started_at < b.started_at ? 1 : a.started_at > b.started_at ? -1 : 0);
@@ -114,13 +114,13 @@ const AlertsPanel = ({ activeAlerts, activeError, greenhouseIds, sensors, timeZo
                       ) : <span className="text-gray-700">{a.greenhouse_id} (nhà kính)</span>}
                     </td>
                     <td className="px-2 py-2 text-gray-700">{def?.label || a.sensor_type}</td>
-                    <td className="px-2 py-2 text-gray-700">{RULE_LABEL[a.rule] || a.rule}</td>
+                    <td className="px-2 py-2 text-gray-700">{formatRuleLabel(a.rule)}</td>
                     <td className="px-2 py-2">
                       <span className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-xs ${style.chip}`}>{style.label}</span>
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-right text-gray-700">
-                      {a.value === null || a.value === undefined ? '—'
-                        : `${a.value}${a.threshold !== null && a.threshold !== undefined ? ` / ${a.threshold}` : ''} ${def?.unit || ''}`}
+                      {formatAlertNumber(a.value) === null ? '—'
+                        : `${formatAlertNumber(a.value)}${formatAlertNumber(a.threshold) !== null ? ` / ${formatAlertNumber(a.threshold)}` : ''} ${def?.unit || ''}`}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-xs">
                       {a.resolved

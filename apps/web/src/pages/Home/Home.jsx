@@ -10,7 +10,7 @@ import { useSensorData } from '../../hooks/useSensorData';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAlerts } from '../../utils/bigdataService';
 import { sensorCards } from '../../utils/sensorPresentation';
-import { statusStyle } from '../Zones/zoneFormat';
+import { formatAlertMessage, formatRuleLabel, statusStyle } from '../Zones/zoneFormat';
 
 const Home = () => {
   const {
@@ -25,6 +25,7 @@ const Home = () => {
   }, [gh]);
   const alerts = usePolling(fetchAlerts, 15000, [gh]);
   const cards = sensorCards(catalog, sensors);
+  const catalogSensors = Object.fromEntries((catalog?.sensors || []).map((item) => [item.sensor_type, item]));
   const overallStatus = getOverallStatus();
   const criticalAlerts = (alerts.data || []).filter((alert) => alert.severity === 'critical').length;
   const selectedLabel = selectedZone ? `${selectedZone.gh} / ${selectedZone.zone}` : 'Chưa chọn zone';
@@ -46,8 +47,7 @@ const Home = () => {
     <div className="flex min-h-screen bg-gray-100">
       <Sidebar />
       <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-        <NotificationButton />
+        <Header actions={<NotificationButton />} />
         <main className="flex-grow p-4 sm:p-6">
           <PageHeader
             title="Tổng quan nhà kính"
@@ -136,10 +136,10 @@ const Home = () => {
                       return (
                         <li key={alert.alert_id} className={`rounded-lg border p-3 text-sm ${tone.chip}`}>
                           <div className="flex flex-wrap justify-between gap-2">
-                            <span className="font-semibold">{alert.rule || alert.alert_type || 'Cảnh báo'}</span>
+                            <span className="font-semibold">{formatRuleLabel(alert.rule || alert.alert_type)}</span>
                             <span>{alert.zone_id || gh}</span>
                           </div>
-                          <p className="mt-1">{alert.message || alert.details || tone.label}</p>
+                          <p className="mt-1">{formatAlertMessage(alert, catalogSensors) || tone.label}</p>
                           <p className="mt-1 text-xs opacity-75">Bắt đầu: {alert.started_at ? new Date(alert.started_at).toLocaleString('vi-VN') : '—'}</p>
                         </li>
                       );

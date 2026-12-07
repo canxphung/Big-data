@@ -145,5 +145,38 @@ export const RULE_LABEL = {
   device_silent: 'Mất tín hiệu', pump_no_flow: 'Bơm chạy không có nước', leak: 'Nghi rò rỉ',
 };
 
+export function formatRuleLabel(rule) {
+  return RULE_LABEL[rule] || rule || 'Cảnh báo';
+}
+
+export function formatAlertNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const numeric = Number(value);
+  if (Number.isNaN(numeric)) return null;
+  return numeric.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+}
+
+export function formatAlertMessage(alert, sensors = {}) {
+  if (!alert) return '';
+  if (!alert.sensor_type && !alert.rule) {
+    return alert.message || alert.details || statusStyle(alert.severity).label;
+  }
+  const def = sensors[alert.sensor_type];
+  const sensorLabel = def?.label || alert.sensor_type;
+  const unit = def?.unit || '';
+  const ruleText = (RULE_LABEL[alert.rule] || alert.rule || '').toLowerCase();
+  const valueText = formatAlertNumber(alert.value);
+  const thresholdText = formatAlertNumber(alert.threshold);
+  const parts = [`${sensorLabel}${ruleText ? `: ${ruleText}` : ''}`];
+  if (valueText !== null) {
+    parts.push(`giá trị ${valueText}${unit ? ` ${unit}` : ''}`);
+  }
+  if (thresholdText !== null) {
+    parts.push(`ngưỡng ${thresholdText}${unit ? ` ${unit}` : ''}`);
+  }
+  const suffix = alert.severity === 'critical' ? ' (nguy hiểm)' : '';
+  return `${parts.join(', ')}${suffix}`;
+}
+
 // Màu phân biệt từng zone trên biểu đồ so sánh (từ chartTheme dùng chung).
 export const ZONE_COLORS = ZONE_SERIES_COLORS;
