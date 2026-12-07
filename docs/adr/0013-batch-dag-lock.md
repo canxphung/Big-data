@@ -123,7 +123,24 @@ Stack thật, tạo lại `spark_batch` lúc 02:02 thứ Hai (giờ VN):
 - **Còn nguyên như cũ:**
   - bản ghi trễ của ngày UTC hiện tại vẫn làm B1 tính lại hôm qua mỗi chu kỳ (cùng kết quả, khoảng 20 s), vì B0 phát
     hiện thay đổi theo ngày UTC;
-  - B2 không chạy lại khi ngày đã xong có dữ liệu trễ.
-- **Chưa có:**
-  - cảnh báo khi job lỗi; hiện chỉ có log, `make batch-status` và `history.jsonl`;
-  - khóa cho nhiều máy dùng chung một lake.
+- **Chưa có:** khóa cho nhiều máy dùng chung một lake.
+
+## Bổ sung (2026-12-07, sau review)
+
+1. **B2 chạy lại khi có dữ liệu trễ.** Ngày B2 đã xong được mở lại một lần khi B0 ghi lại một ngày UTC **đã khép**
+   (trước ngày UTC hiện tại) chạm tới ngày đó, sau khi B1 tính lại thành công. Danh sách ngày trễ (`late_pending`)
+   nằm trong `state.json`, nên một lần B1 lỗi không làm mất nó.
+   - Ngày UTC hiện tại đổi ở mọi lần B0 vì dữ liệu mới của hôm nay. Trước 07:00 giờ VN, ngày UTC đó còn chạm hôm qua,
+     nên không thể coi thay đổi của nó là dữ liệu trễ. Bản đầu (quét B0 mỗi 5 phút, tính cả ngày UTC hiện tại) cho
+     B2 chạy lại 72 lần mỗi đêm trong mô phỏng; khóa gần như bị giữ liên tục từ 01:00 tới 07:00.
+   - Hệ quả: khi ngày UTC chạm hôm qua khép lại (07:00), B0 thấy nó đổi lần cuối và B2 chạy lại hôm qua một lần
+     (~3 phút). Không phân biệt được bản ghi trễ của hôm qua với dữ liệu mới của hôm nay trong cùng một ngày UTC.
+   - B0 vẫn chạy đầu mỗi chu kỳ, theo nhịp B1 (15 phút); không có vòng quét riêng.
+2. **Retention** (`batch/retention.py`) chạy mỗi ngày sau `RETENTION_RUN_AFTER` (03:00), dưới cùng khóa, theo ngày UTC
+   của partition: bronze `BRONZE_RETENTION_DAYS` (365), silver `SILVER_RETENTION_DAYS` (0 = giữ, như contract). Giá trị
+   khác 0 phải ≥ 30 ngày. Bronze là output của file sink Q1: xóa thư mục `date=` không sửa `_spark_metadata`, và
+   `spark.read.parquet(bronze)` khi đó lỗi ngay (Spark suy schema từ footer của file cũ nhất). B0 và verify_q1 đọc
+   bronze bằng `common.transforms.bronze_schema` và lọc `date`; test Spark kiểm B0 sau khi xóa ngày cũ nhất.
+   `lake.json` (bronze: "chưa có job xóa") cần A00 cập nhật.
+3. **Cảnh báo:** job lỗi sau lần thử cuối (cả job chạy tay qua `run`) gửi JSON tới `BATCH_ALERT_WEBHOOK_URL` nếu đặt;
+   URL không được ghi vào log.

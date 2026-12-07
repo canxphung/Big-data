@@ -36,7 +36,7 @@ Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-de
 | `common/schemas.py` | Schema Spark của `raw_envelope.v1` và `sensor_event.v1` |
 | `common/transforms.py` | `parse_readings`: kiểm tra, tính status, chuẩn hóa thời gian; `latest_per_key` (Q5); `cassandra_rows` (Q2); `bronze_rows` (Q1); `ground_truth_rows`, `irrigation_rows` (Q6) |
 | `streaming/redis_latest.py` | Ghi Redis theo `redis_keys.json` bằng Lua có điều kiện (không cần Spark) |
-| `streaming/stream_processor.py` | Entrypoint `spark-submit`, query `q5_serving` và `q2_raw_cassandra` |
+| `streaming/stream_processor.py` | Entrypoint `spark-submit`, các query Q2–Q5 với scheduler FAIR và local pool riêng cho Q5 |
 | `streaming/verify_q2.py` | Đối chiếu Kafka ↔ Cassandra: bản valid nào thiếu, `message_id` nào có nhiều dòng |
 | `streaming/alert_rules.py` | Luật cảnh báo Q4 theo thiết bị, Python thuần (test không cần Spark) |
 | `streaming/alert_stream.py` | Bọc luật cho `applyInPandasWithState` (state JSON, timeout processing-time) |
@@ -291,8 +291,12 @@ HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse 
 - Redis hoặc Cassandra lỗi thì batch lỗi, query dừng, container khởi động lại và chạy lại batch đó.
 - Healthcheck dựa trên file heartbeat, file này được chạm mỗi 10 s khi query còn chạy. Kafka ngừng
   thì query vẫn chạy và chờ, nên container vẫn healthy; xem `/api/bigdata/pipeline/metrics`, log hoặc Spark UI.
-- Máy host ngủ rồi thức: consumer Kafka hết hạn 60 s khi hỏi offset, query dừng, container khởi động lại và đọc
-  tiếp từ checkpoint (đã gặp 2 lần ngày 05/12; bộ đếm `total_*` của metrics về 0).
+- Máy host ngủ rồi thức: lời gọi Kafka đang dở (`position`, `listOffsets`) quá hạn ngay vì đồng hồ đã nhảy cả giờ
+  (log 05/12: deadline cách lúc báo lỗi ~4,4 giờ), query dừng, container khởi động lại và đọc tiếp từ checkpoint (đã
+  gặp 2 lần ngày 05/12; bộ đếm `total_*` của metrics về 0). Tăng timeout Kafka không giúp được. Hướng thử, chưa làm:
+  master `local[N,F]` để Spark thử lại task lỗi (`local[N]` không thử lại); lỗi phía driver (`listOffsets`) thì vẫn
+  dừng query.
+- Hai ứng dụng Spark streaming chạy scheduler FAIR; job của Q5 nằm ở pool riêng `q5_serving`.
 
 ## Cấu hình
 
@@ -323,6 +327,8 @@ HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse 
 | `B3_WINDOW_DAYS`, `B3_MIN_DAYS_WITH_DATA` | `14`, `14` | B3 trên lake realtime: số ngày tính tới `--to` (backfill: mọi ngày của lượt); ít ngày có dữ liệu hơn thì không học (mã thoát 3) |
 | `BATCH_RETRIES`, `BATCH_RETRY_DELAY_S`, `BATCH_MAX_BACKOFF_S` | `1`, `60`, `14400` | Số lần thử lại trong chu kỳ và khoảng cách; trần backoff giữa các chu kỳ của B2/B3 |
 | `BATCH_LOCK_WAIT_S`, `BATCH_STATE_DIR` | `7200`, `/var/lib/batch` | Thời gian job tay chờ khóa (hết thì mã 75); thư mục khóa, `state.json`, `status.json`, `history.jsonl` |
+| `BATCH_ALERT_WEBHOOK_URL` | trống | Webhook nhận cảnh báo khi job batch lỗi; URL không được ghi vào log |
+| `BRONZE_RETENTION_DAYS`, `SILVER_RETENTION_DAYS`, `RETENTION_RUN_AFTER` | `365`, `0`, `03:00` | Retention hằng ngày dưới khóa batch, theo ngày UTC của partition; `0` = giữ, khác 0 thì ≥ 30; chạy tay `make batch JOB=retention` |
 | `B3_TEST_FRACTION`, `B3_VALIDATION_FRACTION` | `0.2`, `0.15` | Tỷ lệ số ngày cuối cho test, rồi validation (làm tròn, mỗi tập ≥ 1 ngày) |
 | `B3_LOOKBACK_S`, `B3_IRRIGATING_FRACTION`, `B3_SEED` | `10800`, `0.5`, `42` | Trần `minutes_since_irrigation` và khoảng purge phía trước; bin đang tưới; seed RF/GBT |
 | `LAKE_URI`, `LAKE_REPLICATION` | `hdfs://namenode:8020/iot`, `1` | Lake của Q1 (`s3a://`, `gs://` cũng được nếu image có connector); số bản sao HDFS khi ghi |
@@ -344,12 +350,15 @@ docker rm -f redis-test
 
 ## Chưa làm
 
-- Archive `iot.irrigation.events` (chưa có ai ghi, chưa có contract); job xóa bronze theo retention và giảm file nhỏ của chính bronze;
-  metrics của Q1 trên dashboard.
-- Khóa batch chỉ có tác dụng trên một máy (cùng volume); lake dùng chung giữa nhiều máy cần khóa ở mức lake. Lỗi job chỉ
-  hiện trong log, `make batch-status` và `history.jsonl`, chưa có cảnh báo.
+- `iot.sensor.deadletter` và `iot.irrigation.events` chưa có producer/contract; forecast serving/API chờ A00 duyệt
+  [đề xuất contract](../../docs/agents/proposals/forecast-dlq-irrigation-events.md).
+- Retention bronze/silver đã có job và lịch, nhưng chưa chạy xóa thật trên HDFS; silver mặc định `0` = giữ vĩnh viễn.
+  Bronze là output file sink: xóa thư mục không sửa `_spark_metadata`, nên chỗ đọc bronze nào cũng phải dùng
+  `bronze_schema` và lọc `date` (B0, verify_q1 đã làm; test Spark kiểm B0 sau khi xóa ngày cũ nhất). Chưa giảm file nhỏ
+  của chính bronze. Metrics Q1/Q6 đã ghi chung vào dashboard, chưa kiểm lại trên stack thật sau sửa.
+- Khóa batch chỉ có tác dụng trên một máy (cùng volume); lake dùng chung giữa nhiều máy cần khóa ở mức lake.
 - B2: KMeans theo giờ chưa bắt được lỗi 3–15 phút; chưa có bộ phát hiện cho stuck/dropout ngoài luật Q4.
-- B3: chưa có serving (stream nạp model, ghi `soil_moisture_forecast`, forecast API); chưa chạy theo lịch.
+- B3 đã chạy tay/theo lịch tuần nhưng chưa có serving (nạp model, ghi `soil_moisture_forecast`, forecast API).
 - Aggregate tạm thời cho phút đang chạy (xem ADR-0004 vì sao chưa có).
 - Status `water_flow` ở Q5 vẫn `unknown`; luật bơm của Q4 đã dùng trạng thái bơm.
 - Chạy Spark cluster (master/worker) thay cho `local[4]` trong một container: 4 query đã dùng khoảng 4 s trong nhịp 5 s.
