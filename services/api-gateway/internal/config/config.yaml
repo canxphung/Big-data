@@ -19,10 +19,10 @@ logging:
   level: "debug"
   format: "console"
 
-# CORS Configuration (optional - can be added to config struct)
 cors:
   allowedOrigins:
     - "http://localhost:5173"
+    - "http://127.0.0.1:5173"
     - "http://localhost:3000"
     - "http://localhost:3001"
-    - "*"  # Remove this in production
+    - "http://localhost:4173"

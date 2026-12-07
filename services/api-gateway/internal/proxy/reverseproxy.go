@@ -181,12 +181,6 @@ func NewServiceProxy(targetURL string, serviceID string, logger *zap.Logger) (*S
 			statusCode = http.StatusGatewayTimeout
 		}
 
-		// Set CORS headers for error responses
-		if origin := r.Header.Get("Origin"); isValidOrigin(origin) {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-		}
-
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 
@@ -201,18 +195,7 @@ func NewServiceProxy(targetURL string, serviceID string, logger *zap.Logger) (*S
 			zap.String("service", serviceID),
 			zap.Int("status", resp.StatusCode),
 			zap.String("content_type", resp.Header.Get("Content-Type")),
-			zap.Int64("content_length", resp.ContentLength),
-			zap.Any("headers", resp.Header))
-		logger.Info("PROXY_MODIFY_RESPONSE", // INFO để dễ thấy
-			zap.String("service", serviceID),
-			zap.Int("backend_status_code", resp.StatusCode),
-			zap.String("backend_content_type", resp.Header.Get("Content-Type")),
-			zap.String("backend_content_length_header", resp.Header.Get("Content-Length")),
-			zap.Int64("backend_content_length_parsed", resp.ContentLength), // Do Go tự parse
-			zap.Strings("backend_transfer_encoding", resp.Header["Transfer-Encoding"]),
-			zap.Any("ALL_BACKEND_HEADERS", resp.Header), // Log tất cả các header từ backend
-		)
-
+			zap.Int64("content_length", resp.ContentLength))
 		// Remove backend CORS headers to prevent conflicts
 		resp.Header.Del("Access-Control-Allow-Origin")
 		resp.Header.Del("Access-Control-Allow-Methods")
@@ -252,25 +235,6 @@ func NewServiceProxy(targetURL string, serviceID string, logger *zap.Logger) (*S
 	}, nil
 }
 
-// isValidOrigin checks if the provided origin is allowed
-func isValidOrigin(origin string) bool {
-	if origin == "" {
-		return false
-	}
-	// Add logic to validate against a list of allowed origins
-	// For example, use a configuration file or environment variable
-	allowedOrigins := []string{
-		"http://localhost:3000", // Example allowed origin
-		"https://example.com",
-	}
-	for _, allowed := range allowedOrigins {
-		if origin == allowed {
-			return true
-		}
-	}
-	return false
-}
-
 // getTimeoutForService returns appropriate timeout for each service
 func getTimeoutForService(serviceID string) time.Duration {
 	switch serviceID {
@@ -287,12 +251,6 @@ func getTimeoutForService(serviceID string) time.Duration {
 
 // ServeHTTP handles the HTTP request by forwarding it through the reverse proxy
 func (p *ServiceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Handle OPTIONS requests directly
-	if r.Method == "OPTIONS" {
-		p.handleOptionsRequest(w, r)
-		return
-	}
-
 	// Ensure the ResponseWriter supports flushing
 	var flusher http.Flusher
 	if f, ok := w.(http.Flusher); !ok {
@@ -309,19 +267,6 @@ func (p *ServiceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if flusher != nil {
 		flusher.Flush()
 	}
-}
-
-// handleOptionsRequest handles CORS preflight requests
-func (p *ServiceProxy) handleOptionsRequest(w http.ResponseWriter, r *http.Request) {
-	origin := r.Header.Get("Origin")
-	if isValidOrigin(origin) {
-		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD")
-		w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-CSRF-Token, X-Requested-With, Origin, X-Request-ID")
-		w.Header().Set("Access-Control-Allow-Credentials", "true")
-		w.Header().Set("Access-Control-Max-Age", "86400")
-	}
-	w.WriteHeader(http.StatusOK)
 }
 
 // bufferPool implements httputil.BufferPool

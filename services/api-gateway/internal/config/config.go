@@ -16,6 +16,7 @@ type Config struct {
 	Services ServicesConfig
 	JWT      JWTConfig
 	Auth     AuthConfig
+	CORS     CORSConfig
 	Logging  LoggingConfig
 }
 
@@ -45,6 +46,10 @@ type JWTConfig struct {
 type AuthConfig struct {
 	// CoreWriteRoles: role được phép gọi method ghi (POST/PUT/PATCH/DELETE) tới core-operations.
 	CoreWriteRoles []string
+}
+
+type CORSConfig struct {
+	AllowedOrigins []string
 }
 
 // MinJWTSecretLength là độ dài tối thiểu của secret HS256 dùng chung với auth service.
@@ -84,6 +89,25 @@ func ParseRoles(value string) []string {
 		}
 	}
 	return roles
+}
+
+// ParseList đọc một danh sách từ chuỗi phân tách bằng dấu phẩy (biến môi trường) hoặc list YAML (config.yaml).
+// viper.GetString trả "" cho list YAML, nên không dùng được cho khóa có thể khai báo ở cả hai dạng.
+func ParseList(value interface{}) []string {
+	switch v := value.(type) {
+	case string:
+		return ParseRoles(v)
+	case []string:
+		return ParseRoles(strings.Join(v, ","))
+	case []interface{}:
+		items := make([]string, 0, len(v))
+		for _, item := range v {
+			items = append(items, fmt.Sprint(item))
+		}
+		return ParseRoles(strings.Join(items, ","))
+	default:
+		return nil
+	}
 }
 
 // LoggingConfig holds logging configuration
@@ -131,6 +155,7 @@ func LoadConfig() *Config {
 	viper.SetDefault("jwt.refreshExpirationHours", 24)
 
 	viper.SetDefault("auth.coreWriteRoles", "admin,manager")
+	viper.SetDefault("cors.allowedOrigins", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173")
 
 	viper.SetDefault("logging.level", "info")
 	viper.SetDefault("logging.format", "json")
@@ -147,6 +172,7 @@ func LoadConfig() *Config {
 	// Chấp nhận cả JWT_SECRET_KEY và JWT_SECRET (tên biến của auth service)
 	viper.BindEnv("jwt.secretKey", "JWT_SECRET_KEY", "JWT_SECRET")
 	viper.BindEnv("auth.coreWriteRoles", "CORE_WRITE_ROLES")
+	viper.BindEnv("cors.allowedOrigins", "CORS_ALLOWED_ORIGINS")
 
 	// Try to read the config file
 	if err := viper.ReadInConfig(); err != nil {
@@ -196,6 +222,9 @@ func LoadConfig() *Config {
 
 	config.Auth = AuthConfig{
 		CoreWriteRoles: ParseRoles(viper.GetString("auth.coreWriteRoles")),
+	}
+	config.CORS = CORSConfig{
+		AllowedOrigins: ParseList(viper.Get("cors.allowedOrigins")),
 	}
 
 	config.Logging = LoggingConfig{

@@ -32,6 +32,7 @@ services:
       USER_AUTH_SERVICE_URL: http://user_auth_service:3001
       CORE_OPERATION_SERVICE_URL: http://data_processor:8000
       AI_SERVICE_URL: http://ai_service:8080
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173}
       JWT_SECRET_KEY: ${JWT_SECRET:?JWT_SECRET chưa đặt trong .env - chạy make bootstrap hoặc openssl rand -hex 32}
       # Role được gọi method ghi tới core (bơm, lịch, cấu hình); user thường chỉ xem.
       CORE_WRITE_ROLES: ${CORE_WRITE_ROLES:-admin,manager}

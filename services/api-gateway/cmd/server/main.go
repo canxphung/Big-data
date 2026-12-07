@@ -52,32 +52,10 @@ func main() {
 	// // Create logging middleware
 	loggingMiddleware := middleware.NewLoggingMiddleware(logger)
 
-	// Create CORS middleware - UPDATED: Pass logger to CORS middleware
-	corsMiddleware := middleware.NewCORSMiddleware([]string{
-		"http://localhost:5173", // Vite default dev server
-		"http://localhost:3000", // Create React App default
-		"http://localhost:3001", // Alternative port
-		"http://localhost:4173", // Vite preview
-		"http://127.0.0.1:5173", // Alternative localhost
-		"http://127.0.0.1:3000", // Alternative localhost
-	}, logger) // Pass logger to CORS middleware
+	corsMiddleware := middleware.NewCORSMiddleware(cfg.CORS.AllowedOrigins, logger)
 
 	// Create router
 	router := mux.NewRouter()
-
-	// NEW: Handle OPTIONS requests for all routes globally
-	router.Methods("OPTIONS").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		logger.Debug("Global OPTIONS handler processing request",
-			zap.String("path", r.URL.Path),
-			zap.String("origin", r.Header.Get("Origin")))
-
-		w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD")
-		w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-CSRF-Token, X-Requested-With, Origin, X-Request-ID")
-		w.Header().Set("Access-Control-Allow-Credentials", "true")
-		w.Header().Set("Access-Control-Max-Age", "86400") // 24 hours
-		w.WriteHeader(http.StatusOK)
-	})
 
 	// Apply common middleware - ORDER IS IMPORTANT!
 	// CORS must come first to handle preflight requests
