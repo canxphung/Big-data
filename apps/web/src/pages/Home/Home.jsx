@@ -218,7 +218,7 @@ const Home = () => {
         <StatCard
           label="Pipeline Spark"
           value={pipelineLabel}
-          sub={pipeline?.ingest_rate_1m !== undefined ? `${Number(pipeline.ingest_rate_1m).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} bản/s` : 'Chưa có metrics'}
+          sub={pipeline?.ingest_rate_1m != null ? `${Number(pipeline.ingest_rate_1m).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} bản/s` : 'Chưa có tốc độ vào'}
           icon={Gauge}
           toneClass={pipelineTone}
         />
