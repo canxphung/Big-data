@@ -6,7 +6,7 @@ import Login from "../pages/Login/Login";
 import SignUp from "../pages/SignUp/SignUp";
 import Unauthorized from "../pages/Authentication/Unauthorized";
 import NotFound from "../pages/Authentication/NotFound";
-import LandingPage from "../pages/LangdingPage/LandingPage";
+import LandingPage from "../pages/LandingPage/LandingPage";
 import { AdminOnlyRoute, AuthLayout, ProtectedRoute } from "./RouteGuards";
 
 const About = lazy(() => import("../pages/FAQ/About"));
