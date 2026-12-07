@@ -1,163 +1,293 @@
-import React, { useCallback } from 'react';
-import { Activity, AlertTriangle, CheckCircle, Clock, RefreshCw, Wifi, WifiOff } from 'lucide-react';
-import Header from '../../components/Header';
-import Footer from '../../components/Footer';
-import Sidebar from '../../components/Sidebar';
+// src/pages/Home/Home.jsx
+// Trang Tổng quan toàn hệ thống (D6): tóm tắt sức khỏe 12 zone, pipeline, cảnh báo mở; bấm từng zone đi tới /zones/:gh/:zone.
+import React, { useCallback, useMemo } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Activity, AlertTriangle, BellRing, CheckCircle, Clock, Droplets, Gauge, LayoutGrid, RefreshCw, ShieldAlert, Wifi, WifiOff } from 'lucide-react';
 import PageHeader from '../../components/PageHeader';
-import NotificationButton from '../../components/NotificationButton';
-import DevicesCard from '../Devices/DevicesCard';
-import { useSensorData } from '../../hooks/useSensorData';
+import Button from '../../components/ui/Button';
+import { StatCard } from '../../components/ui/Card';
+import DataTable from '../../components/ui/DataTable';
+import { EmptyState, ErrorState, StaleBanner } from '../../components/ui/StateBlocks';
+import StatusBadge from '../../components/ui/StatusBadge';
 import { usePolling } from '../../hooks/usePolling';
-import { errorMessage, getAlerts } from '../../utils/bigdataService';
-import { sensorCards } from '../../utils/sensorPresentation';
-import { formatAlertMessage, formatRuleLabel, statusStyle } from '../Zones/zoneFormat';
+import { errorMessage, getAlerts, getCatalog, getPipelineMetrics, getZoneLatest, getZones } from '../../utils/bigdataService';
+import ZoneCard from '../Zones/ZoneCard';
+import { formatAlertMessage, formatRuleLabel, formatValue, statusStyle, timeFormatter } from '../Zones/zoneFormat';
+
+const REFRESH_MS = 15000;
+
+async function fetchSystemOverview(signal) {
+  const [catalog, zonesResponse, pipeline] = await Promise.all([
+    getCatalog(signal),
+    getZones(signal),
+    getPipelineMetrics(signal).catch(() => null),
+  ]);
+  const greenhouses = zonesResponse?.greenhouses || [];
+  const entries = greenhouses.flatMap((g) => g.zones.map((z) => [g.greenhouse_id, z.zone_id]));
+
+  const [latestResults, alertResults] = await Promise.all([
+    Promise.allSettled(entries.map(([gh, zone]) => getZoneLatest(gh, zone, signal))),
+    Promise.allSettled(
+      greenhouses.map((g) =>
+        getAlerts({ gh: g.greenhouse_id, status: 'active', limit: 200, signal }).then((page) => ({
+          gh: g.greenhouse_id,
+          alerts: page.alerts || [],
+        }))
+      )
+    ),
+  ]);
+
+  const latest = {};
+  let failedZones = 0;
+  latestResults.forEach((result, i) => {
+    const key = entries[i].join('/');
+    if (result.status === 'fulfilled') latest[key] = result.value;
+    else failedZones += 1;
+  });
+
+  const alerts = alertResults
+    .filter((r) => r.status === 'fulfilled')
+    .flatMap((r) => r.value.alerts.map((a) => ({ ...a, greenhouse_id: a.greenhouse_id || r.value.gh })))
+    .sort((a, b) => (a.started_at < b.started_at ? 1 : -1));
+
+  return { catalog, greenhouses, latest, failedZones, alerts, pipeline };
+}
 
 const Home = () => {
-  const {
-    sensors, catalog, greenhouses, selectedZone, selectZone, loading, refreshing, error,
-    refresh, lastUpdated, stale, empty, getOverallStatus,
-  } = useSensorData({ autoRefresh: true, refreshInterval: 30000 });
-  const gh = selectedZone?.gh;
-  const fetchAlerts = useCallback(async (signal) => {
-    if (!gh) return [];
-    const response = await getAlerts({ gh, status: 'active', limit: 100, signal });
-    return response.alerts || [];
-  }, [gh]);
-  const alerts = usePolling(fetchAlerts, 15000, [gh]);
-  const cards = sensorCards(catalog, sensors);
-  const catalogSensors = Object.fromEntries((catalog?.sensors || []).map((item) => [item.sensor_type, item]));
-  const overallStatus = getOverallStatus();
-  const criticalAlerts = (alerts.data || []).filter((alert) => alert.severity === 'critical').length;
-  const alertNotifications = (alerts.data || []).map((alert) => ({
-    id: alert.alert_id,
-    title: `${formatRuleLabel(alert.rule || alert.alert_type)} · ${alert.zone_id || gh}`,
-    message: formatAlertMessage(alert, catalogSensors) || statusStyle(alert.severity).label,
-    time: alert.started_at ? new Date(alert.started_at).toLocaleString('vi-VN') : '',
-  }));
-  const selectedLabel = selectedZone ? `${selectedZone.gh} / ${selectedZone.zone}` : 'Chưa chọn zone';
+  const navigate = useNavigate();
+  const fetcher = useCallback((signal) => fetchSystemOverview(signal), []);
+  const { data, error, loading, lastUpdated, refresh } = usePolling(fetcher, REFRESH_MS, []);
 
-  const summary = error
-    ? { label: 'Không thể cập nhật dữ liệu', detail: error, style: 'border-red-200 bg-red-50 text-red-700', icon: WifiOff }
-    : stale
-      ? { label: 'Dữ liệu đã cũ', detail: 'Giá trị dưới đây là bản gần nhất, không phải số đo hiện tại.', style: 'border-amber-200 bg-amber-50 text-amber-700', icon: Clock }
-      : criticalAlerts
-        ? { label: `${criticalAlerts} cảnh báo nguy hiểm đang mở`, detail: 'Trạng thái lấy từ Spark Q4.', style: 'border-red-200 bg-red-50 text-red-700', icon: AlertTriangle }
-        : overallStatus === 'warning' || (alerts.data || []).length
-          ? { label: 'Có cảnh báo cần theo dõi', detail: `${(alerts.data || []).length} cảnh báo đang mở tại nhà kính này.`, style: 'border-amber-200 bg-amber-50 text-amber-700', icon: AlertTriangle }
-          : empty
-            ? { label: 'Chưa có dữ liệu', detail: 'Không có zone hoặc bản đo để hiển thị.', style: 'border-gray-200 bg-gray-50 text-gray-600', icon: Clock }
-            : { label: 'Dữ liệu đang được cập nhật', detail: 'Trạng thái và màu sắc do backend xác định.', style: 'border-emerald-200 bg-emerald-50 text-emerald-700', icon: CheckCircle };
-  const SummaryIcon = summary.icon;
+  const greenhouses = useMemo(() => data?.greenhouses || [], [data?.greenhouses]);
+  const alerts = useMemo(() => data?.alerts || [], [data?.alerts]);
+  const sensors = useMemo(
+    () => Object.fromEntries((data?.catalog?.sensors || []).map((s) => [s.sensor_type, s])),
+    [data?.catalog]
+  );
+  const timeZone = data?.catalog?.topology?.timezone || 'Asia/Ho_Chi_Minh';
+  const formatTime = useMemo(() => timeFormatter(timeZone, true), [timeZone]);
+
+  const summary = useMemo(() => {
+    let totalZones = 0;
+    let onlineZones = 0;
+    let staleZones = 0;
+    const alertCounts = {};
+
+    for (const g of greenhouses) {
+      for (const z of g.zones) {
+        totalZones += 1;
+        if (z.is_stale) staleZones += 1;
+        else onlineZones += 1;
+      }
+    }
+    for (const a of alerts) {
+      const key = a.zone_id ? `${a.greenhouse_id}/${a.zone_id}` : a.greenhouse_id;
+      alertCounts[key] = alertCounts[key] || { total: 0, critical: 0 };
+      alertCounts[key].total += 1;
+      if (a.severity === 'critical') alertCounts[key].critical += 1;
+    }
+
+    return { totalZones, onlineZones, staleZones, alertCounts };
+  }, [greenhouses, alerts]);
+
+  const criticalAlerts = alerts.filter((a) => a.severity === 'critical').length;
+  const pipeline = data?.pipeline;
+  const pipelineLabel = !pipeline || pipeline.status === 'unavailable'
+    ? 'Chưa có'
+    : pipeline.status === 'stale'
+      ? 'Số liệu cũ'
+      : 'Đang chạy';
+  const pipelineTone = !pipeline || pipeline.status === 'unavailable'
+    ? 'text-ink-subtle'
+    : pipeline.status === 'stale'
+      ? 'text-status-warning-text'
+      : 'text-status-ok-text';
+
+  const statusBanner = error && !data
+    ? { label: 'Không thể tải tổng quan hệ thống', detail: errorMessage(error), icon: WifiOff, cls: 'border-status-critical-border bg-status-critical-bg text-status-critical-text' }
+    : summary.totalZones > 0 && summary.onlineZones === 0
+      ? { label: 'Toàn bộ zone đang mất tín hiệu mới', detail: 'Dữ liệu bên dưới là bản lưu gần nhất.', icon: Clock, cls: 'border-status-warning-border bg-status-warning-bg text-status-warning-text' }
+      : criticalAlerts > 0
+        ? { label: `${criticalAlerts} cảnh báo nguy hiểm đang mở`, detail: 'Kiểm tra chi tiết trong danh sách bên dưới.', icon: ShieldAlert, cls: 'border-status-critical-border bg-status-critical-bg text-status-critical-text' }
+        : alerts.length > 0
+          ? { label: `Có ${alerts.length} cảnh báo cần theo dõi`, detail: 'Bấm vào từng zone để xem cảm biến và điều khiển bơm.', icon: AlertTriangle, cls: 'border-status-warning-border bg-status-warning-bg text-status-warning-text' }
+          : greenhouses.length === 0 && !loading
+            ? { label: 'Chưa có dữ liệu nhà kính', detail: 'Kiểm tra pipeline hoặc simulator đang chạy.', icon: Clock, cls: 'border-border bg-surface text-ink-muted' }
+            : { label: 'Hệ thống đang hoạt động bình thường', detail: 'Màu sắc và trạng thái lấy trực tiếp từ catalog/backend.', icon: CheckCircle, cls: 'border-status-ok-border bg-status-ok-bg text-status-ok-text' };
+
+  const BannerIcon = statusBanner.icon;
+
+  const alertColumns = [
+    {
+      key: 'started_at',
+      header: 'Bắt đầu',
+      render: (a) => <span className="text-xs text-ink-muted tabular-nums">{a.started_at ? formatTime(a.started_at) : '—'}</span>,
+    },
+    {
+      key: 'zone',
+      header: 'Vị trí',
+      render: (a) => a.zone_id ? (
+        <Link to={`/zones/${a.greenhouse_id}/${a.zone_id}`} className="font-semibold text-accent-700 hover:underline">
+          {a.greenhouse_id} / {a.zone_id}
+        </Link>
+      ) : (
+        <span className="text-ink">{a.greenhouse_id} (nhà kính)</span>
+      ),
+    },
+    {
+      key: 'rule',
+      header: 'Luật',
+      render: (a) => <span className="font-semibold text-ink">{formatRuleLabel(a.rule || a.alert_type)}</span>,
+    },
+    {
+      key: 'severity',
+      header: 'Mức',
+      render: (a) => <StatusBadge status={a.severity} />,
+    },
+    {
+      key: 'message',
+      header: 'Nội dung',
+      render: (a) => <span className="text-ink-muted">{formatAlertMessage(a, sensors) || statusStyle(a.severity).label}</span>,
+    },
+  ];
 
   return (
-    <div className="flex min-h-screen bg-gray-100">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header actions={<NotificationButton items={alertNotifications} title="Cảnh báo đang mở" emptyText="Không có cảnh báo đang mở" />} />
-        <main className="flex-grow p-4 sm:p-6">
-          <PageHeader
-            title="Tổng quan nhà kính"
-            description="Theo dõi nhanh các chỉ số chính và cảnh báo đang mở theo zone."
-            meta={(
-              <>
-                {error ? <WifiOff size={16} aria-hidden="true" /> : <Wifi size={16} aria-hidden="true" />}
-                <span>{selectedLabel}</span>
-                <span>{lastUpdated ? `· đo gần nhất ${lastUpdated.toLocaleString('vi-VN')}` : '· chưa có thời điểm đo'}</span>
-              </>
-            )}
-            actions={(
-              <>
-                <label htmlFor="home-zone-select" className="text-sm text-gray-600">
-                  <span className="mb-1 block">Zone</span>
-                  <select
-                    id="home-zone-select"
-                    className="min-w-44 rounded-lg border border-gray-300 bg-white px-3 py-2 focus:ring-2 focus:ring-brand-500"
-                    value={selectedZone ? `${selectedZone.gh}/${selectedZone.zone}` : ''}
-                    onChange={(event) => {
-                      const [nextGh, nextZone] = event.target.value.split('/');
-                      selectZone(nextGh, nextZone);
-                    }}
-                    disabled={!greenhouses.length}
-                  >
-                    {!greenhouses.length && <option value="">Chưa có zone</option>}
-                    {greenhouses.map((greenhouse) => (
-                      <optgroup key={greenhouse.greenhouse_id} label={greenhouse.greenhouse_id}>
-                        {greenhouse.zones.map((zone) => (
-                          <option key={zone.zone_id} value={`${greenhouse.greenhouse_id}/${zone.zone_id}`}>{zone.zone_id}</option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  onClick={refresh}
-                  disabled={refreshing}
-                  className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm text-white hover:bg-brand-700 disabled:opacity-60"
-                >
-                  <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />
-                  {refreshing ? 'Đang cập nhật' : 'Làm mới'}
-                </button>
-              </>
-            )}
-          />
+    <div className="space-y-6">
+      <PageHeader
+        title="Tổng quan hệ thống"
+        description="Theo dõi nhanh toàn bộ 12 zone nhà kính, mực nước bồn chứa và cảnh báo đang mở."
+        meta={(
+          <>
+            {error ? <WifiOff size={15} aria-hidden="true" /> : <Wifi size={15} aria-hidden="true" />}
+            <span>Cập nhật mỗi {REFRESH_MS / 1000} giây</span>
+            {lastUpdated && <span>· lần cuối {lastUpdated.toLocaleString('vi-VN')}</span>}
+          </>
+        )}
+        actions={(
+          <>
+            <Link
+              to="/bigdata"
+              className="inline-flex items-center gap-2 rounded-lg border border-border-control bg-surface px-3.5 py-2 text-sm font-semibold text-ink hover:bg-surface-muted"
+            >
+              <LayoutGrid size={15} aria-hidden="true" />
+              <span>Bảng điều phối Big Data</span>
+            </Link>
+            <Button type="button" onClick={refresh} disabled={loading}>
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+              <span>{loading && !data ? 'Đang tải' : 'Làm mới'}</span>
+            </Button>
+          </>
+        )}
+      />
 
-          <div role="status" className={`mb-6 flex items-start gap-3 rounded-xl border p-4 ${summary.style}`}>
-            <SummaryIcon size={22} className="mt-0.5 shrink-0" />
-            <div><p className="font-semibold">{summary.label}</p><p className="text-sm mt-0.5">{summary.detail}</p></div>
-          </div>
+      {error && data && <ErrorState message={`Lần cập nhật gần nhất lỗi: ${errorMessage(error)}`} onRetry={refresh} />}
+      {data?.failedZones > 0 && (
+        <StaleBanner message={`${data.failedZones} zone chưa lấy được số đo mới nhất ở lượt này.`} />
+      )}
 
-          {loading ? (
-            <div className="flex justify-center py-16" aria-label="Đang tải dữ liệu">
-              <div className="h-10 w-10 animate-spin rounded-full border-b-2 border-t-2 border-blue-600" />
-            </div>
-          ) : (
-            <>
-              <section aria-labelledby="home-sensors">
-                <div className="mb-3 flex items-center justify-between">
-                  <h2 id="home-sensors" className="text-lg font-semibold text-gray-700">Cảm biến chính</h2>
-                  <span className="text-xs font-medium text-gray-500">{statusStyle(overallStatus).label}</span>
-                </div>
-                {cards.some((card) => card.value !== null) ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    {cards.map((card) => <div key={card.type} className="h-60"><DevicesCard {...card} /></div>)}
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-gray-500">Chưa có bản đo cho zone này.</div>
-                )}
-              </section>
-
-              <section className="mt-6 rounded-xl border border-gray-200 bg-white p-4 sm:p-6" aria-labelledby="home-alerts">
-                <h2 id="home-alerts" className="mb-4 flex items-center gap-2 text-lg font-semibold text-gray-700">
-                  <Activity size={20} className="text-blue-500" /> Cảnh báo đang mở
-                </h2>
-                {alerts.error && !(alerts.data || []).length ? (
-                  <p className="text-sm text-red-600">Không tải được cảnh báo: {errorMessage(alerts.error)}</p>
-                ) : (alerts.data || []).length === 0 ? (
-                  <p className="py-4 text-center text-sm text-gray-500">Không có cảnh báo đang mở.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {alerts.data.map((alert) => {
-                      const tone = statusStyle(alert.severity);
-                      return (
-                        <li key={alert.alert_id} className={`rounded-lg border p-3 text-sm ${tone.chip}`}>
-                          <div className="flex flex-wrap justify-between gap-2">
-                            <span className="font-semibold">{formatRuleLabel(alert.rule || alert.alert_type)}</span>
-                            <span>{alert.zone_id || gh}</span>
-                          </div>
-                          <p className="mt-1">{formatAlertMessage(alert, catalogSensors) || tone.label}</p>
-                          <p className="mt-1 text-xs opacity-75">Bắt đầu: {alert.started_at ? new Date(alert.started_at).toLocaleString('vi-VN') : '—'}</p>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
-            </>
-          )}
-        </main>
-        <Footer />
+      <div role="status" className={`flex items-start gap-3 rounded-xl border p-4 ${statusBanner.cls}`}>
+        <BannerIcon size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <div>
+          <p className="font-semibold">{statusBanner.label}</p>
+          <p className="mt-0.5 text-sm">{statusBanner.detail}</p>
+        </div>
       </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          label="Zone trực tuyến"
+          value={data ? `${summary.onlineZones}/${summary.totalZones}` : '—'}
+          sub={summary.staleZones > 0 ? `${summary.staleZones} zone mất tín hiệu` : 'Đủ tín hiệu'}
+          icon={Activity}
+          toneClass={summary.onlineZones === summary.totalZones && summary.totalZones > 0 ? 'text-status-ok-text' : 'text-status-warning-text'}
+        />
+        <StatCard
+          label="Cảnh báo đang mở"
+          value={data ? alerts.length : '—'}
+          sub="Tổng các nhà kính"
+          icon={BellRing}
+          toneClass={alerts.length ? 'text-status-warning-text' : 'text-ink'}
+        />
+        <StatCard
+          label="Cảnh báo nguy hiểm"
+          value={data ? criticalAlerts : '—'}
+          sub="Mức critical"
+          icon={ShieldAlert}
+          toneClass={criticalAlerts ? 'text-status-critical-text' : 'text-ink'}
+        />
+        <StatCard
+          label="Pipeline Spark"
+          value={pipelineLabel}
+          sub={pipeline?.ingest_rate_1m !== undefined ? `${Number(pipeline.ingest_rate_1m).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} bản/s` : 'Chưa có metrics'}
+          icon={Gauge}
+          toneClass={pipelineTone}
+        />
+      </div>
+
+      {loading && !data ? (
+        <div className="flex justify-center py-12" aria-label="Đang tải dữ liệu">
+          <div className="h-9 w-9 animate-spin rounded-full border-2 border-border border-t-brand-700" />
+        </div>
+      ) : data && greenhouses.length === 0 ? (
+        <EmptyState title="Chưa có dữ liệu nhà kính" description="Kiểm tra kết nối pipeline hoặc simulator." />
+      ) : (
+        greenhouses.map((g) => {
+          const anyLatest = g.zones.map((z) => data.latest[`${g.greenhouse_id}/${z.zone_id}`]).find(Boolean);
+          const tank = anyLatest?.readings?.water_level;
+          return (
+            <section key={g.greenhouse_id} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+                  <span>Nhà kính {g.greenhouse_id}</span>
+                  {summary.alertCounts[g.greenhouse_id] && (
+                    <StatusBadge
+                      status={summary.alertCounts[g.greenhouse_id].critical ? 'critical' : 'warning'}
+                      label={`${summary.alertCounts[g.greenhouse_id].total} cảnh báo bồn`}
+                    />
+                  )}
+                </h2>
+                {tank && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-xs font-semibold text-ink tabular-nums">
+                    <Droplets size={14} className="text-accent-700" aria-hidden="true" />
+                    <span>Bồn nước {formatValue('water_level', tank.value)}%</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {g.zones.map((z) => (
+                  <ZoneCard
+                    key={z.zone_id}
+                    zone={z}
+                    latest={data.latest[`${g.greenhouse_id}/${z.zone_id}`]}
+                    alerts={summary.alertCounts[`${g.greenhouse_id}/${z.zone_id}`]}
+                    selected={false}
+                    onSelect={() => navigate(`/zones/${g.greenhouse_id}/${z.zone_id}`)}
+                  />
+                ))}
+              </div>
+            </section>
+          );
+        })
+      )}
+
+      <section className="rounded-xl border border-border bg-surface" aria-labelledby="home-alerts-heading">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <h2 id="home-alerts-heading" className="flex items-center gap-2 text-base font-bold text-ink">
+            <BellRing size={18} className="text-brand-700" aria-hidden="true" />
+            <span>Cảnh báo đang mở gần nhất</span>
+          </h2>
+          <Link to="/alerts" className="text-xs font-semibold text-accent-700 hover:underline">
+            Xem toàn bộ cảnh báo
+          </Link>
+        </div>
+        <DataTable
+          columns={alertColumns}
+          rows={alerts.slice(0, 12)}
+          rowKey={(a) => a.alert_id}
+          emptyMessage="Không có cảnh báo đang mở."
+        />
+      </section>
     </div>
   );
 };

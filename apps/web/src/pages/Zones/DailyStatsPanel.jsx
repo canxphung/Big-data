@@ -21,10 +21,10 @@ const pct = (ratio) => (ratio === null || ratio === undefined ? '—'
 
 // Mức đủ dữ liệu: nền thanh là sắc nhạt của cùng màu với phần tô.
 function completenessTone(ratio) {
-  if (ratio === null || ratio === undefined) return { fill: 'bg-gray-300', track: 'bg-gray-100', label: 'Không rõ' };
-  if (ratio >= 0.95) return { fill: 'bg-emerald-500', track: 'bg-emerald-100', label: 'Đủ' };
-  if (ratio >= 0.7) return { fill: 'bg-amber-500', track: 'bg-amber-100', label: 'Thiếu một phần' };
-  return { fill: 'bg-red-500', track: 'bg-red-100', label: 'Thiếu nhiều' };
+  if (ratio === null || ratio === undefined) return { fill: 'bg-status-stale', track: 'bg-surface-muted', label: 'Chưa có' };
+  if (ratio >= 0.95) return { fill: 'bg-status-ok', track: 'bg-status-ok-bg', label: 'Đủ' };
+  if (ratio >= 0.7) return { fill: 'bg-status-warning', track: 'bg-status-warning-bg', label: 'Thiếu một phần' };
+  return { fill: 'bg-status-critical', track: 'bg-status-critical-bg', label: 'Thiếu nhiều' };
 }
 
 const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
@@ -36,50 +36,50 @@ const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
   const rows = data?.stats || [];
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4">
+    <div className="rounded-xl border border-border bg-surface p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 font-semibold text-gray-700">
-          <CalendarDays size={18} className="text-indigo-500" />
+        <h3 className="flex items-center gap-2 font-semibold text-ink">
+          <CalendarDays size={18} className="text-brand-700" aria-hidden="true" />
           Thống kê theo ngày: {definition?.label || sensorType}
-          <span className="text-xs font-normal text-gray-400">
+          <span className="text-xs font-normal text-ink-subtle">
             {greenhouseScope ? `cả nhà kính ${gh}` : `${gh} / ${zone}`} · {DAYS} ngày gần nhất
           </span>
         </h3>
       </div>
 
       {error && !data ? (
-        <div className="flex items-center gap-2 py-6 text-sm text-red-600"><AlertTriangle size={18} /> {errorMessage(error)}</div>
+        <div className="flex items-center gap-2 py-6 text-sm text-status-critical-text"><AlertTriangle size={18} /> {errorMessage(error)}</div>
       ) : loading && !data ? (
         <div className="flex justify-center py-6">
-          <div className="h-7 w-7 animate-spin rounded-full border-b-2 border-t-2 border-indigo-500" />
+          <div className="h-7 w-7 animate-spin rounded-full border-b-2 border-t-2 border-brand-700" />
         </div>
       ) : rows.length === 0 ? (
-        <p className="py-6 text-center text-sm text-gray-400">
+        <p className="py-6 text-center text-sm text-ink-subtle">
           Chưa có thống kê ngày cho cảm biến này. Job B1 tính hôm nay mỗi 15 phút.
         </p>
       ) : (
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
-            <thead className="text-left text-xs text-gray-500">
-              <tr className="border-b border-gray-100">
-                <th className="py-2 pr-3 font-medium">Ngày</th>
-                <th className="px-3 py-2 font-medium">Đủ dữ liệu</th>
-                <th className="px-2 py-2 text-right font-medium">Min</th>
-                <th className="px-2 py-2 text-right font-medium">Trung bình</th>
-                <th className="px-2 py-2 text-right font-medium">Max</th>
-                <th className="px-2 py-2 text-right font-medium">P95</th>
-                <th className="py-2 pl-2 text-right font-medium">Trong ngưỡng</th>
+            <thead className="bg-surface-muted text-left text-xs text-ink-muted">
+              <tr className="border-b border-border">
+                <th className="px-3 py-2 font-semibold">Ngày</th>
+                <th className="px-3 py-2 font-semibold">Đủ dữ liệu</th>
+                <th className="px-2 py-2 text-right font-semibold">Min</th>
+                <th className="px-2 py-2 text-right font-semibold">Trung bình</th>
+                <th className="px-2 py-2 text-right font-semibold">Max</th>
+                <th className="px-2 py-2 text-right font-semibold">P95</th>
+                <th className="px-3 py-2 text-right font-semibold">Trong ngưỡng</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-50 tabular-nums">
+            <tbody className="divide-y divide-border tabular-nums">
               {rows.map((s) => {
                 const tone = completenessTone(s.completeness);
                 return (
                   <tr key={`${s.day}/${s.zone_id}`}>
-                    <td className="whitespace-nowrap py-2 pr-3 text-gray-700">
+                    <td className="whitespace-nowrap px-3 py-2 text-ink">
                       {formatDay(s.day)}
                       {s.is_partial && (
-                        <div className="text-[11px] text-gray-400">số tạm, tính lúc {formatTime(s.computed_at)}</div>
+                        <div className="text-[11px] text-ink-subtle">số tạm, tính lúc {formatTime(s.computed_at)}</div>
                       )}
                     </td>
                     <td className="min-w-[13rem] px-3 py-2">
@@ -89,17 +89,17 @@ const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
                           <div className={`h-2 rounded-full ${tone.fill}`}
                             style={{ width: `${Math.min(100, (s.completeness ?? 0) * 100)}%` }} />
                         </div>
-                        <span className="w-14 text-right font-medium text-gray-700">{pct(s.completeness)}</span>
+                        <span className="w-14 text-right font-semibold text-ink">{pct(s.completeness)}</span>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-gray-400">
+                      <div className="mt-0.5 text-[11px] text-ink-subtle">
                         {s.count.toLocaleString('vi-VN')} / {s.expected_count.toLocaleString('vi-VN')} bản
                       </div>
                     </td>
-                    <td className="px-2 py-2 text-right text-gray-700">{formatValue(sensorType, s.min)}</td>
-                    <td className="px-2 py-2 text-right text-gray-700">{formatValue(sensorType, s.avg)}</td>
-                    <td className="px-2 py-2 text-right text-gray-700">{formatValue(sensorType, s.max)}</td>
-                    <td className="px-2 py-2 text-right text-gray-700">{formatValue(sensorType, s.p95)}</td>
-                    <td className="py-2 pl-2 text-right text-gray-700">{pct(s.pct_in_range)}</td>
+                    <td className="px-2 py-2 text-right text-ink">{formatValue(sensorType, s.min)}</td>
+                    <td className="px-2 py-2 text-right text-ink">{formatValue(sensorType, s.avg)}</td>
+                    <td className="px-2 py-2 text-right text-ink">{formatValue(sensorType, s.max)}</td>
+                    <td className="px-2 py-2 text-right text-ink">{formatValue(sensorType, s.p95)}</td>
+                    <td className="px-3 py-2 text-right text-ink">{pct(s.pct_in_range)}</td>
                   </tr>
                 );
               })}
@@ -108,7 +108,7 @@ const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
         </div>
       )}
       {data && (
-        <p className="mt-2 text-[11px] text-gray-400">
+        <p className="mt-2 text-[11px] text-ink-subtle">
           Đơn vị {data.unit}. Nguồn: batch B1 từ silver trên HDFS (dataset {data.dataset}), ngày theo giờ {data.timezone}.
           Đủ dữ liệu = số bản nhận được / số bản kỳ vọng với chu kỳ {data.period_s} s; thiếu khi thiết bị mất kết nối hoặc
           pipeline dừng. Trong ngưỡng = tỷ lệ bản ghi ở mức bình thường theo catalog.

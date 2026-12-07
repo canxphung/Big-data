@@ -3,6 +3,9 @@
 // (đã vào hàng đợi); trạng thái thật theo dõi qua /commands/{id} tới khi có kết quả từ thiết bị.
 import React, { useCallback, useEffect, useState } from 'react';
 import { Power, PowerOff, Lock } from 'lucide-react';
+import Button from '../../components/ui/Button';
+import { Select } from '../../components/ui/Field';
+import StatusBadge from '../../components/ui/StatusBadge';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getCommand, getZonePump, sendPumpCommand } from '../../utils/bigdataService';
 import { timeFormatter } from './zoneFormat';
@@ -68,27 +71,42 @@ const PumpControl = ({ gh, zone, canControl, timeZone }) => {
   const state = pump?.state;
   const control = pump?.control;
 
+  const cmdBadgeStatus = command?.timedOut
+    ? 'warning'
+    : command?.status === 'applied'
+      ? 'normal'
+      : command?.status === 'pending'
+        ? 'unknown'
+        : 'critical';
+
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4">
-      <h3 className="font-semibold text-gray-700 mb-3">Bơm tưới</h3>
+    <div className="rounded-xl border border-border bg-surface p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="font-semibold text-ink">Bơm tưới</h3>
+        <StatusBadge
+          status={state === 'on' ? 'normal' : 'unknown'}
+          label={state === 'on' ? 'Đang chạy' : state === 'off' ? 'Đang tắt' : 'Chưa xác nhận'}
+        />
+      </div>
       <div className="flex items-center gap-3">
-        <span className={`inline-flex h-10 w-10 items-center justify-center rounded-full
-          ${state === 'on' ? 'bg-sky-100 text-sky-600' : 'bg-gray-100 text-gray-500'}`}>
-          {state === 'on' ? <Power size={20} /> : <PowerOff size={20} />}
+        <span className={`inline-flex h-10 w-10 items-center justify-center rounded-full ${
+          state === 'on' ? 'bg-brand-50 text-brand-700' : 'bg-surface-muted text-ink-subtle'
+        }`}>
+          {state === 'on' ? <Power size={20} aria-hidden="true" /> : <PowerOff size={20} aria-hidden="true" />}
         </span>
         <div>
-          <div className="font-semibold text-gray-800">
-            {state === 'on' ? 'Đang chạy' : state === 'off' ? 'Đang tắt' : 'Chưa có xác nhận từ thiết bị'}
+          <div className="font-semibold text-ink">
+            {state === 'on' ? 'Bơm đang hoạt động' : state === 'off' ? 'Bơm đang tắt' : 'Chưa có xác nhận từ thiết bị'}
           </div>
-          <div className="text-xs text-gray-500">
-            {pump?.event_time ? `Thiết bị xác nhận lúc ${formatTime(pump.event_time)}` : pumpError ? errorMessage(pumpError) : ''}
+          <div className="text-xs text-ink-subtle">
+            {pump?.event_time ? `Thiết bị xác nhận lúc ${formatTime(pump.event_time)}` : pumpError ? errorMessage(pumpError) : 'Theo dõi trực tiếp qua MQTT'}
           </div>
         </div>
       </div>
 
       {control && (
-        <div className="mt-3 flex items-start gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-700">
-          <Lock size={14} className="mt-0.5 shrink-0" />
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2 text-xs text-ink-muted">
+          <Lock size={14} className="mt-0.5 shrink-0 text-accent-700" aria-hidden="true" />
           <span>
             Đang giữ quyền: <b>{ACTOR_LABEL[control.actor] || control.actor}</b> ({control.action === 'on' ? 'bật' : 'tắt'})
             tới {formatTime(control.until)}. Lệnh ưu tiên thấp hơn sẽ bị từ chối.
@@ -98,36 +116,38 @@ const PumpControl = ({ gh, zone, canControl, timeZone }) => {
 
       {canControl ? (
         <div className="mt-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
-            <label htmlFor="pump-duration-select" className="font-medium">Thời gian tưới</label>
-            <select id="pump-duration-select" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}
-              className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+            <label htmlFor="pump-duration-select" className="text-xs font-semibold text-ink">Thời gian tưới</label>
+            <Select id="pump-duration-select" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className="w-auto min-w-28">
               {DURATIONS.map((m) => <option key={m} value={m}>{m} phút</option>)}
-            </select>
+            </Select>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={sending} onClick={() => send('on')}
-              className="flex-1 min-w-[7rem] rounded-lg bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">
+            <Button type="button" disabled={sending} onClick={() => send('on')} className="min-w-[7rem] flex-1">
               Bật {minutes} phút
-            </button>
-            <button type="button" disabled={sending} onClick={() => send('off')}
-              className="flex-1 min-w-[5rem] rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+            </Button>
+            <Button type="button" variant="secondary" disabled={sending} onClick={() => send('off')} className="min-w-[5rem] flex-1">
               Tắt
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
-        <p className="mt-4 text-xs text-gray-500">Chỉ quản trị viên hoặc quản lý mới điều khiển được bơm.</p>
+        <p className="mt-4 text-xs text-ink-subtle">Chỉ quản trị viên hoặc quản lý mới điều khiển được bơm.</p>
       )}
 
       {command && (
-        <p role="status" aria-live="polite" className={`mt-3 text-xs ${command.status === 'applied' ? 'text-emerald-700' : command.status === 'pending' ? 'text-gray-600' : 'text-red-600'}`}>
-          Lệnh {command.action === 'on' ? 'bật' : 'tắt'}: {command.timedOut ? 'chưa có phản hồi, xem lại sau'
-            : RESULT_TEXT[command.status] || command.status}
-          {command.reason ? ` (${command.reason})` : ''}
-        </p>
+        <div role="status" aria-live="polite" className="mt-3 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+          <StatusBadge
+            status={cmdBadgeStatus}
+            label={`Lệnh ${command.action === 'on' ? 'bật' : 'tắt'}`}
+          />
+          <span>
+            {command.timedOut ? 'chưa có phản hồi, xem lại sau' : RESULT_TEXT[command.status] || command.status}
+            {command.reason ? ` (${command.reason})` : ''}
+          </span>
+        </div>
       )}
-      {sendError && <p role="alert" className="mt-3 text-xs text-red-600">{sendError}</p>}
+      {sendError && <p role="alert" className="mt-3 text-xs text-status-critical-text">{sendError}</p>}
     </div>
   );
 };

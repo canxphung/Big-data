@@ -109,19 +109,19 @@ const NotificationButton = ({ items = [], title = "Thông báo", emptyText = "Kh
         ref={buttonRef}
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`relative flex h-9 w-9 items-center justify-center rounded-lg border border-gray-600 text-white transition-colors focus-visible:outline-white ${
-          isOpen ? "bg-gray-600" : "bg-gray-700 hover:bg-gray-600"
+        className={`relative flex h-9 w-9 items-center justify-center rounded-lg border border-border-control text-ink transition-colors ${
+          isOpen ? "bg-surface-muted" : "bg-surface hover:bg-surface-muted"
         }`}
         aria-label={`Thông báo (${unreadCount} chưa đọc)`}
         aria-expanded={isOpen}
       >
         {hasUnread ? (
-          <BellDot className="h-5 w-5 text-amber-300" aria-hidden="true" />
+          <BellDot className="h-5 w-5 text-status-warning" aria-hidden="true" />
         ) : (
-          <Bell className="h-5 w-5 text-gray-200" aria-hidden="true" />
+          <Bell className="h-5 w-5 text-ink-muted" aria-hidden="true" />
         )}
         {hasUnread && (
-          <span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
+          <span className="absolute -right-1 -top-1 rounded-full bg-status-critical px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
             {unreadCount}
           </span>
         )}

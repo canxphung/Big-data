@@ -1,8 +1,5 @@
 // src/pages/AI/AIRecommendations.jsx
 import React, { useState, useEffect } from 'react';
-import Header from '../../components/Header';
-import Footer from '../../components/Footer';
-import Sidebar from '../../components/Sidebar';
 import PageHeader from '../../components/PageHeader';
 import aiRecommendationsService from '../../utils/aiRecommendationsService'; // Updated service
 import NotificationToast from '../../components/NotificationToast';
@@ -243,14 +240,11 @@ const AIRecommendationsPage = () => {
   }`;
 
   return (
-    <div className="flex min-h-screen bg-surface-muted">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-        {notification.show && notification.onClose && (
-          <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
-        )}
-        <main className="flex-grow container mx-auto max-w-full p-4 sm:p-6">
+    <div>
+      {notification.show && notification.onClose && (
+        <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
+      )}
+      <div>
           <PageHeader
             title="Khuyến nghị thông minh từ AI"
             icon={Lightbulb}
@@ -284,8 +278,6 @@ const AIRecommendationsPage = () => {
               <OptimizedScheduleDisplay scheduleData={optimizedSchedule} onApplyUnavailable={(msg) => showToast(msg, "info")} />
             )
           )}
-        </main>
-        <Footer />
       </div>
     </div>
   );

@@ -1,34 +1,46 @@
 // src/pages/Zones/SensorTile.jsx
-// Một cảm biến của zone đang chọn: giá trị, trạng thái, độ mới. Bấm để xem lịch sử.
+// Một cảm biến của zone đang chọn: tên, số lớn tabular-nums, StatusBadge, tuổi dữ liệu. Bấm để xem lịch sử.
 import React from 'react';
-import { formatAge, formatValue, statusStyle } from './zoneFormat';
+import StatusBadge from '../../components/ui/StatusBadge';
+import { formatAge, formatValue } from './zoneFormat';
 
 const SensorTile = ({ sensorType, definition, reading, active, onSelect }) => {
   const stale = reading?.is_stale;
-  const style = reading && !stale ? statusStyle(reading.status) : statusStyle('unknown');
+  const badgeStatus = !reading || stale ? 'unknown' : reading.status;
+  const badgeLabel = !reading ? 'Chưa có' : stale ? 'Dữ liệu cũ' : null;
+
   return (
     <button
       type="button"
       onClick={onSelect}
       aria-pressed={active}
-      className={`min-w-0 text-left rounded-lg border p-3 bg-white transition hover:shadow focus:outline-none focus-visible:ring-2
-        focus-visible:ring-indigo-400 ${active ? 'ring-2 ring-indigo-500 border-indigo-300' : 'border-gray-200'}`}
+      className={`min-w-0 rounded-xl border bg-surface p-3.5 text-left transition-shadow hover:shadow-sm ${
+        active ? 'border-brand-700 ring-2 ring-brand-700' : 'border-border'
+      }`}
     >
       <div className="flex items-start justify-between gap-2">
-        <span className="min-w-0 text-xs font-medium text-gray-500">{definition?.label || sensorType}</span>
+        <span className="min-w-0 text-xs font-semibold text-ink-muted">
+          {definition?.label || sensorType}
+        </span>
         {definition?.scope === 'greenhouse' && (
-          <span className="shrink-0 whitespace-nowrap text-[10px] uppercase tracking-wide text-indigo-600 bg-indigo-50 rounded px-1">Nhà kính</span>
+          <span className="shrink-0 whitespace-nowrap rounded bg-accent-50 px-1.5 py-0.5 text-[11px] font-semibold text-accent-700">
+            Nhà kính
+          </span>
         )}
       </div>
-      <div className={`mt-1 text-xl font-bold ${reading && !stale ? 'text-gray-800' : 'text-gray-400'}`}>
-        {formatValue(sensorType, reading?.value)}
-        <span className="ml-1 text-sm font-normal text-gray-500">{definition?.unit}</span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-        <span className={`whitespace-nowrap text-xs rounded-full border px-2 py-0.5 ${style.chip}`}>
-          {!reading ? 'Chưa có dữ liệu' : stale ? 'Dữ liệu cũ' : style.label}
+
+      <div className={`my-2.5 flex items-baseline gap-1 tabular-nums ${reading && !stale ? 'text-ink' : 'text-ink-subtle'}`}>
+        <span className="text-2xl font-bold tracking-tight">
+          {formatValue(sensorType, reading?.value)}
         </span>
-        <span className="whitespace-nowrap text-[11px] text-gray-400">{reading ? formatAge(reading.age_s) : ''}</span>
+        <span className="text-xs font-semibold text-ink-subtle">{definition?.unit}</span>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <StatusBadge status={badgeStatus} label={badgeLabel} />
+        <span className="whitespace-nowrap text-[11px] text-ink-subtle">
+          {reading ? formatAge(reading.age_s) : ''}
+        </span>
       </div>
     </button>
   );

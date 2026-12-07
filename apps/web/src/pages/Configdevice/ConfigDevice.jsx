@@ -1,8 +1,5 @@
 // src/pages/Configdevice/ConfigDevice.jsx
 import React, { useState, useEffect, useCallback } from "react";
-import Header from "../../components/Header";
-import Footer from "../../components/Footer";
-import Sidebar from "../../components/Sidebar";
 import PageHeader from "../../components/PageHeader";
 import deviceControlService from "../../utils/deviceControlService"; // Updated service
 import { Clock, Sun, Settings, Droplet, Power, Zap, AlertTriangle, CheckCircle, RefreshCw, Info } from "lucide-react";
@@ -304,16 +301,9 @@ const ConfigDevice = () => {
 
   if (isLoading && !pumpSystemData) {
     return (
-      <div className="flex min-h-screen bg-surface-muted">
-        <Sidebar />
-        <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-          <Header />
-          <div className="flex flex-col flex-grow items-center justify-center p-6" role="status" aria-live="polite">
-            <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-brand-600" />
-            <p className="mt-4 text-base text-ink-muted">Đang tải cấu hình & trạng thái thiết bị...</p>
-          </div>
-          <Footer />
-        </div>
+      <div className="flex flex-col items-center justify-center py-16" role="status" aria-live="polite">
+        <div className="h-10 w-10 animate-spin rounded-full border-2 border-border border-t-brand-700" />
+        <p className="mt-4 text-base text-ink-muted">Đang tải cấu hình & trạng thái thiết bị...</p>
       </div>
     );
   }
@@ -354,16 +344,13 @@ const ConfigDevice = () => {
   );
 
   return (
-    <div className="flex min-h-screen bg-surface-subtle">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-        {notification.show && (
-          <NotificationToast
-            message={notification.message} type={notification.type} onClose={notification.onClose}
-          />
-        )}
-        <main className="flex-grow container mx-auto max-w-full p-4 sm:p-6">
+    <div>
+      {notification.show && (
+        <NotificationToast
+          message={notification.message} type={notification.type} onClose={notification.onClose}
+        />
+      )}
+      <div>
           <PageHeader
             title="Cấu hình thiết bị"
             icon={Settings}
@@ -439,7 +426,7 @@ const ConfigDevice = () => {
                 </div>
             </div>
           </PermissionGate>
-        </main>
+      </div>
 
         <Modal
           isOpen={showMoistureModal}
@@ -482,8 +469,6 @@ const ConfigDevice = () => {
             </div>
           </form>
         </Modal>
-        <Footer />
-      </div>
     </div>
   );
 };

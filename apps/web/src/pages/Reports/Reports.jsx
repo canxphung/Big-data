@@ -1,8 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { AlertTriangle, FileText, RefreshCw } from 'lucide-react';
-import Header from '../../components/Header';
-import Footer from '../../components/Footer';
-import Sidebar from '../../components/Sidebar';
 import PageHeader from '../../components/PageHeader';
 import Graph from '../../components/Graph';
 import DailyStatsPanel from '../Zones/DailyStatsPanel';
@@ -52,11 +49,7 @@ const Reports = () => {
   const definition = sensors[sensorType];
 
   return (
-    <div className="flex min-h-screen bg-gray-100">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-        <main className="flex-grow container mx-auto max-w-full py-6 px-4 sm:px-6 lg:px-8 space-y-6">
+    <div className="space-y-6">
           <PageHeader
             title="Báo cáo dữ liệu"
             icon={FileText}
@@ -153,9 +146,6 @@ const Reports = () => {
           {alerts.error && alerts.data?.length > 0 && (
             <p className="text-sm text-amber-700">Lần cập nhật cảnh báo gần nhất lỗi: {errorMessage(alerts.error)}</p>
           )}
-        </main>
-        <Footer />
-      </div>
     </div>
   );
 };

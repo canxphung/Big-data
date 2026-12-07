@@ -4,9 +4,9 @@ import { AuthProvider } from "../contexts/AuthContext";
 import { useAuth } from "../contexts/authContextStore";
 
 export const RouteFallback = () => (
-  <div className="flex justify-center items-center min-h-screen" role="status" aria-live="polite">
-    <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
-    <span className="ml-3 text-lg">Đang tải...</span>
+  <div className="flex min-h-screen items-center justify-center bg-canvas text-ink-muted" role="status" aria-live="polite">
+    <div className="h-9 w-9 animate-spin rounded-full border-2 border-border border-t-brand-700" aria-hidden="true" />
+    <span className="ml-3 text-sm font-semibold">Đang tải...</span>
   </div>
 );
 

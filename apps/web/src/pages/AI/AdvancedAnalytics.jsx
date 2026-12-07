@@ -1,8 +1,5 @@
 // src/pages/AI/AdvancedAnalytics.jsx
 import React, { useState, useEffect } from 'react';
-import Header from '../../components/Header';
-import Footer from '../../components/Footer';
-import Sidebar from '../../components/Sidebar';
 import PageHeader from '../../components/PageHeader';
 import aiAnalyticsService from '../../utils/aiAnalyticsService'; // Import updated service
 import NotificationToast from '../../components/NotificationToast';
@@ -72,14 +69,11 @@ const AdvancedAnalytics = () => {
   }
 
   return (
-    <div className="flex min-h-screen bg-surface-muted">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-        {notification.show && notification.onClose && (
-          <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
-        )}
-        <main className="flex-grow container mx-auto max-w-full p-4 sm:p-6">
+    <div>
+      {notification.show && notification.onClose && (
+        <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
+      )}
+      <div>
           <PageHeader
             title="Phân tích nâng cao & dự đoán AI"
             icon={TrendingUp}
@@ -156,8 +150,6 @@ const AdvancedAnalytics = () => {
               </div>
             </div>
           )}
-        </main>
-        <Footer />
       </div>
     </div>
   );

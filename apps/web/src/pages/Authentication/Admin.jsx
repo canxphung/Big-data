@@ -1,8 +1,5 @@
 // pages/Authentication/Admin.jsx
 import React, { useState, useEffect, useCallback } from "react";
-import Header from "../../components/Header";
-import Footer from "../../components/Footer";
-import Sidebar from "../../components/Sidebar";
 import PageHeader from "../../components/PageHeader";
 import { PermissionGate } from "../../contexts/AuthContext";
 import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
@@ -235,14 +232,11 @@ const Admin = () => {
 
 
   return (
-    <div className="flex min-h-screen bg-surface-muted">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-         {notification.show && notification.onClose && (
-          <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
-        )}
-        <main className="flex-grow container mx-auto max-w-full py-6 px-4 sm:px-6 lg:px-8">
+    <div>
+      {notification.show && notification.onClose && (
+        <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose} />
+      )}
+      <div>
           <PageHeader
             title="Quản lý người dùng"
             icon={Users}
@@ -334,7 +328,7 @@ const Admin = () => {
               </table>
             </div>
           )}
-        </main>
+      </div>
 
         <CreateUserModal
           isOpen={isCreateUserModalOpen}
@@ -343,8 +337,6 @@ const Admin = () => {
           isLoading={isProcessingAction}
           allRolesFromContext={allRoles} // Pass fetched roles
         />
-        <Footer />
-      </div>
     </div>
   );
 };

@@ -3,10 +3,13 @@
 // đang chọn (10 cảm biến, bơm, lịch sử thô/aggregate, so sánh zone), bảng cảnh báo (Spark Q4) cập nhật mỗi 15 giây.
 // Danh sách zone lấy từ API, không ghi cứng.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BellRing, Droplets, LayoutGrid, RefreshCw } from 'lucide-react';
-import Sidebar from '../../components/Sidebar';
-import Header from '../../components/Header';
+import { Link } from 'react-router-dom';
+import { ArrowRight, Droplets, RefreshCw } from 'lucide-react';
 import PageHeader from '../../components/PageHeader';
+import Button from '../../components/ui/Button';
+import { StatCard } from '../../components/ui/Card';
+import { EmptyState, ErrorState, StaleBanner } from '../../components/ui/StateBlocks';
+import StatusBadge from '../../components/ui/StatusBadge';
 import { useAuth } from '../../contexts/authContextStore';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
@@ -18,7 +21,7 @@ import HistoryChart from './HistoryChart';
 import PumpControl from './PumpControl';
 import AlertsPanel from './AlertsPanel';
 import ZoneComparisonChart from './ZoneComparisonChart';
-import { formatValue, statusStyle, timeFormatter } from './zoneFormat';
+import { formatValue, timeFormatter } from './zoneFormat';
 
 const REFRESH_MS = 5000; // bằng trigger của Spark Q5
 const ALERTS_REFRESH_MS = 15000;
@@ -107,140 +110,142 @@ const ZonesDashboard = () => {
   const selectSensor = useCallback((name) => setSensorType(name), []);
 
   return (
-    <div className="flex min-h-screen bg-gray-100">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-        <main className="flex-grow container mx-auto max-w-full py-6 px-4 sm:px-6 lg:px-8 space-y-6">
-          <PageHeader
-            title="Giám sát nhà kính"
-            icon={LayoutGrid}
-            iconClassName="text-indigo-500"
-            description="Lưới 12 zone từ pipeline Big Data, cập nhật tự động theo chu kỳ."
-            meta={`Cập nhật mỗi ${REFRESH_MS / 1000} giây${lastUpdated ? ` · lần cuối ${formatTime(lastUpdated)}` : ''}`}
-            actions={(
-              <button
-                type="button"
-                onClick={refresh}
-                className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                <RefreshCw size={16} className={loading ? 'animate-spin' : ''} aria-hidden="true" /> Làm mới
-              </button>
-            )}
+    <div className="space-y-6">
+      <PageHeader
+        title="Giám sát 12 zone"
+        description="Lưới 12 zone từ pipeline Big Data, cập nhật tự động theo chu kỳ."
+        meta={`Cập nhật mỗi ${REFRESH_MS / 1000} giây${lastUpdated ? ` · lần cuối ${formatTime(lastUpdated)}` : ''}`}
+        actions={(
+          <Button type="button" variant="secondary" onClick={refresh}>
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>Làm mới</span>
+          </Button>
+        )}
+      />
+
+      {error && (
+        <ErrorState
+          message={`${data ? 'Lần cập nhật gần nhất lỗi, đang hiển thị dữ liệu trước đó: ' : 'Không tải được dữ liệu: '}${errorMessage(error)}`}
+          onRetry={refresh}
+        />
+      )}
+      {data?.failed > 0 && (
+        <StaleBanner message={`${data.failed} zone không tải được giá trị mới nhất ở lượt này.`} />
+      )}
+
+      {data && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <StatCard
+            label="Zone trực tuyến"
+            value={`${summary.online}/${summary.total}`}
+            toneClass={summary.online === summary.total ? 'text-status-ok-text' : 'text-status-warning-text'}
           />
+          <StatCard
+            label="Cảnh báo đang mở"
+            value={activeAlerts ? activeAlerts.length : '…'}
+            toneClass={activeAlerts?.some((a) => a.severity === 'critical') ? 'text-status-critical-text' : activeAlerts?.length ? 'text-status-warning-text' : 'text-ink'}
+          />
+          <StatCard
+            label="Cảm biến cảnh báo"
+            value={summary.warning}
+            toneClass={summary.warning ? 'text-status-warning-text' : 'text-ink'}
+          />
+          <StatCard
+            label="Cảm biến nguy hiểm"
+            value={summary.critical}
+            toneClass={summary.critical ? 'text-status-critical-text' : 'text-ink'}
+          />
+        </div>
+      )}
 
-          {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              <AlertTriangle size={18} />
-              {data ? 'Lần cập nhật gần nhất lỗi, đang hiển thị dữ liệu trước đó: ' : 'Không tải được dữ liệu: '}
-              {errorMessage(error)}
-            </div>
-          )}
-          {data?.failed > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-700">
-              {data.failed} zone không tải được giá trị mới nhất ở lượt này.
-            </div>
-          )}
+      {data && greenhouses.length > 0 && (
+        <AlertsPanel activeAlerts={activeAlerts} activeError={alertsError} greenhouseIds={greenhouseIds}
+          sensors={sensors} timeZone={timeZone} onSelectZone={selectZone} />
+      )}
 
-          {data && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {[
-                ['Zone trực tuyến', `${summary.online}/${summary.total}`, summary.online === summary.total ? 'text-emerald-600' : 'text-amber-600'],
-                ['Cảnh báo đang mở', activeAlerts ? activeAlerts.length : '…',
-                  activeAlerts?.some((a) => a.severity === 'critical') ? 'text-red-600'
-                    : activeAlerts?.length ? 'text-amber-600' : 'text-gray-800'],
-                ['Cảm biến cảnh báo', summary.warning, summary.warning ? 'text-amber-600' : 'text-gray-800'],
-                ['Cảm biến nguy hiểm', summary.critical, summary.critical ? 'text-red-600' : 'text-gray-800'],
-              ].map(([label, value, tone]) => (
-                <div key={label} className="rounded-xl border border-gray-200 bg-white p-4">
-                  <div className="text-xs text-gray-500">{label}</div>
-                  <div className={`text-2xl font-bold ${tone}`}>{value}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {data && greenhouses.length > 0 && (
-            <AlertsPanel activeAlerts={activeAlerts} activeError={alertsError} greenhouseIds={greenhouseIds}
-              sensors={sensors} timeZone={timeZone} onSelectZone={selectZone} />
-          )}
-
-          {loading && !data ? (
-            <div className="flex justify-center py-16">
-              <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-indigo-500" />
-            </div>
-          ) : data && greenhouses.length === 0 ? (
-            <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-gray-500">
-              Chưa có zone nào gửi dữ liệu. Kiểm tra simulator/bridge và Spark (profile pipeline).
-            </div>
-          ) : (
-            greenhouses.map((g) => {
-              const anyLatest = g.zones.map((z) => data.latest[`${g.greenhouse_id}/${z.zone_id}`]).find(Boolean);
-              const tank = anyLatest?.readings?.water_level;
-              return (
-                <section key={g.greenhouse_id}>
-                  <div className="flex items-center justify-between mb-2">
-                    <h2 className="text-lg font-semibold text-gray-700 flex items-center gap-2">
-                      Nhà kính {g.greenhouse_id}
-                      {alertCounts[g.greenhouse_id] && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-normal text-amber-700"
-                          title="Cảnh báo cấp nhà kính (bồn nước) đang mở">
-                          <BellRing size={12} /> {alertCounts[g.greenhouse_id].total}
-                        </span>
-                      )}
-                    </h2>
-                    {tank && (
-                      <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs
-                        ${tank.is_stale ? statusStyle('unknown').chip : statusStyle(tank.status).chip}`}>
-                        <Droplets size={14} /> Bồn nước {formatValue('water_level', tank.value)}%
-                      </span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-                    {g.zones.map((z) => (
-                      <ZoneCard key={z.zone_id} zone={z} latest={data.latest[`${g.greenhouse_id}/${z.zone_id}`]}
-                        alerts={alertCounts[`${g.greenhouse_id}/${z.zone_id}`]}
-                        selected={selected?.gh === g.greenhouse_id && selected?.zone === z.zone_id}
-                        onSelect={() => setSelected({ gh: g.greenhouse_id, zone: z.zone_id })} />
-                    ))}
-                  </div>
-                </section>
-              );
-            })
-          )}
-
-          {selected && data && (
-            <section className="space-y-3 scroll-mt-4" ref={detailRef}>
-              <h2 className="text-lg font-semibold text-gray-700">
-                Chi tiết {selected.gh} / {selected.zone}
-                <span className="mt-0.5 block text-xs font-normal text-gray-500 sm:mt-0 sm:ml-2 sm:inline">
-                  Bấm vào một cảm biến để xem lịch sử
-                </span>
-              </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                {Object.keys(sensors).map((name) => (
-                  <SensorTile key={name} sensorType={name} definition={sensors[name]}
-                    reading={selectedLatest?.readings?.[name]} active={sensorType === name}
-                    onSelect={() => selectSensor(name)} />
+      {loading && !data ? (
+        <div className="flex justify-center py-16">
+          <div className="h-10 w-10 animate-spin rounded-full border-2 border-border border-t-brand-700" />
+        </div>
+      ) : data && greenhouses.length === 0 ? (
+        <EmptyState
+          title="Chưa có zone nào gửi dữ liệu"
+          description="Kiểm tra simulator/bridge và Spark (profile pipeline)."
+        />
+      ) : (
+        greenhouses.map((g) => {
+          const anyLatest = g.zones.map((z) => data.latest[`${g.greenhouse_id}/${z.zone_id}`]).find(Boolean);
+          const tank = anyLatest?.readings?.water_level;
+          return (
+            <section key={g.greenhouse_id}>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+                  <span>Nhà kính {g.greenhouse_id}</span>
+                  {alertCounts[g.greenhouse_id] && (
+                    <StatusBadge
+                      status={alertCounts[g.greenhouse_id].critical ? 'critical' : 'warning'}
+                      label={`${alertCounts[g.greenhouse_id].total} cảnh báo bồn`}
+                    />
+                  )}
+                </h2>
+                {tank && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-semibold text-ink tabular-nums">
+                    <Droplets size={14} className="text-accent-700" aria-hidden="true" /> Bồn nước {formatValue('water_level', tank.value)}%
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {g.zones.map((z) => (
+                  <ZoneCard key={z.zone_id} zone={z} latest={data.latest[`${g.greenhouse_id}/${z.zone_id}`]}
+                    alerts={alertCounts[`${g.greenhouse_id}/${z.zone_id}`]}
+                    selected={selected?.gh === g.greenhouse_id && selected?.zone === z.zone_id}
+                    onSelect={() => setSelected({ gh: g.greenhouse_id, zone: z.zone_id })} />
                 ))}
               </div>
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-                <div className="lg:col-span-2 min-w-0">
-                  <HistoryChart gh={selected.gh} zone={selected.zone} sensorType={sensorType}
-                    definition={sensors[sensorType]} timeZone={timeZone} />
-                </div>
-                <PumpControl gh={selected.gh} zone={selected.zone} canControl={canControl} timeZone={timeZone} />
-              </div>
-              <ZoneComparisonChart gh={selected.gh} sensorType={sensorType} definition={sensors[sensorType]}
-                timeZone={timeZone} />
-              <DailyStatsPanel gh={selected.gh} zone={selected.zone} sensorType={sensorType}
-                definition={sensors[sensorType]} timeZone={timeZone} />
             </section>
-          )}
+          );
+        })
+      )}
 
-          <PipelinePanel timeZone={timeZone} />
-        </main>
-      </div>
+      {selected && data && (
+        <section className="scroll-mt-4 space-y-3" ref={detailRef}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-ink">
+              Xem nhanh {selected.gh} / {selected.zone}
+              <span className="mt-0.5 block text-xs font-normal text-ink-subtle sm:ml-2 sm:mt-0 sm:inline">
+                Bấm vào một cảm biến để xem lịch sử
+              </span>
+            </h2>
+            <Link
+              to={`/zones/${selected.gh}/${selected.zone}`}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-accent-700 hover:underline"
+            >
+              <span>Mở trang chi tiết zone</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            {Object.keys(sensors).map((name) => (
+              <SensorTile key={name} sensorType={name} definition={sensors[name]}
+                reading={selectedLatest?.readings?.[name]} active={sensorType === name}
+                onSelect={() => selectSensor(name)} />
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+            <div className="min-w-0 lg:col-span-2">
+              <HistoryChart gh={selected.gh} zone={selected.zone} sensorType={sensorType}
+                definition={sensors[sensorType]} timeZone={timeZone} />
+            </div>
+            <PumpControl gh={selected.gh} zone={selected.zone} canControl={canControl} timeZone={timeZone} />
+          </div>
+          <ZoneComparisonChart gh={selected.gh} sensorType={sensorType} definition={sensors[sensorType]}
+            timeZone={timeZone} />
+          <DailyStatsPanel gh={selected.gh} zone={selected.zone} sensorType={sensorType}
+            definition={sensors[sensorType]} timeZone={timeZone} />
+        </section>
+      )}
+
+      <PipelinePanel timeZone={timeZone} />
     </div>
   );
 };

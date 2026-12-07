@@ -1,8 +1,5 @@
 // pages/Schedule/Schedule.jsx
 import React, { useState, useEffect } from "react";
-import Header from "../../components/Header";
-import Footer from "../../components/Footer";
-import Sidebar from "../../components/Sidebar";
 import PageHeader from "../../components/PageHeader";
 import { ScheduleProvider } from "../../contexts/ScheduleContext";
 import { useSchedule } from "../../contexts/scheduleContextStore";
@@ -129,33 +126,23 @@ const ScheduleContent = () => {
 
   if (loading && events.length === 0 && history.length === 0) {
     return (
-      <div className="flex min-h-screen bg-surface-muted">
-        <Sidebar />
-        <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-          <Header />
-          <div className="flex justify-center items-center flex-grow p-6" role="status" aria-live="polite">
-            <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-brand-600" />
-            <span className="ml-3 text-base font-medium text-ink-muted">Đang tải dữ liệu lịch trình...</span>
-          </div>
-          <Footer />
-        </div>
+      <div className="flex items-center justify-center py-16" role="status" aria-live="polite">
+        <div className="h-10 w-10 animate-spin rounded-full border-2 border-border border-t-brand-700" />
+        <span className="ml-3 text-base font-medium text-ink-muted">Đang tải dữ liệu lịch trình...</span>
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-screen bg-surface-muted">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-         {notification.show && notification.onClose && (
-          <NotificationToast
-            message={notification.message}
-            type={notification.type}
-            onClose={notification.onClose}
-          />
-        )}
-        <main className="flex-grow container mx-auto max-w-full px-4 sm:px-6 lg:px-8 py-6">
+    <div>
+      {notification.show && notification.onClose && (
+        <NotificationToast
+          message={notification.message}
+          type={notification.type}
+          onClose={notification.onClose}
+        />
+      )}
+      <div>
           <PageHeader
             title="Lịch tưới cây"
             icon={CalendarDays}
@@ -332,8 +319,6 @@ const ScheduleContent = () => {
                 </div>
             </div>
           </div>
-        </main>
-        <Footer />
       </div>
     </div>
   );

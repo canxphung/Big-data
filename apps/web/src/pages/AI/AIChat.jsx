@@ -1,8 +1,5 @@
 // src/pages/AI/AIChat.jsx
 import React, { useState, useRef, useEffect } from 'react';
-import Header from '../../components/Header';
-import Footer from '../../components/Footer';
-import Sidebar from '../../components/Sidebar';
 import PageHeader from '../../components/PageHeader';
 import aiChatService from '../../utils/aiChatService'; // Updated service
 import NotificationToast from '../../components/NotificationToast';
@@ -86,14 +83,11 @@ const AIChat = () => {
   ];
 
   return (
-    <div className="flex min-h-screen bg-surface-muted">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-        {notification.show && notification.onClose && (
-          <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose}/>
-        )}
-        <main className="flex-grow container mx-auto max-w-full p-4 sm:p-6">
+    <div>
+      {notification.show && notification.onClose && (
+        <NotificationToast message={notification.message} type={notification.type} onClose={notification.onClose}/>
+      )}
+      <div>
           <PageHeader
             title="Trợ lý AI nhà kính"
             icon={Bot}
@@ -196,8 +190,6 @@ const AIChat = () => {
               </button>
             </form>
           </div>
-        </main>
-        <Footer />
       </div>
     </div>
   );

@@ -1,9 +1,6 @@
 // src/pages/Authentication/User.jsx
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import Header from "../../components/Header";
-import Footer from "../../components/Footer";
-import Sidebar from "../../components/Sidebar";
 import { PermissionGate } from "../../contexts/AuthContext";
 import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
@@ -285,19 +282,16 @@ const User = () => {
   const currentUserRoles = Array.isArray(currentUser.roles) ? currentUser.roles.map(r => typeof r === 'string' ? r : r.name) : [];
 
   return (
-    <div className="flex min-h-screen bg-surface-muted">
-      <Sidebar />
-      <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header />
-        {notification.show && notification.onClose && (
-          <NotificationToast
-            message={notification.message}
-            type={notification.type}
-            onClose={notification.onClose}
-          />
-        )}
+    <div>
+      {notification.show && notification.onClose && (
+        <NotificationToast
+          message={notification.message}
+          type={notification.type}
+          onClose={notification.onClose}
+        />
+      )}
 
-        <main className="flex-grow container mx-auto max-w-full py-6 px-4 sm:px-6 lg:px-8">
+      <div>
           <div className="bg-surface p-5 sm:p-6 rounded-xl shadow-sm border border-border mb-8">
             <div className="flex flex-col md:flex-row items-center md:items-start mb-8">
               <div className="relative mb-6 md:mb-0 md:mr-8">
@@ -513,8 +507,6 @@ const User = () => {
             onChangePassword={handleChangePasswordSubmit}
             isLoading={isProcessing}
           />
-        </main>
-        <Footer />
       </div>
     </div>
   );
