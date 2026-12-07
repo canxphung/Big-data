@@ -1,11 +1,41 @@
 // src/pages/Zones/zoneFormat.js
 // Màu theo status, định dạng giá trị/thời gian và giảm mẫu cho biểu đồ.
 
+import { ZONE_SERIES_COLORS } from '../../utils/chartTheme';
+
 export const STATUS_STYLE = {
-  normal: { chip: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Bình thường' },
-  warning: { chip: 'bg-amber-50 text-amber-700 border-amber-300', dot: 'bg-amber-500', label: 'Cảnh báo' },
-  critical: { chip: 'bg-red-50 text-red-700 border-red-300', dot: 'bg-red-500', label: 'Nguy hiểm' },
-  unknown: { chip: 'bg-gray-50 text-gray-600 border-gray-200', dot: 'bg-gray-400', label: 'Không rõ' },
+  normal: {
+    chip: 'bg-status-ok-bg text-status-ok-text border-status-ok-border',
+    dot: 'bg-status-ok',
+    bg: 'bg-status-ok-bg',
+    border: 'border-status-ok-border',
+    text: 'text-status-ok-text',
+    label: 'Bình thường',
+  },
+  warning: {
+    chip: 'bg-status-warning-bg text-status-warning-text border-status-warning-border',
+    dot: 'bg-status-warning',
+    bg: 'bg-status-warning-bg',
+    border: 'border-status-warning-border',
+    text: 'text-status-warning-text',
+    label: 'Cảnh báo',
+  },
+  critical: {
+    chip: 'bg-status-critical-bg text-status-critical-text border-status-critical-border',
+    dot: 'bg-status-critical',
+    bg: 'bg-status-critical-bg',
+    border: 'border-status-critical-border',
+    text: 'text-status-critical-text',
+    label: 'Nguy hiểm',
+  },
+  unknown: {
+    chip: 'bg-status-stale-bg text-status-stale-text border-status-stale-border',
+    dot: 'bg-status-stale',
+    bg: 'bg-status-stale-bg',
+    border: 'border-status-stale-border',
+    text: 'text-status-stale-text',
+    label: 'Không rõ',
+  },
 };
 
 const SEVERITY = { critical: 3, warning: 2, normal: 1, unknown: 0 };
@@ -115,5 +145,5 @@ export const RULE_LABEL = {
   device_silent: 'Mất tín hiệu', pump_no_flow: 'Bơm chạy không có nước', leak: 'Nghi rò rỉ',
 };
 
-// Màu phân biệt từng zone trên biểu đồ so sánh (đủ tương phản trên nền trắng).
-export const ZONE_COLORS = ['#4f46e5', '#0891b2', '#d97706', '#db2777', '#16a34a', '#7c3aed', '#dc2626', '#475569'];
+// Màu phân biệt từng zone trên biểu đồ so sánh (từ chartTheme dùng chung).
+export const ZONE_COLORS = ZONE_SERIES_COLORS;

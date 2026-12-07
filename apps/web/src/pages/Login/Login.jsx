@@ -66,30 +66,30 @@ const Login = () => {
 
   return (
     <div className="flex min-h-screen w-full overflow-hidden">
-      <div className="hidden md:flex w-2/5 bg-white flex-col justify-center  px-16 items-center">
+      <div className="hidden md:flex w-2/5 bg-surface flex-col justify-center px-16 items-center">
         <div className="flex flex-col gap-2 justify-center items-center">
-          <img src={avatar} alt="logo" className="w-20 " />
+          <img src={avatar} alt="logo" className="w-20" />
           <div className="text-3xl font-bold flex items-center gap-1">
-            <span className="text-[#2AF598]">Smart</span>
-            <span className="text-[#08AEEA]">Water</span>
+            <span className="text-brand-600">Smart</span>
+            <span className="text-brand-accent">Water</span>
           </div>
         </div>
         <div className="mt-20 flex flex-col items-center justify-between">
-          <h1 className="text-5xl font-bold text-[#2AF598] leading-tight ">
+          <h1 className="text-5xl font-bold text-brand-700 leading-tight">
             Chào Mừng!
           </h1>
-          <p className="mt-6 text-lg text-gray-600 max-w-md">
+          <p className="mt-6 text-lg text-ink-muted max-w-md">
             Đăng nhập để truy cập tài khoản của bạn và khám phá các tính năng
             mới nhất của chúng tôi.
           </p>
         </div>
       </div>
 
-      <div className="flex-1 bg-gradient-to-br from-[#2AF598] to-[#08AEEA] flex items-center justify-center">
-        <div className="bg-white rounded-2xl shadow-2xl px-8 md:px-16 py-10 w-[90%] max-w-md border border-black"> {/* Consider removing border-black or making it softer gray */}
+      <div className="flex-1 bg-gradient-to-br from-brand-700 to-brand-accent flex items-center justify-center py-8">
+        <div className="bg-surface rounded-2xl shadow-2xl px-6 sm:px-8 md:px-14 py-10 w-[90%] max-w-md border border-border">
           <div className="mb-6 text-center">
-            <h2 className="text-4xl font-bold text-[#52ACFF]">Đăng nhập</h2>
-            <p className="text-lg text-gray-600 mt-2">
+            <h2 className="text-3xl sm:text-4xl font-bold text-brand-700">Đăng nhập</h2>
+            <p className="text-lg text-ink-muted mt-2">
               {logType === "admin" ? "Quản trị viên" : "Khách hàng"}
             </p>
           </div>
@@ -103,7 +103,7 @@ const Login = () => {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="Nhập email của bạn"
-                className="w-full mt-1 px-4 py-3 rounded-md bg-gray-100 border-b-2 border-green-700 focus:outline-none focus:ring-2 focus:ring-green-400 transition"
+                className="w-full mt-1 px-4 py-3 rounded-md bg-surface-muted border-b-2 border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500 transition"
                 required
                 autoComplete="email"
               />
@@ -117,7 +117,7 @@ const Login = () => {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Nhập mật khẩu của bạn"
-                className="w-full mt-1 px-4 py-3 rounded-md bg-gray-100 border-b-2 border-green-700 focus:outline-none focus:ring-2 focus:ring-green-400 transition"
+                className="w-full mt-1 px-4 py-3 rounded-md bg-surface-muted border-b-2 border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500 transition"
                 required
                 autoComplete="current-password"
               />
@@ -138,8 +138,8 @@ const Login = () => {
 
             <button
               type="submit"
-              className={`w-full py-3 bg-[#0D986A] hover:bg-[#0B8459] text-white rounded-full font-semibold text-lg shadow-lg 
-                         transition-all duration-300 flex items-center justify-center
+              className={`w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-full font-semibold text-lg shadow-lg 
+                         transition-all duration-300 flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2
                          ${isLoading ? "opacity-70 cursor-not-allowed" : ""}`}
               disabled={isLoading}
             >
@@ -154,11 +154,11 @@ const Login = () => {
             </button>
           </form>
 
-          <div className="mt-8 text-center text-sm text-gray-600">
+          <div className="mt-8 text-center text-sm text-ink-muted">
             <span className="mr-1">Chưa có tài khoản?</span>
             <Link
               to="/register"
-              className="text-green-700 hover:underline font-medium"
+              className="text-brand-700 hover:underline font-medium"
             >
               Yêu cầu đăng ký tài khoản!
             </Link>
@@ -167,7 +167,7 @@ const Login = () => {
           <div className="mt-4 text-center">
             <Link
               to="/login-as"
-              className="text-blue-500 hover:underline text-sm"
+              className="text-brand-600 hover:underline text-sm"
             >
               Quay lại trang chọn vai trò
             </Link>

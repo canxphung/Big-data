@@ -8,6 +8,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAggregates, getReadings } from '../../utils/bigdataService';
 import { bucketizeAggregates, downsample, formatValue, timeFormatter } from './zoneFormat';
+import { CHART_SERIES, CHART_UI } from '../../utils/chartTheme';
 
 const RANGES = [
   { key: '1h', label: '1 giờ', ms: 3600e3, source: 'raw' },
@@ -78,24 +79,24 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
         ) : (
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={points} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+              <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} />
               <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={formatTick}
-                tick={{ fontSize: 11, fill: '#6b7280' }} minTickGap={40} />
-              <YAxis tick={{ fontSize: 11, fill: '#6b7280' }} width={48} domain={['auto', 'auto']}
+                tick={{ fontSize: 11, fill: CHART_UI.axisText }} minTickGap={40} />
+              <YAxis tick={{ fontSize: 11, fill: CHART_UI.axisText }} width={48} domain={['auto', 'auto']}
                 tickFormatter={(v) => formatValue(sensorType, v)} />
               {rule && (rule.normal_min !== null || rule.normal_max !== null) && (
                 <ReferenceArea y1={rule.normal_min ?? undefined} y2={rule.normal_max ?? undefined}
-                  fill="#10b981" fillOpacity={0.07} ifOverflow="hidden" />
+                  fill={CHART_SERIES.normalBand} fillOpacity={0.07} ifOverflow="hidden" />
               )}
               <Tooltip labelFormatter={formatFull}
                 formatter={(value, name) => [
                   Array.isArray(value) ? value.map((v) => formatValue(sensorType, v)).join(' – ') : formatValue(sensorType, value),
                   name === 'avg' ? `Trung bình (${data.unit})` : `Min – max (${data.unit})`]} />
               {hasBand && (
-                <Area dataKey={(p) => (p.min === null ? null : [p.min, p.max])} name="range" stroke="none" fill="#6366f1" fillOpacity={0.12}
+                <Area dataKey={(p) => (p.min === null ? null : [p.min, p.max])} name="range" stroke="none" fill={CHART_SERIES.primaryBand} fillOpacity={0.12}
                   isAnimationActive={false} />
               )}
-              <Line dataKey="avg" name="avg" stroke="#4f46e5" strokeWidth={1.75} dot={false} isAnimationActive={false} />
+              <Line dataKey="avg" name="avg" stroke={CHART_SERIES.primary} strokeWidth={1.75} dot={false} isAnimationActive={false} />
             </ComposedChart>
           </ResponsiveContainer>
         )}

@@ -1,4 +1,50 @@
 @import "tailwindcss";
+
+@theme {
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e40af;
+  --color-brand-accent: #0891b2;
+  --color-brand-accent-dark: #0e7490;
+
+  --color-surface: #ffffff;
+  --color-surface-muted: #f3f4f6;
+  --color-surface-subtle: #f9fafb;
+
+  --color-ink: #1f2937;
+  --color-ink-strong: #111827;
+  --color-ink-muted: #4b5563;
+  --color-ink-subtle: #6b7280;
+
+  --color-border: #e5e7eb;
+  --color-border-strong: #d1d5db;
+
+  --color-status-ok: #059669;
+  --color-status-ok-bg: #ecfdf5;
+  --color-status-ok-border: #a7f3d0;
+  --color-status-ok-text: #047857;
+
+  --color-status-warning: #d97706;
+  --color-status-warning-bg: #fffbeb;
+  --color-status-warning-border: #fcd34d;
+  --color-status-warning-text: #b45309;
+
+  --color-status-critical: #dc2626;
+  --color-status-critical-bg: #fef2f2;
+  --color-status-critical-border: #fca5a5;
+  --color-status-critical-text: #b91c1c;
+
+  --color-status-stale: #6b7280;
+  --color-status-stale-bg: #f9fafb;
+  --color-status-stale-border: #e5e7eb;
+  --color-status-stale-text: #4b5563;
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;

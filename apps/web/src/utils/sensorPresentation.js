@@ -1,4 +1,27 @@
+import { AlertTriangle, CheckCircle, Clock } from 'lucide-react';
+import { statusStyle } from '../pages/Zones/zoneFormat';
+
 export const PRIMARY_SENSOR_TYPES = ['temperature', 'humidity', 'light', 'soil_moisture'];
+
+const STATUS_ICON = {
+  normal: CheckCircle,
+  optimal: CheckCircle,
+  warning: AlertTriangle,
+  critical: AlertTriangle,
+  unknown: Clock,
+};
+
+export function sensorStatusPresentation(status = 'unknown') {
+  const normalized = status === 'optimal' ? 'normal' : status;
+  const style = statusStyle(normalized);
+  return {
+    ...style,
+    icon: STATUS_ICON[status] || STATUS_ICON.unknown,
+    label: normalized === 'unknown' || !['normal', 'warning', 'critical'].includes(normalized)
+      ? 'Chưa có dữ liệu'
+      : style.label,
+  };
+}
 
 export function sensorCards(catalog, sensors, types = PRIMARY_SENSOR_TYPES) {
   const definitions = Object.fromEntries((catalog?.sensors || []).map((item) => [item.sensor_type, item]));

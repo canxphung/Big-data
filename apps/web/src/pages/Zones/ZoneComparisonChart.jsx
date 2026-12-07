@@ -6,7 +6,8 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 import { AlertTriangle } from 'lucide-react';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAggregates } from '../../utils/bigdataService';
-import { formatValue, timeFormatter, ZONE_COLORS } from './zoneFormat';
+import { formatValue, timeFormatter } from './zoneFormat';
+import { CHART_UI, ZONE_SERIES_COLORS } from '../../utils/chartTheme';
 
 const RANGES = [
   { key: '6h', label: '6 giờ', ms: 6 * 3600e3 },
@@ -83,16 +84,16 @@ const ZoneComparisonChart = ({ gh, sensorType, definition, timeZone }) => {
         ) : (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={rows} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+              <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} />
               <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={formatTick}
-                tick={{ fontSize: 11, fill: '#6b7280' }} minTickGap={40} />
-              <YAxis tick={{ fontSize: 11, fill: '#6b7280' }} width={48} domain={['auto', 'auto']}
+                tick={{ fontSize: 11, fill: CHART_UI.axisText }} minTickGap={40} />
+              <YAxis tick={{ fontSize: 11, fill: CHART_UI.axisText }} width={48} domain={['auto', 'auto']}
                 tickFormatter={(v) => formatValue(sensorType, v)} />
               <Tooltip labelFormatter={formatFull}
                 formatter={(value, name) => [`${formatValue(sensorType, value)} ${data.unit}`, label(name)]} />
               <Legend formatter={label} wrapperStyle={{ fontSize: 12 }} />
               {series.map((key, i) => (
-                <Line key={key} dataKey={key} name={key} stroke={ZONE_COLORS[i % ZONE_COLORS.length]} strokeWidth={1.5}
+                <Line key={key} dataKey={key} name={key} stroke={ZONE_SERIES_COLORS[i % ZONE_SERIES_COLORS.length]} strokeWidth={1.5}
                   dot={false} isAnimationActive={false} />
               ))}
             </LineChart>

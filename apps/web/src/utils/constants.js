@@ -1,4 +1,6 @@
 // src/utils/constants.js
+import { CHART_SERIES } from "./chartTheme";
+
 export const API_BASE_URL = (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.VITE_API_BASE_URL) || "http://localhost:8000/api/v1"; // Gateway URL (mặc định port 8000)
 
 // Service prefixes theo API Gateway routing
@@ -116,22 +118,22 @@ export const API_ENDPOINTS = {
 export const CHART_CONFIG = {
   temperature: {
     title: "Nhiệt độ",
-    lineColor: "rgb(239, 68, 68)",
+    lineColor: CHART_SERIES.temperature,
     yAxisLabel: "°C",
   },
   humidity: { // Changed from "moisture" to "humidity" for air humidity as per API sensor list
     title: "Độ ẩm không khí",
-    lineColor: "rgb(59, 130, 246)",
+    lineColor: CHART_SERIES.humidity,
     yAxisLabel: "%",
   },
   light: {
     title: "Cường độ ánh sáng",
-    lineColor: "rgb(234, 179, 8)",
+    lineColor: CHART_SERIES.light,
     yAxisLabel: "Lux",
   },
   soil_moisture: { // Added specific for soil moisture
     title: "Độ ẩm đất",
-    lineColor: "rgb(34, 197, 94)",
+    lineColor: CHART_SERIES.soil,
     yAxisLabel: "%",
   },
 };

@@ -129,13 +129,13 @@ const SignUp = () => {
   ];
 
   return (
-    <div className="flex flex-col md:flex-row min-h-screen w-screen overflow-x-hidden">
-      <div className="hidden md:flex md:w-2/5 bg-gradient-to-br from-[#2AF598] to-[#08AEEA] relative p-12 flex-col justify-center">
+    <div className="flex flex-col md:flex-row min-h-screen w-full overflow-x-hidden">
+      <div className="hidden md:flex md:w-2/5 bg-gradient-to-br from-brand-700 to-brand-accent relative p-12 flex-col justify-center">
         <div>
             <div className="flex items-center mb-4">
                 <img src={avatar} alt="SmartWater Logo" className="w-10 h-10 mr-2"/>
                 <span className="text-3xl font-bold">
-                    <span className="text-yellow-300">Smart</span>
+                    <span className="text-brand-100">Smart</span>
                     <span className="text-white">Water</span>
                 </span>
             </div>
@@ -148,14 +148,14 @@ const SignUp = () => {
         </div>
         <div className="mt-10 space-y-4">
             <div className="flex items-start p-4 bg-white/10 backdrop-blur-sm rounded-lg border border-white/20">
-                <CheckCircle className="w-10 h-10 text-yellow-300 mr-3 mt-1 flex-shrink-0" />
+                <CheckCircle className="w-10 h-10 text-brand-100 mr-3 mt-1 flex-shrink-0" />
                 <div>
                     <h3 className="text-white font-semibold">Quản lý Hiệu quả</h3>
                     <p className="text-white/80 text-sm">Dễ dàng theo dõi và điều khiển thiết bị từ xa.</p>
                 </div>
             </div>
              <div className="flex items-start p-4 bg-white/10 backdrop-blur-sm rounded-lg border border-white/20">
-                <ZapIcon className="w-10 h-10 text-yellow-300 mr-3 mt-1 flex-shrink-0" />
+                <ZapIcon className="w-10 h-10 text-brand-100 mr-3 mt-1 flex-shrink-0" />
                 <div>
                     <h3 className="text-white font-semibold">Công nghệ AI</h3>
                     <p className="text-white/80 text-sm">Nhận khuyến nghị thông minh để tối ưu hóa năng suất.</p>
@@ -164,12 +164,12 @@ const SignUp = () => {
         </div>
       </div>
 
-      <div className="w-full md:w-3/5 bg-white flex items-center justify-center py-8 px-4 sm:px-8 lg:px-12">
-        <div className="w-full max-w-xl"> {/* Increased max-width for better form layout */}
+      <div className="w-full md:w-3/5 bg-surface flex items-center justify-center py-8 px-4 sm:px-8 lg:px-12">
+        <div className="w-full max-w-xl">
           <div className="md:hidden flex flex-col items-center mb-8">
             <img src={avatar} className="w-16 h-16 mb-2" alt="logo" />
             <div className="flex font-sans font-bold text-2xl">
-              <p className="text-[#2AF598]">Smart</p><p className="text-[#08AEEA]">Water</p>
+              <span className="text-brand-600">Smart</span><span className="text-brand-accent">Water</span>
             </div>
           </div>
 

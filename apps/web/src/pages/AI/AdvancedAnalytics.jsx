@@ -6,7 +6,8 @@ import Sidebar from '../../components/Sidebar';
 import aiAnalyticsService from '../../utils/aiAnalyticsService'; // Import updated service
 import NotificationToast from '../../components/NotificationToast';
 import { TrendingUp, BarChart3, Filter, AlertCircle, Info } from 'lucide-react'; // Changed BarChart to BarChart3 for variety
-import SensorChart from '../../components/SensorChart'; // This is your Chart.js based chart
+import SensorChart from '../../components/SensorChart';
+import { CHART_SERIES } from '../../utils/chartTheme';
 import Loading from '../../components/Loading'; // Import Loading component
 
 const AdvancedAnalytics = () => {
@@ -130,7 +131,7 @@ const AdvancedAnalytics = () => {
                     title={getChartTitle()} // Passed title to SensorChart
                     chartData={chartDisplayData} // {labels, values}
                     yAxisLabel={selectedAnalysisType === 'prediction' ? 'Giá trị Dự đoán' : (selectedAnalysisType === 'correlation' ? 'Hệ số Tương quan' : 'Giá trị')}
-                    lineColor={selectedAnalysisType === 'prediction' ? "#8A2BE2" : "#4682B4"} // Example different colors
+                    lineColor={selectedAnalysisType === 'prediction' ? CHART_SERIES.prediction : CHART_SERIES.correlation}
                   />
                 ) : (
                   <div className="h-72 md:h-80 flex flex-col items-center justify-center text-gray-500">
