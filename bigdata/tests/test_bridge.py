@@ -325,8 +325,10 @@ class FakeConsumer:
     def __init__(self, values):
         self.queue = [FakeMessage(v, i) for i, v in enumerate(values)]
         self.committed = []
+        self.poll_timeouts = []
 
-    def poll(self, _timeout):
+    def poll(self, timeout):
+        self.poll_timeouts.append(timeout)
         return self.queue.pop(0) if self.queue else None
 
     def commit(self, message, asynchronous):
@@ -365,6 +367,11 @@ class DownlinkTest(unittest.TestCase):
 
         self.downlink = DownlinkBridge(self.consumer, publish, lambda: self.connected, monotonic=lambda: self.now)
         return self.downlink
+
+    def test_kafka_poll_has_bounded_positive_timeout(self):
+        d = self.make([])
+        d.step()
+        self.assertEqual(self.consumer.poll_timeouts, [0.1])
 
     def test_command_topic_rejects_bad_ids(self):
         self.assertEqual(command_topic(pump_command()), "greenhouse/gh01/z1/cmd/pump")
@@ -445,7 +452,7 @@ class ConfigTest(unittest.TestCase):
                         "KAFKA_SASL_PASSWORD": "pw"})
         conf = cfg.consumer_config()
         self.assertEqual((conf["enable.auto.commit"], conf["auto.offset.reset"], conf["group.id"]),
-                         (False, "latest", "bridge-downlink"))
+                         (False, "earliest", "bridge-downlink"))
         self.assertEqual(conf["sasl.password"], "pw")
         self.assertFalse(from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_DOWNLINK": "0"}).downlink)
 

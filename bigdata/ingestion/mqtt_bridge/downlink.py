@@ -20,6 +20,7 @@ from typing import Callable, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
+KAFKA_POLL_TIMEOUT_S = 0.1
 GREENHOUSE_ID_RE = re.compile(r"^gh[0-9]{2}$")
 ZONE_ID_RE = re.compile(r"^z[0-9]+$")
 
@@ -41,7 +42,7 @@ def command_topic(raw: Optional[bytes]) -> Optional[str]:
 
 
 class DownlinkBridge:
-    """Gọi `step()` thường xuyên từ luồng chính; không chặn.
+    """Gọi `step()` thường xuyên từ luồng chính; poll Kafka chặn tối đa 100 ms.
 
     `publish(topic, payload)` trả đối tượng có `is_published()` (paho `MQTTMessageInfo`).
     `is_connected()` cho biết MQTT đang kết nối.
@@ -61,7 +62,7 @@ class DownlinkBridge:
 
     def step(self) -> None:
         if self._held is None:
-            message = self.consumer.poll(0)
+            message = self.consumer.poll(KAFKA_POLL_TIMEOUT_S)
             if message is None:
                 return
             if message.error():

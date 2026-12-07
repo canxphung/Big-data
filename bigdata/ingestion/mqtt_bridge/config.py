@@ -100,13 +100,13 @@ class BridgeConfig:
         return topics
 
     def consumer_config(self) -> Dict[str, object]:
-        """Consumer downlink: tự commit sau PUBACK; group mới bắt đầu từ lệnh mới nhất, không phát lại lệnh cũ."""
+        """Commit sau PUBACK; group chưa có offset đọc lại lệnh còn retention để không mất lệnh sau crash."""
         conf: Dict[str, object] = {
             "bootstrap.servers": self.kafka_bootstrap,
             "group.id": self.downlink_group,
             "client.id": f"{self.client_id}-downlink",
             "enable.auto.commit": False,
-            "auto.offset.reset": "latest",
+            "auto.offset.reset": "earliest",
         }
         for key in ("security.protocol", "sasl.mechanism", "sasl.username", "sasl.password"):
             if key in self.producer_config():

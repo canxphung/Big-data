@@ -102,8 +102,10 @@ Core ghi `pump_command.v1` nguyên văn (không envelope) vào `iot.actuator.com
 Bridge publish lên `greenhouse/{gh}/{zone}/cmd/pump` (QoS 1, không retained) và **chỉ commit offset
 sau khi broker PUBACK**. Không có PUBACK sau 15 giây thì gửi lại; crash giữa PUBACK và commit cũng
 gây gửi lại. Thiết bị chống trùng theo `command_id`, nên gửi lại không làm bơm chạy hai lần.
-Lệnh xử lý tuần tự, nên thứ tự lệnh trong một zone được giữ. Group mới bắt đầu từ `latest`, không
-phát lại lệnh cũ.
+Lệnh xử lý tuần tự, nên thứ tự lệnh trong một zone được giữ. Group chưa có committed offset bắt đầu
+từ `earliest` để crash trước commit đầu tiên không làm mất lệnh; lệnh hết hạn vẫn được thiết bị trả
+`expired`, không được áp dụng. Poll Kafka có timeout dương giới hạn 100 ms để consumer hoàn tất rebalance
+và nhận lệnh trên Kafka thật.
 
 Lệnh không dựng được topic (không phải JSON, thiếu `command_id`, ID sai mẫu `ghNN`/`zN`, hay chứa `+`,
 `#`, `/`) bị bỏ qua và đếm ở `bridge_downlink_commands_invalid`. Lệnh đã hết hạn vẫn được chuyển, để
