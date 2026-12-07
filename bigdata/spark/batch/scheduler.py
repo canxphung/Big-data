@@ -18,15 +18,23 @@ chỉ có một JVM batch. Scheduler không chờ: khóa bận thì thử lại 
    `DAILY_STATS_FINALIZE_AFTER`; cộng các ngày đã qua có bản ghi trễ (B0 vừa ghi lại ngày UTC chạm ngày đó), giữ trong
    hàng chờ tới khi B1 thành công.
 3. **B2** (`correlation_anomaly.py`): hôm qua, sau `B2_RUN_AFTER`, chỉ khi B1 đã chốt hôm qua (DAG B0 → B1 → B2).
+   Ngày B2 đã xong mà B0 ghi lại một ngày UTC **đã qua** chạm tới nó (dữ liệu trễ) thì B2 chạy lại ngày đó một lần, sau
+   khi B1 tính lại thành công. Ngày UTC hiện tại đổi liên tục vì dữ liệu mới của hôm nay nên không tính là trễ; hệ quả:
+   khi ngày UTC chạm hôm qua khép lại (07:00 giờ VN), B2 thường chạy lại hôm qua một lần.
 4. **B3** (`train_soil_moisture.py`): mỗi tuần một lần sau `B3_RUN_AT` (vd. `mon 02:00`; `off` để tắt), học trên
    `B3_WINDOW_DAYS` ngày tới hôm qua. Chưa đủ ngày có dữ liệu (`B3_MIN_DAYS_WITH_DATA`) thì tuần đó ghi `insufficient_data`,
    không tính là lỗi.
+5. **Retention** (`retention.py`): mỗi ngày một lần sau `RETENTION_RUN_AFTER` (`off` để tắt), xóa partition bronze/silver
+   quá `BRONZE_RETENTION_DAYS`/`SILVER_RETENTION_DAYS` (0 = giữ).
+
+Job lỗi sau lần thử cuối thì gửi `BATCH_ALERT_WEBHOOK_URL` (nếu đặt).
 
 **Retry:** mỗi job thử thêm `BATCH_RETRIES` lần trong chu kỳ, cách nhau `BATCH_RETRY_DELAY_S` (quá timeout thì không thử
 lại). Hết lượt thì B1 chờ chu kỳ sau; B2/B3 chờ `DAILY_STATS_INTERVAL_S` × 2^(số lần lỗi − 1), tối đa
 `BATCH_MAX_BACKOFF_S`.
 
-**Trạng thái** (`BATCH_STATE_FILE`): ngày B1 đã chốt, hàng chờ B1, kết quả B2 theo ngày, B3 theo tuần ISO. Lưu sau mỗi
+**Trạng thái** (`BATCH_STATE_FILE`): ngày B1 đã chốt, hàng chờ B1 (kèm ngày có dữ liệu trễ chờ mở lại B2), kết quả B2
+theo ngày, B3 theo tuần ISO, lần retention cuối. Lưu sau mỗi
 chu kỳ và sau mỗi `run-day`, nên khởi động lại không chạy lại việc đã xong và lần chạy tay được tính. Mỗi job ghi một dòng
 vào `BATCH_HISTORY_FILE`; chu kỳ cuối nằm ở `STATUS_FILE`.
 
@@ -40,6 +48,7 @@ import pathlib
 import subprocess
 import sys
 import time
+import urllib.request
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
@@ -122,8 +131,12 @@ class Plan:
         self.last_attempt: Dict[date, datetime] = {}     # B1 theo ngày; chỉ trong RAM
         self.finalized: Set[date] = set()                 # B1 đã chốt (ngày đã qua)
         self.pending: Set[date] = set()                   # ngày đã qua có bản ghi trễ, chờ B1 tính lại
+        self.late_pending: Set[date] = set()              # trong đó: do ngày UTC đã khép đổi, chờ B1 rồi mở lại B2
         self.b2: Dict[date, Attempts] = {}
+        self.b2_pending: Set[date] = set()                # B2 đã xong nhưng có dữ liệu trễ: chạy lại
         self.b3: Dict[str, Attempts] = {}
+        self.retention = Attempts()
+        self.retention_day: Optional[date] = None
 
     # B1 -------------------------------------------------------------------------------------------------
     def due(self, now_local: datetime) -> List[date]:
@@ -141,13 +154,23 @@ class Plan:
         last = self.last_attempt.get(day)
         return last is None or (now_local - last).total_seconds() >= self.interval_s
 
-    def b1_days(self, due: List[date], touched: Iterable[date]) -> List[date]:
+    def b1_days(self, due: List[date], touched: Iterable[date], late: Iterable[date] = ()) -> List[date]:
+        """Ngày B1 cần tính: đến hạn + hàng chờ. `late` ⊆ `touched`: ngày chạm một ngày UTC đã khép vừa đổi."""
         self.pending |= set(touched)
+        self.late_pending |= set(late)
         return sorted(set(due) | self.pending)
 
     def b1_done(self, ok: bool) -> None:
-        if ok:
-            self.pending.clear()
+        """B1 thành công: xóa hàng chờ; ngày đã chốt, B2 đã xong mà có dữ liệu trễ thì mở lại B2 cho ngày đó."""
+        if not ok:
+            return
+        for day in self.late_pending:
+            att = self.b2.get(day)
+            if day in self.finalized and att is not None and att.done:
+                att.done, att.last, att.failures, att.status = False, None, 0, "pending_late_data"
+                self.b2_pending.add(day)
+        self.pending.clear()
+        self.late_pending.clear()
 
     def record(self, day: date, now_local: datetime, ok: bool) -> None:
         self.last_attempt[day] = now_local
@@ -156,6 +179,8 @@ class Plan:
         cutoff = now_local.date() - timedelta(days=3)
         self.last_attempt = {d: t for d, t in self.last_attempt.items() if d >= cutoff}
         self.finalized = {d for d in self.finalized if d >= cutoff}
+        self.late_pending = {d for d in self.late_pending if d >= cutoff}
+        self.b2_pending = {d for d in self.b2_pending if d >= cutoff}
 
     # B2, B3 ---------------------------------------------------------------------------------------------
     def backoff_s(self, failures: int) -> int:
@@ -167,19 +192,22 @@ class Plan:
         return not att.done and (now_local - att.last).total_seconds() >= self.backoff_s(att.failures)
 
     def b2_due(self, now_local: datetime) -> Optional[date]:
-        """Hôm qua, khi đã qua `b2_after`, B1 đã chốt hôm qua, chưa xong và hết thời gian chờ sau lần lỗi."""
+        """Hôm qua hoặc ngày được mở lại vì dữ liệu trễ (ngày sớm nhất trước), khi đã qua `b2_after`, B1 đã chốt
+        ngày đó, B2 chưa xong và hết thời gian chờ sau lần lỗi."""
         if self.b2_after is None or now_local.time() < self.b2_after:
             return None
-        day = now_local.date() - timedelta(days=1)
-        if day not in self.finalized or not self._ready(self.b2.get(day), now_local):
-            return None
-        return day
+        yesterday = now_local.date() - timedelta(days=1)
+        candidates = sorted(self.b2_pending | {yesterday})
+        return next((day for day in candidates
+                     if day in self.finalized and self._ready(self.b2.get(day), now_local)), None)
 
     def b2_record(self, day: date, now_local: datetime, ok: bool, status: str = "") -> None:
         att = self.b2.setdefault(day, Attempts())
         att.last, att.done = now_local, ok
         att.failures = 0 if ok else att.failures + 1
         att.status = status or ("ok" if ok else "failed")
+        if ok:
+            self.b2_pending.discard(day)
         cutoff = now_local.date() - timedelta(days=7)
         self.b2 = {d: a for d, a in self.b2.items() if d >= cutoff}
 
@@ -201,19 +229,43 @@ class Plan:
         att.failures = 0 if ok else att.failures + 1
         self.b3 = {w: self.b3[w] for w in sorted(self.b3)[-8:]}
 
+    def retention_due(self, now_local: datetime, after: Optional[dtime]) -> bool:
+        if after is None or now_local.time() < after or self.retention_day == now_local.date():
+            return False
+        last = self.retention.last
+        return (last is None or self.retention.done
+                or (now_local - last).total_seconds() >= self.backoff_s(self.retention.failures))
+
+    def retention_record(self, day: date, now_local: datetime, ok: bool) -> None:
+        self.retention.last = now_local
+        self.retention.done = ok
+        self.retention.failures = 0 if ok else self.retention.failures + 1
+        self.retention.status = "ok" if ok else "failed"
+        if ok:
+            self.retention_day = day
+
     # Trạng thái lưu ra file -----------------------------------------------------------------------------
     def to_state(self) -> dict:
         return {"finalized": sorted(d.isoformat() for d in self.finalized),
                 "pending": sorted(d.isoformat() for d in self.pending),
+                "late_pending": sorted(d.isoformat() for d in self.late_pending),
                 "b2": {d.isoformat(): a.to_json() for d, a in sorted(self.b2.items())},
-                "b3": {w: a.to_json() for w, a in sorted(self.b3.items())}}
+                "b2_pending": sorted(d.isoformat() for d in self.b2_pending),
+                "b3": {w: a.to_json() for w, a in sorted(self.b3.items())},
+                "retention": {**self.retention.to_json(),
+                              "last_success_day": self.retention_day.isoformat() if self.retention_day else None}}
 
     def load_state(self, state: Mapping) -> None:
         """Thay phần trạng thái lưu được bằng `state`; giữ `last_attempt` (chỉ trong RAM)."""
         self.finalized = {date.fromisoformat(d) for d in state.get("finalized", [])}
         self.pending = {date.fromisoformat(d) for d in state.get("pending", [])}
+        self.late_pending = {date.fromisoformat(d) for d in state.get("late_pending", [])}
         self.b2 = {date.fromisoformat(d): Attempts.from_json(a) for d, a in state.get("b2", {}).items()}
+        self.b2_pending = {date.fromisoformat(d) for d in state.get("b2_pending", [])}
         self.b3 = {w: Attempts.from_json(a) for w, a in state.get("b3", {}).items()}
+        self.retention = Attempts.from_json(state.get("retention", {}))
+        last_retention = state.get("retention", {}).get("last_success_day")
+        self.retention_day = date.fromisoformat(last_retention) if last_retention else None
 
 
 # --- Cấu hình, lệnh, chạy job -------------------------------------------------------------------------
@@ -234,6 +286,7 @@ class Settings:
     b2_after: Optional[dtime] = dtime(1, 0)
     b3_at: Optional[Tuple[int, dtime]] = (0, dtime(2, 0))
     b3_window_days: int = 14
+    retention_after: Optional[dtime] = dtime(3, 0)
     state_dir: pathlib.Path = pathlib.Path("/var/lib/batch")
     heartbeat: pathlib.Path = pathlib.Path("/tmp/batch-scheduler.heartbeat")
     env: Mapping[str, str] = field(default_factory=lambda: os.environ)
@@ -257,6 +310,7 @@ class Settings:
     @classmethod
     def from_env(cls, tz: ZoneInfo, env: Mapping[str, str] = os.environ) -> "Settings":
         b2_after = env.get("B2_RUN_AFTER", "01:00").strip()
+        retention_after = env.get("RETENTION_RUN_AFTER", "03:00").strip()
         return cls(tz=tz, interval_s=int(env.get("DAILY_STATS_INTERVAL_S", "900")),
                    finalize_after=dtime.fromisoformat(env.get("DAILY_STATS_FINALIZE_AFTER", "00:10")),
                    timeout_s=int(env.get("DAILY_STATS_TIMEOUT_S", "1200")),
@@ -270,6 +324,7 @@ class Settings:
                    b2_after=None if b2_after in ("", "off") else dtime.fromisoformat(b2_after),
                    b3_at=parse_weekly(env.get("B3_RUN_AT", "mon 02:00")),
                    b3_window_days=int(env.get("B3_WINDOW_DAYS", "14")),
+                   retention_after=None if retention_after in ("", "off") else dtime.fromisoformat(retention_after),
                    state_dir=pathlib.Path(env.get("BATCH_STATE_DIR", "/var/lib/batch")),
                    heartbeat=pathlib.Path(env.get("HEARTBEAT_FILE", "/tmp/batch-scheduler.heartbeat")), env=env)
 
@@ -305,6 +360,11 @@ def b2_command(day: date, env=os.environ) -> List[str]:
 def b3_command(last_day: date, window_days: int, result_file: pathlib.Path, env=os.environ) -> List[str]:
     return submit_command("train_soil_moisture.py", ["--to", last_day.isoformat(), "--days", str(window_days),
                                                      "--result-file", str(result_file)], env, B3_JAVA_OPTIONS)
+
+
+def retention_command(today_utc: date, result_file: pathlib.Path, env=os.environ) -> List[str]:
+    """Partition `date=` của bronze/silver là ngày UTC, nên mốc tính tuổi cũng là ngày UTC."""
+    return submit_command("retention.py", ["--today", today_utc.isoformat(), "--result-file", str(result_file)], env)
 
 
 def run_job(command: List[str], timeout_s: int, heartbeat: pathlib.Path,
@@ -352,11 +412,30 @@ class Runner:
                 waited += step
         result = {"ok": code in ok_codes, "returncode": code, "timed_out": code is None, "attempts": attempts,
                   "duration_s": round(time.monotonic() - started, 1)}
-        append_history(self.s.history_file, {"job": name, "by": self.by, **extra, **result,
-                                             "finished_at": datetime.now(self.s.tz).isoformat(timespec="seconds")})
+        entry = {"job": name, "by": self.by, **extra, **result,
+                 "finished_at": datetime.now(self.s.tz).isoformat(timespec="seconds")}
+        append_history(self.s.history_file, entry)
+        if not result["ok"]:
+            alert_job_failure(self.s, entry)
         (log.info if result["ok"] else log.error)("%s %s: %s sau %.0f s, %d lần chạy", name, extra or "",
                                                    "xong" if result["ok"] else "LỖI", result["duration_s"], attempts)
         return result
+
+
+def alert_job_failure(settings: Settings, entry: Mapping) -> bool:
+    url = settings.env.get("BATCH_ALERT_WEBHOOK_URL", "").strip()
+    if not url:
+        return False
+    payload = json.dumps({"event": "batch_job_failed", **entry}, default=str).encode("utf-8")
+    request = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            if not 200 <= response.status < 300:
+                raise IOError(f"HTTP {response.status}")
+        return True
+    except Exception as exc:
+        log.error("Không gửi được cảnh báo job batch: %s", exc)
+        return False
 
 
 def append_history(path: pathlib.Path, entry: Mapping) -> None:
@@ -400,17 +479,21 @@ def cycle(plan: Plan, s: Settings, runner: Runner, now_fn: Callable[[], datetime
     changed = read_result(b0_file).get("changed", []) if b0["ok"] else []
     status["b0"] = {**b0, "changed": changed}
 
-    if due:
+    today, utc_today = now.date(), now.astimezone(UTC).date()
+    touched = local_days_touching(changed, s.tz, today, s.lookback)
+    # Ngày UTC hiện tại đổi ở mọi lần B0 vì dữ liệu mới (của hôm nay); chỉ ngày UTC đã khép mới là dữ liệu trễ với B2.
+    late = local_days_touching([d for d in changed if date.fromisoformat(d) < utc_today], s.tz, today, s.lookback)
+    days = plan.b1_days(due, touched, late) if b0["ok"] else due
+    if days:
         b1_ok = False
         if b0["ok"]:
-            days = plan.b1_days(due, local_days_touching(changed, s.tz, now_fn().date(), s.lookback))
             b1 = runner.run("b1", b1_command(days, s.env), s.timeout_s, days=[d.isoformat() for d in days])
             b1_ok = bool(b1["ok"])
             plan.b1_done(b1_ok)
             status["b1"] = {**b1, "days": [d.isoformat() for d in days]}
         else:
             status["b1"] = {"ok": False, "skipped": "b0 lỗi"}
-        for day in due:
+        for day in days:
             plan.record(day, now_fn(), b1_ok)
 
     b2_day = plan.b2_due(now_fn())
@@ -439,8 +522,27 @@ def cycle(plan: Plan, s: Settings, runner: Runner, now_fn: Callable[[], datetime
         else:
             plan.b3_record(week, now_fn(), "failed")
             status["b3"] = {"ok": False, "week": week, "skipped": "b0 lỗi"}
+
+    now = now_fn()
+    if plan.retention_due(now, s.retention_after):
+        if b0["ok"]:
+            result_file = s.state_dir / "retention-result.json"
+            result_file.unlink(missing_ok=True)
+            retention = runner.run("retention", retention_command(now.astimezone(UTC).date(), result_file, s.env),
+                                   s.timeout_s)
+            plan.retention_record(now.date(), now_fn(), bool(retention["ok"]))
+            status["retention"] = retention
+        else:
+            plan.retention_record(now.date(), now_fn(), False)
+            status["retention"] = {"ok": False, "skipped": "b0 lỗi"}
     status["finished_at"] = now_fn().isoformat(timespec="seconds")
     return status
+
+
+def has_work(plan: Plan, s: Settings, now_local: datetime) -> bool:
+    """Có việc đến hạn thì mới lấy khóa và chạy một chu kỳ (B0 chạy đầu mỗi chu kỳ, nên theo nhịp B1)."""
+    return bool(plan.due(now_local) or plan.b2_due(now_local) or plan.b3_due(now_local)
+                or plan.retention_due(now_local, s.retention_after))
 
 
 def owner(job: str, **extra) -> Dict[str, object]:
@@ -452,15 +554,15 @@ def serve(s: Settings) -> int:
     plan = s.plan()
     now_fn = lambda: datetime.now(s.tz)  # noqa: E731
     log.info("B0 → B1 → B2 → B3: B1 hôm nay mỗi %d s, chốt hôm qua sau %s; B2 hôm qua sau %s (sau khi B1 chốt); B3 %s; "
-             "retry %d lần cách %d s, backoff tối đa %d s; khóa %s (%s)", s.interval_s, s.finalize_after,
-             s.b2_after or "tắt", s.env.get("B3_RUN_AT", "mon 02:00") if s.b3_at else "tắt", s.retries,
-             s.retry_delay_s, s.max_backoff_s, s.lock_file, s.tz.key)
+             "retention sau %s; retry %d lần cách %d s, backoff tối đa %d s; khóa %s (%s)", s.interval_s,
+             s.finalize_after, s.b2_after or "tắt", s.env.get("B3_RUN_AT", "mon 02:00") if s.b3_at else "tắt",
+             s.retention_after or "tắt", s.retries, s.retry_delay_s, s.max_backoff_s, s.lock_file, s.tz.key)
     waiting_for = None
     while True:
         s.heartbeat.touch()
         plan.load_state(read_json(s.state_file))
         now = now_fn()
-        if plan.due(now) or plan.b2_due(now) or plan.b3_due(now):
+        if has_work(plan, s, now):
             if not lock.acquire(owner("scheduler")):
                 holder = lock.holder()
                 if holder != waiting_for:
@@ -506,10 +608,13 @@ def run_locked(s: Settings, name: str, command: List[str], wait_s: int) -> int:
         started = time.monotonic()
         proc = subprocess.Popen(command, pass_fds=(lock.fd,))
         code = proc.wait()
-        append_history(s.history_file, {"job": name, "by": "manual", "command": " ".join(command)[:300],
-                                        "ok": code == 0, "returncode": code, "attempts": 1,
-                                        "duration_s": round(time.monotonic() - started, 1),
-                                        "finished_at": datetime.now(s.tz).isoformat(timespec="seconds")})
+        entry = {"job": name, "by": "manual", "command": " ".join(command)[:300],
+                 "ok": code == 0, "returncode": code, "attempts": 1,
+                 "duration_s": round(time.monotonic() - started, 1),
+                 "finished_at": datetime.now(s.tz).isoformat(timespec="seconds")}
+        append_history(s.history_file, entry)
+        if code != 0:
+            alert_job_failure(s, entry)
         return code
     finally:
         lock.release()

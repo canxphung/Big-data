@@ -29,6 +29,7 @@ help:
 	@echo "  make batch JOB=daily DATE=YYYY-MM-DD - Chạy lại B1 daily stats cho một ngày địa phương (cần stack pipeline)"
 	@echo "  make batch JOB=compact DATE=YYYY-MM-DD [FORCE=1] - Chạy lại B0 bronze → silver cho một ngày UTC"
 	@echo "  make batch JOB=anomaly DATE=YYYY-MM-DD - Chạy lại B2 feature/tương quan/bất thường + đánh giá cho một ngày địa phương"
+	@echo "  make batch JOB=retention - Xóa partition quá BRONZE_RETENTION_DAYS/SILVER_RETENTION_DAYS qua khóa batch"
 	@echo "  make rerun-day DATE=YYYY-MM-DD [FORCE=1 JOBS=b0,b1,b2] - Chạy lại một ngày địa phương theo DAG B0 → B1 → B2"
 	@echo "  make batch-status    - Khóa batch, trạng thái scheduler, chu kỳ cuối, lịch sử job"
 	@echo "                         (mọi job batch chạy tay đi qua khóa chung với scheduler, ADR-0013)"
@@ -91,10 +92,11 @@ SUBMIT = /opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g
 JOB ?= daily
 DATE ?= yesterday
 FORCE ?= 0
-BATCH_SCRIPT = $(if $(filter compact,$(JOB)),compact_and_clean.py,$(if $(filter anomaly,$(JOB)),correlation_anomaly.py,daily_stats.py))
+BATCH_SCRIPT = $(if $(filter compact,$(JOB)),compact_and_clean.py,$(if $(filter anomaly,$(JOB)),correlation_anomaly.py,$(if $(filter retention,$(JOB)),retention.py,daily_stats.py)))
 batch:
-	@case "$(JOB)" in daily|compact|anomaly) ;; *) echo "JOB: daily (B1), compact (B0) hoặc anomaly (B2)"; exit 2;; esac
-	$(BATCH_RUN) $(LOCKED) $(JOB) -- $(SUBMIT) /opt/app/batch/$(BATCH_SCRIPT) --date $(DATE) \
+	@case "$(JOB)" in daily|compact|anomaly|retention) ;; *) echo "JOB: daily (B1), compact (B0), anomaly (B2) hoặc retention"; exit 2;; esac
+	$(BATCH_RUN) $(LOCKED) $(JOB) -- $(SUBMIT) /opt/app/batch/$(BATCH_SCRIPT) \
+		$(if $(filter retention,$(JOB)),,--date $(DATE)) \
 		$(if $(filter 1,$(FORCE)),$(if $(filter compact,$(JOB)),--force))
 
 rerun-day:

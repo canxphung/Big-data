@@ -548,6 +548,10 @@ services:
       BATCH_RETRY_DELAY_S: ${BATCH_RETRY_DELAY_S:-60}
       BATCH_MAX_BACKOFF_S: ${BATCH_MAX_BACKOFF_S:-14400}
       BATCH_LOCK_WAIT_S: ${BATCH_LOCK_WAIT_S:-7200}
+      BATCH_ALERT_WEBHOOK_URL: ${BATCH_ALERT_WEBHOOK_URL:-}
+      BRONZE_RETENTION_DAYS: ${BRONZE_RETENTION_DAYS:-365}
+      SILVER_RETENTION_DAYS: ${SILVER_RETENTION_DAYS:-0}
+      RETENTION_RUN_AFTER: ${RETENTION_RUN_AFTER:-03:00}
       # Giới hạn malloc arena của glibc: JVM nhiều luồng giữ ít RAM ngoài heap hơn. Nạp backfill 14 ngày: bộ nhớ
       # ẩn danh đỉnh 1.808 → 1.622 MiB trong giới hạn 2 GB (ADR-0011).
       MALLOC_ARENA_MAX: "2"

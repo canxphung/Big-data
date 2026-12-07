@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
 from zoneinfo import ZoneInfo
@@ -209,6 +210,88 @@ class CycleTest(unittest.TestCase):
         history = [json.loads(line) for line in self.s.history_file.read_text().splitlines()]
         self.assertEqual([h["job"] for h in history], ["b0", "b1", "b2", "b0", "b1", "b3"])
 
+    def test_late_data_in_a_closed_utc_day_reruns_b1_then_b2(self):
+        plan = self.s.plan()
+        yesterday = date(2026, 12, 13)
+        plan.record(yesterday, at(14, 0, 15), True)
+        plan.record(date(2026, 12, 14), at(14, 1, 0), True)
+        plan.b2_record(yesterday, at(14, 1, 5), True)
+        # 01:10 giờ VN = 18:10Z ngày 13: ngày UTC 12 đã khép; nó chạm ngày địa phương 12 và 13.
+        jobs = FakeJobs(b0_changed=["2026-12-12"])
+        now = at(14, 1, 10)
+        self.assertEqual(plan.due(now), [])
+        status = sch.cycle(plan, self.s, self.runner(jobs), lambda: now)
+        self.assertEqual(status["b1"]["days"], ["2026-12-12", "2026-12-13"])
+        self.assertEqual(status["b2"]["day"], "2026-12-13")
+        self.assertEqual(jobs.scripts(), ["compact_and_clean.py", "daily_stats.py", "correlation_anomaly.py"])
+        self.assertTrue(plan.b2[yesterday].done)
+        self.assertEqual((plan.b2_pending, plan.late_pending), (set(), set()))
+        state = json.loads(json.dumps(plan.to_state()))
+        restored = self.s.plan()
+        restored.load_state(state)
+        self.assertIsNone(restored.b2_due(now + timedelta(minutes=5)))
+
+    def test_current_utc_day_changes_do_not_reopen_b2(self):
+        plan = self.s.plan()
+        yesterday = date(2026, 12, 13)
+        plan.record(yesterday, at(14, 0, 15), True)
+        plan.b2_record(yesterday, at(14, 1, 5), True)
+        # 01:20 giờ VN: ngày UTC 13 vẫn đang mở, đổi vì dữ liệu mới của hôm nay. B1 tính lại hôm qua, B2 không chạy lại.
+        jobs = FakeJobs(b0_changed=["2026-12-13"])
+        status = sch.cycle(plan, self.s, self.runner(jobs), lambda: at(14, 1, 20))
+        self.assertEqual(status["b1"]["days"], ["2026-12-13", "2026-12-14"])
+        self.assertNotIn("b2", status)
+        self.assertTrue(plan.b2[yesterday].done)
+
+    def test_late_b1_failure_keeps_b2_done_until_correction_succeeds(self):
+        plan = self.s.plan()
+        yesterday = date(2026, 12, 13)
+        plan.record(yesterday, at(14, 0, 15), True)
+        plan.b2_record(yesterday, at(14, 1, 5), True)
+        jobs = FakeJobs(codes={"daily_stats.py": [1]}, b0_changed=["2026-12-12"])
+        status = sch.cycle(plan, self.s, self.runner(jobs), lambda: at(14, 1, 10))
+        self.assertFalse(status["b1"]["ok"])
+        self.assertNotIn("b2", status)
+        self.assertTrue(plan.b2[yesterday].done)
+        # Chu kỳ sau B0 không thấy gì mới, nhưng hàng chờ vẫn nhớ dữ liệu trễ: B1 thành công thì B2 chạy lại.
+        plan.load_state(json.loads(json.dumps(plan.to_state())))
+        status = sch.cycle(plan, self.s, self.runner(FakeJobs()), lambda: at(14, 1, 30))
+        self.assertEqual(status["b1"]["days"], ["2026-12-12", "2026-12-13", "2026-12-14"])
+        self.assertEqual(status["b2"]["day"], "2026-12-13")
+
+    def test_one_night_runs_b2_for_yesterday_twice_at_most(self):
+        """Tick như `serve`: chu kỳ chỉ khi có việc. B0 luôn thấy ngày UTC hiện tại đổi (Q1 ghi mỗi phút), cộng ngày
+        UTC vừa khép ở lần B0 đầu tiên sau 00:00Z. B2 cho hôm qua: lúc 01:00 và một lần khi ngày UTC đó khép (07:00)."""
+        plan = self.s.plan()
+        plan.b3_at = None
+        self.s.retention_after = None
+        last_b0 = [None]
+        runs = []
+
+        def jobs(command, timeout_s, heartbeat, lock_fd):
+            script = next(pathlib.Path(c).name for c in command if c.endswith(".py"))
+            utc_now = now.astimezone(sch.UTC)
+            runs.append((script, now))
+            if script == "compact_and_clean.py":
+                changed = {utc_now.date()}
+                if last_b0[0] is not None and last_b0[0].date() < utc_now.date():
+                    changed.add(last_b0[0].date())
+                last_b0[0] = utc_now
+                out = pathlib.Path(command[command.index("--result-file") + 1])
+                out.write_text(json.dumps({"changed": sorted(d.isoformat() for d in changed)}))
+            return 0
+
+        runner = sch.Runner(self.s, None, "scheduler", jobs, sleep=lambda _: None)
+        now = at(13, 23, 0)
+        while now < at(14, 12, 0):
+            if sch.has_work(plan, self.s, now):
+                sch.cycle(plan, self.s, runner, lambda: now)
+            now += timedelta(seconds=sch.TICK_S)
+        b2_at = [t for script, t in runs if script == "correlation_anomaly.py" and t.date() == date(2026, 12, 14)]
+        self.assertEqual([t.strftime("%H:%M") for t in b2_at], ["01:00", "07:00"])
+        b0 = [t for script, t in runs if script == "compact_and_clean.py"]
+        self.assertLessEqual(len(b0), 13 * 4 + 2)               # B0 theo nhịp B1 (15 phút), không theo từng tick
+
     def test_b0_failure_stops_dependents_and_counts_as_attempt(self):
         plan = self.s.plan()
         plan.record(date(2026, 12, 13), at(14, 0, 15), True)
@@ -236,6 +319,35 @@ class CycleTest(unittest.TestCase):
         jobs = FakeJobs(codes={"daily_stats.py": [None]})
         r = self.runner(jobs).run("b1", sch.b1_command([date(2026, 12, 14)], self.s.env), 60)
         self.assertEqual((r["ok"], r["attempts"], r["timed_out"]), (False, 1, True))
+
+    def test_retention_runs_daily_under_the_same_lock(self):
+        plan = self.s.plan()
+        plan.b2_after = None
+        plan.b3_at = None
+        jobs = FakeJobs()
+        status = sch.cycle(plan, self.s, self.runner(jobs), lambda: at(14, 3, 5))
+        self.assertTrue(status["retention"]["ok"])
+        self.assertEqual(jobs.scripts(), ["compact_and_clean.py", "daily_stats.py", "retention.py"])
+        self.assertFalse(plan.retention_due(at(14, 3, 10), self.s.retention_after))
+        state = json.loads(json.dumps(plan.to_state()))
+        restored = self.s.plan()
+        restored.load_state(state)
+        self.assertFalse(restored.retention_due(at(14, 3, 10), self.s.retention_after))
+        self.assertTrue(restored.retention_due(at(15, 3, 0), self.s.retention_after))
+
+    def test_final_failure_sends_webhook_without_exposing_url(self):
+        self.s.env = {**self.s.env, "BATCH_ALERT_WEBHOOK_URL": "http://alerts.internal/hook"}
+        jobs = FakeJobs(codes={"daily_stats.py": [1]})
+        response = type("Response", (), {"status": 202, "__enter__": lambda self: self,
+                                        "__exit__": lambda self, *args: None})()
+        with patch("urllib.request.urlopen", return_value=response) as send:
+            result = self.runner(jobs).run("b1", sch.b1_command([date(2026, 12, 14)], self.s.env), 60)
+        self.assertFalse(result["ok"])
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "http://alerts.internal/hook")
+        body = json.loads(request.data)
+        self.assertEqual((body["event"], body["job"], body["returncode"]), ("batch_job_failed", "b1", 1))
+        self.assertNotIn("BATCH_ALERT_WEBHOOK_URL", request.data.decode())
 
     def test_b2_failure_is_retried_in_cycle_then_backs_off(self):
         plan = self.s.plan()
