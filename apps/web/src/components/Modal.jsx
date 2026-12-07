@@ -14,6 +14,12 @@ const Modal = ({ isOpen, onClose, title, children }) => {
   const titleId = useId();
   const dialogRef = useRef(null);
   const previousFocusRef = useRef(null);
+  // Trang gọi thường truyền onClose inline và giữ state form ở component cha: mỗi phím gõ tạo hàm mới. Đọc qua ref
+  // để effect chỉ chạy khi mở/đóng, không kéo focus về ô đầu tiên sau từng phím.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -33,7 +39,7 @@ const Modal = ({ isOpen, onClose, title, children }) => {
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose?.();
+        onCloseRef.current?.();
         return;
       }
       if (event.key !== "Tab") return;
@@ -63,7 +69,7 @@ const Modal = ({ isOpen, onClose, title, children }) => {
         previousFocusRef.current.focus();
       }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
