@@ -26,7 +26,8 @@ const SensorChart = ({
     }));
   }, [chartData]);
 
-  const unitSuffix = yAxisLabel === "Value" ? "" : ` ${yAxisLabel}`;
+  // yAxisLabel là tên đại lượng (vd. "Hệ số Tương quan"), không phải đơn vị: dùng làm tên series trong tooltip.
+  const seriesName = yAxisLabel === "Value" ? title || "Giá trị" : yAxisLabel;
 
   return (
     <div className="bg-white p-4 rounded-lg shadow h-72 md:h-80 flex flex-col">
@@ -62,8 +63,8 @@ const SensorChart = ({
             />
             <Tooltip
               formatter={(value) => [
-                value === null || value === undefined ? "—" : `${value}${unitSuffix}`,
-                title || "Giá trị",
+                value === null || value === undefined ? "—" : Number(value).toLocaleString("vi-VN", { maximumFractionDigits: 3 }),
+                seriesName,
               ]}
             />
             <Line
