@@ -1,0 +1,211 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      contracts: ${{ steps.filter.outputs.contracts }}
+      web: ${{ steps.filter.outputs.web }}
+      gateway: ${{ steps.filter.outputs.gateway }}
+      auth: ${{ steps.filter.outputs.auth }}
+      python: ${{ steps.filter.outputs.python }}
+      bigdata: ${{ steps.filter.outputs.bigdata }}
+      spark: ${{ steps.filter.outputs.spark }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            contracts:
+              - 'packages/contracts/**'
+              - 'tests/contracts/**'
+              - '.github/workflows/ci.yml'
+            web:
+              - 'apps/web/**'
+              - '.github/workflows/ci.yml'
+            gateway:
+              - 'services/api-gateway/**'
+              - '.github/workflows/ci.yml'
+            auth:
+              - 'services/auth/**'
+              - '.github/workflows/ci.yml'
+            python:
+              - 'services/core-operations/**'
+              - 'tests/unit/**'
+              - 'packages/contracts/**'
+              - '.github/workflows/ci.yml'
+            bigdata:
+              - 'bigdata/**'
+              - 'packages/contracts/**'
+              - '.github/workflows/ci.yml'
+            spark:
+              - 'bigdata/spark/**'
+              - 'bigdata/tests/test_spark*.py'
+              - 'infra/spark/**'
+              - 'packages/contracts/**'
+              - 'compose.yaml'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
+
+  contracts:
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python3 packages/contracts/build_catalog.py
+      - run: git diff --exit-code -- packages/contracts/sensor_catalog.json services/core-operations/config/sensor_catalog.py
+      - run: make test-contracts
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  gateway:
+    needs: changes
+    if: needs.changes.outputs.gateway == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/api-gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache-dependency-path: services/api-gateway/go.sum
+      - run: go test ./... -count=1
+      - run: go vet ./...
+
+  auth:
+    needs: changes
+    if: needs.changes.outputs.auth == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mongodb:
+        image: mongo:7.0.7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      MONGODB_URI: mongodb://127.0.0.1:27017/auth_ci_${{ github.run_id }}
+      JWT_SECRET: ci-only-not-a-deployment-secret-0123456789abcdef
+      API_GATEWAY_ENABLED: 'false'
+      SERVICE_REGISTRY_ENABLED: 'false'
+    defaults:
+      run:
+        working-directory: services/auth
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: services/auth/package-lock.json
+      - run: npm ci
+      - run: npm test -- --runInBand
+
+  python-unit:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: pip
+      - run: python3 -m pip install -r services/core-operations/requirements.txt
+      - run: make test-unit
+
+  bigdata-unit:
+    needs: changes
+    if: needs.changes.outputs.bigdata == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: pip
+      - run: python3 -m pip install -r bigdata/simulator/requirements.txt -r bigdata/ingestion/requirements.txt -r services/core-operations/requirements.txt
+      - run: make test-bigdata
+
+  spark-transform:
+    needs: changes
+    if: needs.changes.outputs.spark == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      JWT_SECRET: ci-only-not-a-deployment-secret-0123456789abcdef
+      MONGO_PASSWORD: ci-only-mongo-password
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test-spark
+
+  redis-integration:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7.2.4
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      REDIS_TEST_URL: redis://127.0.0.1:16379/15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: pip
+      - run: python3 -m pip install -r services/core-operations/requirements.txt
+      - run: make test-integration
