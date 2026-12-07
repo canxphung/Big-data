@@ -28,6 +28,12 @@ const Home = () => {
   const catalogSensors = Object.fromEntries((catalog?.sensors || []).map((item) => [item.sensor_type, item]));
   const overallStatus = getOverallStatus();
   const criticalAlerts = (alerts.data || []).filter((alert) => alert.severity === 'critical').length;
+  const alertNotifications = (alerts.data || []).map((alert) => ({
+    id: alert.alert_id,
+    title: `${formatRuleLabel(alert.rule || alert.alert_type)} · ${alert.zone_id || gh}`,
+    message: formatAlertMessage(alert, catalogSensors) || statusStyle(alert.severity).label,
+    time: alert.started_at ? new Date(alert.started_at).toLocaleString('vi-VN') : '',
+  }));
   const selectedLabel = selectedZone ? `${selectedZone.gh} / ${selectedZone.zone}` : 'Chưa chọn zone';
 
   const summary = error
@@ -47,7 +53,7 @@ const Home = () => {
     <div className="flex min-h-screen bg-gray-100">
       <Sidebar />
       <div className="flex flex-col flex-1 min-w-0 ml-0 md:ml-64">
-        <Header actions={<NotificationButton />} />
+        <Header actions={<NotificationButton items={alertNotifications} title="Cảnh báo đang mở" emptyText="Không có cảnh báo đang mở" />} />
         <main className="flex-grow p-4 sm:p-6">
           <PageHeader
             title="Tổng quan nhà kính"

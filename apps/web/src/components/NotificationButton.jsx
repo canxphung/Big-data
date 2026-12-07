@@ -2,25 +2,10 @@
 import { useState, useRef, useEffect } from "react";
 import { Bell, BellDot, X } from "lucide-react";
 
-const INITIAL_NOTIFICATIONS = [
-  {
-    id: 1,
-    title: "Hệ thống cập nhật",
-    message: "Phiên bản mới đã sẵn sàng",
-    time: "10 phút trước",
-    read: false,
-  },
-  {
-    id: 2,
-    title: "Cảnh báo độ ẩm",
-    message: "Kiểm tra các zone đang có cảnh báo trong bảng bên dưới",
-    time: "1 giờ trước",
-    read: true,
-  },
-];
-
-const NotificationButton = () => {
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+// items: [{ id, title, message, time }] do trang gọi truyền vào từ dữ liệu thật (cảnh báo đang mở).
+// Trạng thái đã đọc chỉ giữ trong phiên; id mới xuất hiện sau đó được tính là chưa đọc.
+const NotificationButton = ({ items = [], title = "Thông báo", emptyText = "Không có thông báo mới" }) => {
+  const [readIds, setReadIds] = useState(() => new Set());
   const [isOpen, setIsOpen] = useState(false);
   const popupRef = useRef(null);
   const buttonRef = useRef(null);
@@ -49,11 +34,12 @@ const NotificationButton = () => {
     };
   }, [isOpen]);
 
+  const notifications = items.map((item) => ({ ...item, read: readIds.has(item.id) }));
   const unreadCount = notifications.filter((n) => !n.read).length;
   const hasUnread = unreadCount > 0;
 
   const markAllAsRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    setReadIds(new Set(items.map((item) => item.id)));
   };
 
   return (
@@ -66,7 +52,7 @@ const NotificationButton = () => {
           className="fixed inset-x-4 top-16 z-40 overflow-hidden rounded-lg border border-border bg-surface text-ink shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
         >
           <div className="flex items-center justify-between border-b border-border bg-surface-subtle p-3">
-            <h3 className="font-semibold text-ink">Thông báo</h3>
+            <h3 className="font-semibold text-ink">{title}</h3>
             <button
               type="button"
               onClick={() => {
@@ -95,7 +81,7 @@ const NotificationButton = () => {
               ))
             ) : (
               <div className="p-4 text-center text-sm text-ink-subtle">
-                Không có thông báo mới
+                {emptyText}
               </div>
             )}
           </div>
