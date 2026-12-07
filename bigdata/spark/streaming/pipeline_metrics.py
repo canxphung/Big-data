@@ -161,11 +161,19 @@ class PipelineMetrics:
                 out[name] = "" if value is None else str(value)
         return out
 
-    def publish(self, client, queries) -> bool:
-        """Ghi snapshot của các query (StreamingQuery) vào Redis. Lỗi không ném ra ngoài."""
+    def publish(self, client, queries, queries_only: bool = False) -> bool:
+        """Ghi snapshot và giữ metrics của ứng dụng Spark kia khi hai driver dùng chung hash."""
         try:
             progresses = {query.name: query.recentProgress for query in queries}
-            client.hset(KEY, mapping=self.to_hash(self.snapshot(progresses)))
+            snapshot = self.snapshot(progresses)
+            existing = json.loads(client.hget(KEY, "queries") or "[]")
+            merged = {item["name"]: item for item in existing if item.get("name")}
+            merged.update({item["name"]: item for item in snapshot["queries"]})
+            snapshot["queries"] = sorted(merged.values(), key=lambda item: item["name"])
+            if queries_only:
+                client.hset(KEY, "queries", json.dumps(snapshot["queries"], separators=(",", ":")))
+            else:
+                client.hset(KEY, mapping=self.to_hash(snapshot))
             return True
         except Exception as exc:  # noqa: BLE001 - Redis/py4j tạm lỗi không được làm chết stream
             now = time.monotonic()

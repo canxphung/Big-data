@@ -456,6 +456,10 @@ services:
       Q1_TRIGGER_INTERVAL: ${Q1_TRIGGER_INTERVAL:-60 seconds}
       Q6_ENABLED: ${Q6_ENABLED:-true}
       Q6_TRIGGER_INTERVAL: ${Q6_TRIGGER_INTERVAL:-5 minutes}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      REDIS_PASSWORD: ""
     ports:
       - "127.0.0.1:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}:4040"
     healthcheck:

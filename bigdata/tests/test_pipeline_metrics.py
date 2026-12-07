@@ -105,15 +105,32 @@ class PipelineMetricsTest(unittest.TestCase):
         class Store:
             def __init__(self):
                 self.calls = []
+                self.fields = {}
 
-            def hset(self, key, mapping):
-                self.calls.append((key, mapping))
+            def hget(self, key, field):
+                return self.fields.get(field)
+
+            def hset(self, key, field=None, value=None, mapping=None):
+                values = mapping if mapping is not None else {field: value}
+                self.fields.update(values)
+                self.calls.append((key, values))
 
         with self.assertLogs("pipeline_metrics", "WARNING"):
             self.assertFalse(self.metrics.publish(Broken(), [Query()]))
         store = Store()
         self.assertTrue(self.metrics.publish(store, [Query()]))
         self.assertEqual(store.calls[0][0], KEY)
+
+        class BronzeQuery:
+            name = "q1_bronze"
+            recentProgress = [progress(self.clock.t - 5, 2, 100)]
+
+        self.assertTrue(self.metrics.publish(store, [BronzeQuery()], queries_only=True))
+        merged = json.loads(store.calls[-1][1]["queries"])
+        self.assertEqual({q["name"] for q in merged}, {"q1_bronze", "q5_serving"})
+        self.assertTrue(self.metrics.publish(store, [Query()]))
+        final = json.loads(store.calls[-1][1]["queries"])
+        self.assertEqual({q["name"] for q in final}, {"q1_bronze", "q5_serving"})
 
     def test_percentile(self):
         self.assertIsNone(percentile([], 0.95))

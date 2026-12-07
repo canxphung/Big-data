@@ -37,6 +37,7 @@ if __package__ in (None, ""):  # chạy bằng spark-submit đường dẫn file
 
 from common.catalog import catalog_path, load_catalog  # noqa: E402
 from common.lake import DEFAULT_LAKE_URI  # noqa: E402
+from streaming.pipeline_metrics import PipelineMetrics  # noqa: E402
 
 log = logging.getLogger("bronze_stream")
 
@@ -63,6 +64,10 @@ class BronzeConfig:
     command_topic: str = "iot.actuator.commands"
     result_topic: str = "iot.actuator.results"
     state_topic: str = "iot.actuator.state"
+    redis_host: str = "redis"
+    redis_port: int = 6379
+    redis_db: int = 0
+    redis_password: str = ""
 
     def lake_path(self, dataset: str) -> str:
         return f"{self.lake_uri.rstrip('/')}/{dataset}"
@@ -111,6 +116,10 @@ def config_from_env(catalog: dict, env: Mapping[str, str] = os.environ) -> Bronz
         command_topic=get("KAFKA_COMMAND_TOPIC", "iot.actuator.commands"),
         result_topic=get("KAFKA_RESULT_TOPIC", "iot.actuator.results"),
         state_topic=get("KAFKA_STATE_TOPIC", "iot.actuator.state"),
+        redis_host=get("REDIS_HOST", "redis"),
+        redis_port=int(get("REDIS_PORT", "6379")),
+        redis_db=int(get("REDIS_DB", "0")),
+        redis_password=env.get("REDIS_PASSWORD", ""),
     )
 
 
@@ -124,6 +133,7 @@ def build_spark(cfg: BronzeConfig):
              # Client HDFS tự chọn số bản sao khi tạo file (mặc định 3): một datanode thì phải là 1.
              .config("spark.hadoop.dfs.replication", str(cfg.replication))
              .config("spark.sql.parquet.compression.codec", "snappy")
+             .config("spark.scheduler.mode", "FAIR")
              .getOrCreate())
     spark.sparkContext.setLogLevel("WARN")
     return spark
@@ -206,6 +216,11 @@ def main() -> int:
     from common.transforms import catalog_frame
 
     catalog = catalog_frame(spark, catalog_doc).cache()
+    import redis
+
+    redis_client = redis.Redis(host=cfg.redis_host, port=cfg.redis_port, db=cfg.redis_db,
+                               password=cfg.redis_password or None, socket_timeout=10)
+    metrics = PipelineMetrics()
     queries = [start_q1(spark, cfg, catalog)]
     log.info("Q1 (%s, tối đa %d record/batch, trigger %s, failOnDataLoss=%s): Kafka %s '%s' → %s (checkpoint %s), "
              "catalog %s v%s, bản sao HDFS %d", cfg.starting_offsets, cfg.max_offsets_per_trigger, cfg.trigger_interval,
@@ -234,6 +249,7 @@ def main() -> int:
     while not spark.streams.awaitAnyTermination(10):
         if all(query.isActive for query in queries):
             heartbeat.touch()
+        metrics.publish(redis_client, queries, queries_only=True)
         for query in queries:
             progress = query.lastProgress
             if progress and progress.get("batchId") != last_batch.get(query.name) and progress.get("numInputRows"):

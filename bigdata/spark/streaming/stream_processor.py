@@ -143,6 +143,7 @@ def build_spark(cfg: Config):
              .config("spark.sql.session.timeZone", "UTC")
              .config("spark.sql.shuffle.partitions", str(cfg.shuffle_partitions))
              .config("spark.sql.streaming.stopGracefullyOnShutdown", "true")
+             .config("spark.scheduler.mode", "FAIR")
              .config("spark.cassandra.connection.host", cfg.cassandra_host)
              .config("spark.cassandra.connection.port", str(cfg.cassandra_port))
              .getOrCreate())
@@ -185,17 +186,21 @@ def quality_counts_with_samples(readings, sample_limit: int):
 def start_q5(spark, cfg: Config, catalog, writer: RedisLatestWriter, metrics: PipelineMetrics):
     def process(batch_df, batch_id: int) -> None:
         started = time.monotonic()
-        readings = parse_readings(batch_df, catalog, cfg.greenhouse_tz, cfg.max_future_s).persist()
+        spark.sparkContext.setLocalProperty("spark.scheduler.pool", "q5_serving")
         try:
-            total, invalid, samples = quality_counts_with_samples(readings, metrics.max_samples_per_batch)
-            latest = [row.asDict() for row in latest_per_key(readings).collect()]
+            readings = parse_readings(batch_df, catalog, cfg.greenhouse_tz, cfg.max_future_s).persist()
+            try:
+                total, invalid, samples = quality_counts_with_samples(readings, metrics.max_samples_per_batch)
+                latest = [row.asDict() for row in latest_per_key(readings).collect()]
+            finally:
+                readings.unpersist()
+            result = writer.write(latest)
+            metrics.record_q5_batch(time.time(), samples, total, sum(invalid.values()))
+            log.info("q5 batch %d: %d record (%d invalid %s), %d key, ghi %d, bỏ %d cũ hơn, %.0f ms",
+                     batch_id, total, sum(invalid.values()), invalid or "", len(latest),
+                     result.updated, result.stale, (time.monotonic() - started) * 1000)
         finally:
-            readings.unpersist()
-        result = writer.write(latest)
-        metrics.record_q5_batch(time.time(), samples, total, sum(invalid.values()))
-        log.info("q5 batch %d: %d record (%d invalid %s), %d key, ghi %d, bỏ %d cũ hơn, %.0f ms",
-                 batch_id, total, sum(invalid.values()), invalid or "", len(latest),
-                 result.updated, result.stale, (time.monotonic() - started) * 1000)
+            spark.sparkContext.setLocalProperty("spark.scheduler.pool", None)
 
     raw = kafka_stream(spark, cfg, cfg.starting_offsets, cfg.max_offsets_per_trigger, cfg.fail_on_data_loss)
     return (raw.writeStream.queryName("q5_serving")
