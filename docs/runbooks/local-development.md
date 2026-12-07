@@ -8,8 +8,8 @@ registries. Từ root repo:
 
 ```bash
 make bootstrap
-make config
-make up MODE=bigdata
+make doctor
+make up MODE=bigdata PIPELINE=1
 ```
 
 Bootstrap chỉ tạo env còn thiếu và không ghi đè giá trị đã có. Ngoại lệ là `JWT_SECRET`:
@@ -52,14 +52,20 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
   Thêm các biến trong `deploy/env/legacy.env.example` vào env root; credentials
   JSON phải có sẵn tại đường dẫn tuyệt đối. Chỉ mount file read-only, không copy
   vào image, không tự tạo thư mục nếu sai đường dẫn. Chưa nghiệm thu live cloud.
-- `make up MODE=bigdata AI=1`: bật thêm profile AI/PostgreSQL. AI còn cần kiểm
-  chứng dependency resolver/startup; kết quả smoke nền không bao gồm AI.
+- `make up MODE=bigdata PIPELINE=1 DEV_SMALL=1`: toàn app nhưng simulator chỉ 1 nhà kính × 1 zone;
+  các số đo của cấu hình này không thay cho full demo 3 × 4.
+- `SIM_GREENHOUSES= SIM_ZONES_PER_GREENHOUSE= SIM_TIME_SCALE= SIM_PROFILE=medium make up MODE=pipeline`:
+  10 × 8, tần suất ×5; `SIM_PROFILE=load` là 50 × 10, tần suất ×10. Ba biến để trống ở đầu lệnh là cần
+  thiết nếu `.env` cũ còn topology/tần suất riêng, vì giá trị riêng thắng preset. Chỉ bật medium/load
+  khi chạy benchmark riêng, không cùng batch.
+- `make up MODE=bigdata AI=1`: bật thêm profile AI/PostgreSQL. Resolver Python đã được kiểm
+  bằng build thật; kết quả smoke nền không bao gồm AI và chưa thay cho kiểm chứng API AI end-to-end.
 - `make up MODE=tools`: chỉ MongoDB/Redis, dùng `docker compose exec` để truy cập.
 - `make up MODE=pipeline`: chỉ pipeline Big Data (Mosquitto, Kafka KRaft, tạo topic,
-  bridge MQTT → Kafka, simulator, Spark Q5, Redis). `make up MODE=bigdata PIPELINE=1` bật cả pipeline
-  lẫn stack nền.
+  bridge MQTT ↔ Kafka, simulator, Spark Q1–Q6, HDFS/Cassandra/Redis và batch scheduler).
+  `make up MODE=bigdata PIPELINE=1` bật cả pipeline lẫn stack nền.
 
-## Pipeline Big Data (đang xây dựng, R1)
+## Pipeline Big Data local
 
 Hiện có: simulator → Mosquitto → bridge → Kafka `iot.sensor.raw` → Spark Q5 → Redis latest và
 Spark Q2 → Cassandra `iot.sensor_readings` (lịch sử 30 ngày), đọc qua `/api/bigdata/*` cho cả 12 zone;
@@ -85,6 +91,14 @@ Q1 (`spark_bronze`) → HDFS `/iot/bronze/sensor_readings`: mọi record của K
 | hdfs_init | chạy một lần rồi thoát 0 | Chờ safe mode tắt và datanode sống, tạo `/iot/{bronze,silver,gold,models,checkpoints,backfills}` thuộc `spark`, ghi thử một block; idempotent |
 | spark_bronze | UI host `localhost:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}` | Q1: Kafka từ earliest → Parquet partition `date`/`sensor_type`, trigger 60 s, checkpoint `/iot/checkpoints/q1_bronze`. Q6: ground truth → `/iot/bronze/ground_truth`, lệnh/kết quả/trạng thái bơm → `/iot/bronze/irrigation_events`, trigger 5 phút |
 | spark_batch | — | Lịch batch (ADR-0013): B0 bronze → silver rồi B1 daily stats, hôm nay mỗi 15 phút, chốt hôm qua sau 00:10; B2 cho hôm qua sau 01:00 khi B1 đã chốt → `/iot/gold/`; B3 mỗi thứ Hai 02:00. B0 lỗi thì job sau không chạy; thử lại rồi backoff. Volume `batch_state` giữ khóa dùng chung với job chạy tay, trạng thái, lịch sử. Ngày cũ: `make rerun-day DATE=YYYY-MM-DD` (B0 → B1 → B2), hoặc từng job `make batch JOB=compact\|daily\|anomaly DATE=...`; xem `make batch-status` |
+
+B0 chạy đầu mỗi chu kỳ: ngày đã qua có bản ghi trễ thì B1 tính lại; ngày B2 đã xong mà một ngày UTC đã
+khép chạm tới nó bị ghi lại thì B2 chạy lại một lần (ADR-0013, bổ sung). `BATCH_ALERT_WEBHOOK_URL` bật
+webhook khi job lỗi. Retention chạy hằng ngày dưới khóa batch: `BRONZE_RETENTION_DAYS=365`,
+`SILVER_RETENTION_DAYS=0` (giữ vĩnh viễn; khác 0 thì ≥ 30),
+`RETENTION_RUN_AFTER=03:00`; chạy tay bằng `make batch JOB=retention`. B3 mới học/đánh giá model,
+chưa có serving forecast. DLQ và `iot.irrigation.events` chưa có producer; xem đề xuất chờ A00 tại
+[forecast-dlq-irrigation-events](../agents/proposals/forecast-dlq-irrigation-events.md).
 
 ```bash
 make up MODE=pipeline
@@ -136,6 +150,32 @@ tạo lại mọi container dù không đổi gì (simulator restart sinh cảnh
 Không có bind mount source trên `/app` trong cấu hình chạy chính. Khi sửa code,
 chạy lại `make up` để build image. Chạy frontend bằng `npm run dev` khi cần HMR.
 
+### Đo tài nguyên một stack riêng
+
+Dùng Compose project riêng để không lẫn container và volume của stack chính. Dừng simulator cho pha idle,
+bật lại cho pha demo, và không khởi động `spark_batch` nếu chưa đo riêng batch. Script chỉ đọc metadata,
+`docker stats`, kích thước writable layer và dung lượng trống của host; không đọc environment hay secret.
+
+```bash
+python3 scripts/measure_resources.py --project resource-20261207-204125-dev-small \
+  --label idle-no-simulator --duration 60 --interval 5
+python3 scripts/measure_resources.py --project resource-20261207-204125-dev-small \
+  --label demo-1x1 --duration 60 --interval 5
+```
+
+Evidence `artifacts/resources/20261207-204125-dev-small/` (10 mẫu mỗi pha, toàn app + pipeline, cấu hình
+1×1, không chạy scheduler batch):
+
+| Pha | RAM đỉnh cộng các container | CPU trung bình | CPU đỉnh |
+| --- | ---: | ---: | ---: |
+| Idle, không simulator | 4.869.207.354 byte (≈4,54 GiB) | 64,929% (≈0,65 lõi) | 216,12% |
+| Demo 1×1, 60 giây | 5.379.488.475 byte (≈5,01 GiB) | 220,73% (≈2,21 lõi) | 470,36% |
+
+Sau demo, `hdfs dfs -du /iot` ghi 118.197 byte; các report còn lưu writable layer từng container và disk
+trống trên host. Memory limit trong Compose đã được áp dụng và stack không OOM trong hai cửa sổ đo này,
+nhưng chưa chốt budget vận hành dài hạn. Đây không phải số đo full demo 3×4, cũng không phải benchmark
+E1–E5; cần một lượt full riêng trước khi đóng A01-07/A07-06.
+
 Lệnh tương đương khi thiếu Make:
 
 ```bash
@@ -174,6 +214,18 @@ giữ container khi cần debug; script không thực hiện thao tác xóa volu
 
 Đây là smoke HTTP/runtime, chưa thay cho browser E2E, kiểm thử đồng thời,
 chịu lỗi Kafka/Spark hoặc nghiệm thu G1/G3. Chưa kiểm chứng bật bơm/ACK.
+
+Crash test downlink dùng project/volume riêng và kiểm tra ranh giới at-least-once sau PUBACK nhưng
+trước Kafka commit:
+
+```bash
+python3 scripts/fault_downlink.py
+# hoặc make fault-downlink khi image mqtt_bridge/simulator đã build từ đúng source
+```
+
+Report nằm ở `artifacts/fault/<run-id>/report.json`. Script giữ volume, dừng/xóa container và network;
+không chạy `down -v`. Nghiệm thu dựa trên hai lần nhận cùng command ID, kết quả thiết bị giống nhau và
+consumer group hết lag sau restart; không suy ra exactly-once transport.
 
 ## Dữ liệu và rollback
 

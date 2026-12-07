@@ -1,27 +1,99 @@
 # Hướng Dẫn Cài Đặt & Chạy Hệ Thống Web Quản Lý Nhà Kính
 
-## Chạy stack nền bằng Docker
+## Chạy bằng Docker
+
+Yêu cầu Docker Engine với Compose >= 2.24.4 và BuildKit. Từ root repo:
 
 ```bash
-make bootstrap
-make config
-make up MODE=bigdata
+make bootstrap               # chỉ tạo env còn thiếu, không in secret
+make doctor                  # runtime, env, cổng, disk và kết nối đang có
+make up MODE=bigdata PIPELINE=1
 ```
 
 Web: http://localhost:5173; gateway: http://localhost:8000; core: http://localhost:8001.
-Chế độ Big Data chạy web/gateway/auth/core/MongoDB/Redis, không cần Firebase,
-Adafruit hoặc AI. Pipeline MQTT/Kafka/Spark chưa được triển khai trong đợt này.
-Nếu cổng đã được dùng, đổi `WEB_PUBLISH_PORT`, `GATEWAY_PUBLISH_PORT`,
-`CORE_PUBLISH_PORT` trong `.env`; web Docker gọi API qua cùng origin.
+`MODE=bigdata` chạy web/gateway/auth/core/MongoDB/Redis, không cần Firebase, Adafruit hoặc AI.
+`PIPELINE=1` bật simulator → MQTT → Kafka → Spark → HDFS/Cassandra/Redis và batch scheduler.
+Nếu chỉ phát triển pipeline, dùng `make up MODE=pipeline`; nếu chỉ cần stack web/API, bỏ `PIPELINE=1`.
+Nếu cổng đã được dùng, đổi `WEB_PUBLISH_PORT`, `GATEWAY_PUBLISH_PORT`, `CORE_PUBLISH_PORT`
+trong `.env`; web Docker gọi API qua cùng origin.
 
 ```bash
-make smoke                   # Stack test riêng, đăng nhập/API và Redis recovery
+make smoke                   # project/volume test riêng: đăng nhập/API và Redis recovery
 make logs
-make down                    # Giữ toàn bộ volume
+make down                    # dừng container, giữ toàn bộ volume
 ```
 
-Lệnh tương đương khi thiếu Make và cấu hình legacy/AI được ghi ở
+### Pipeline, batch và backfill
+
+Trang `/bigdata` đọc dữ liệu thật qua API. Pipeline gồm Q1 bronze trên HDFS, Q2 raw trên
+Cassandra, Q3 aggregate một phút, Q4 alerts, Q5 latest trên Redis và Q6 archive ground truth/lịch
+sử tưới. `iot.sensor.deadletter` và `iot.irrigation.events` chưa có producer; forecast serving/API
+cũng chưa triển khai, nên hệ thống không trả dự báo giả. Đề xuất contract đang chờ A00 tại
+[forecast-dlq-irrigation-events](docs/agents/proposals/forecast-dlq-irrigation-events.md).
+
+```bash
+make batch-status
+make verify-bronze LAST=50000
+make verify-archive
+make rerun-day DATE=2026-12-05
+make batch JOB=daily DATE=2026-12-05
+make batch JOB=compact DATE=2026-12-05
+make batch JOB=anomaly DATE=2026-12-05
+
+# Backfill nhỏ trước; topic và lake path tách khỏi realtime:
+make backfill RUN_ID=bf-1d-small START=2026-11-16 DAYS=1 GREENHOUSES=1 ZONES=2
+make backfill-b2 RUN_ID=bf-1d-small
+make b3 RUN_ID=bf-1d-small
+
+# B3 trên lake realtime cần ít nhất 14 ngày có dữ liệu:
+make b3 TO=yesterday WINDOW=14
+```
+
+B0 → B1 → B2 chạy theo DAG; B3 học và đánh giá model 30 phút nhưng chưa phục vụ forecast.
+Mọi job batch chạy tay phải đi qua các lệnh `make` trên để dùng chung khóa với scheduler. Không
+gọi `spark-submit` trực tiếp và không sửa `state.json` ngoài `scheduler.py run -- ...`. Chỉ chạy
+một JVM batch (giới hạn 2 GB); không chạy benchmark cùng batch/backfill/B3.
+
+Mỗi chu kỳ B1 (15 phút), B0 tìm dữ liệu trễ: ngày đã qua có bản ghi trễ thì B1 tính lại; ngày B2 đã
+xong mà một ngày UTC **đã khép** chạm tới nó bị ghi lại thì B2 chạy lại ngày đó một lần (thường một
+lần mỗi sáng sau 07:00, khi ngày UTC chạm hôm qua khép lại). Lỗi job nằm trong log, `make batch-status`
+và `history.jsonl`; đặt `BATCH_ALERT_WEBHOOK_URL` nếu muốn webhook cảnh báo. Retention chạy sau
+`RETENTION_RUN_AFTER` (mặc định 03:00): bronze mặc định 365 ngày, silver `0` nghĩa là giữ vĩnh viễn
+theo contract; giá trị khác 0 phải ≥ 30 ngày. Chạy tay qua `make batch JOB=retention`; chỉnh
+`BRONZE_RETENTION_DAYS`/`SILVER_RETENTION_DAYS` có chủ đích vì thao tác xóa partition thật.
+
+### Backup Redis document store và crash test
+
+Cấu hình/lịch/lịch sử của core nằm trong cây `core:document_store:v1`. Backup dưới đây không
+`FLUSHDB` và không đụng các key cache/command khác:
+
+```bash
+mkdir -p artifacts/backups
+docker compose --profile bigdata exec data_processor \
+  python -m src.infrastructure.database.redis_document_store_backup backup /tmp/core-document.json
+docker compose cp data_processor:/tmp/core-document.json artifacts/backups/core-document.json
+
+# Restore mặc định từ chối nếu cây document hiện đang có dữ liệu:
+docker compose cp artifacts/backups/core-document.json data_processor:/tmp/core-document.json
+docker compose --profile bigdata exec data_processor \
+  python -m src.infrastructure.database.redis_document_store_backup restore /tmp/core-document.json
+```
+
+File backup chứa dữ liệu vận hành, có checksum và quyền 0600 khi tạo trực tiếp trên host; giữ ngoài
+Git. Chỉ dùng `--force` khi chủ đích thay toàn bộ cây document. Backup RDB/MongoDB và rollback xem
 [runbook local](docs/runbooks/local-development.md).
+
+Crash test downlink tạo Compose project và volume riêng, kill ngay sau MQTT PUBACK nhưng trước
+Kafka commit, rồi kiểm tra cùng command ID được gửi lại và thiết bị trả nguyên kết quả:
+
+```bash
+python3 scripts/fault_downlink.py    # build image hiện tại; thêm --no-build nếu image đúng source
+# Evidence: artifacts/fault/<run-id>/report.json; không xóa volume.
+```
+
+Lệnh tương đương khi thiếu Make, cấu hình legacy/AI và danh sách địa chỉ service được ghi ở
+[runbook local](docs/runbooks/local-development.md). Chi tiết transform và cấu hình Spark nằm ở
+[bigdata/spark/README.md](bigdata/spark/README.md).
 
 ## Giới thiệu
 
