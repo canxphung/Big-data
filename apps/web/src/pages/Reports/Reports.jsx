@@ -1,7 +1,11 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { AlertTriangle, FileText, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import PageHeader from '../../components/PageHeader';
 import Graph from '../../components/Graph';
+import Button from '../../components/ui/Button';
+import { Select } from '../../components/ui/Field';
+import { EmptyState, ErrorState, StaleBanner } from '../../components/ui/StateBlocks';
+import Tabs from '../../components/ui/Tabs';
 import DailyStatsPanel from '../Zones/DailyStatsPanel';
 import AlertsPanel from '../Zones/AlertsPanel';
 import { useSensorData, useSensorHistory } from '../../hooks/useSensorData';
@@ -50,102 +54,104 @@ const Reports = () => {
 
   return (
     <div className="space-y-6">
-          <PageHeader
-            title="Báo cáo dữ liệu"
-            icon={FileText}
-            iconClassName="text-indigo-500"
-            description="Dữ liệu tổng hợp, thống kê B1 và cảnh báo Q4; không có báo cáo mẫu."
-            meta={history.lastUpdated ? `Cập nhật gần nhất: ${history.lastUpdated.toLocaleString('vi-VN')}` : null}
-            actions={(
-              <>
-                <label htmlFor="reports-zone-select" className="text-sm text-gray-600">
-                  <span className="mb-1 block">Zone</span>
-                  <select
-                    id="reports-zone-select"
-                    className="min-w-44 rounded-lg border border-gray-300 bg-white px-3 py-2 focus:ring-2 focus:ring-indigo-500"
-                    value={selectedZone ? `${gh}/${zone}` : ''}
-                    onChange={(event) => {
-                      const [nextGh, nextZone] = event.target.value.split('/');
-                      selectZone(nextGh, nextZone);
-                    }}
-                    disabled={!greenhouses.length}
-                  >
-                    {!greenhouses.length && <option value="">Chưa có zone</option>}
-                    {greenhouses.map((greenhouse) => (
-                      <optgroup key={greenhouse.greenhouse_id} label={greenhouse.greenhouse_id}>
-                        {greenhouse.zones.map((item) => <option key={item.zone_id} value={`${greenhouse.greenhouse_id}/${item.zone_id}`}>{item.zone_id}</option>)}
-                      </optgroup>
+      <PageHeader
+        title="Báo cáo dữ liệu"
+        description="Biểu đồ 24 giờ tách riêng trục đo, thống kê ngày B1 và cảnh báo Q4; không có báo cáo mẫu."
+        meta={history.lastUpdated ? `Cập nhật gần nhất: ${history.lastUpdated.toLocaleString('vi-VN')}` : null}
+        actions={(
+          <>
+            <label htmlFor="reports-zone-select" className="text-xs font-semibold text-ink-muted">
+              <span className="mb-1 block">Zone</span>
+              <Select
+                id="reports-zone-select"
+                className="min-w-44"
+                value={selectedZone ? `${gh}/${zone}` : ''}
+                onChange={(event) => {
+                  const [nextGh, nextZone] = event.target.value.split('/');
+                  selectZone(nextGh, nextZone);
+                }}
+                disabled={!greenhouses.length}
+              >
+                {!greenhouses.length && <option value="">Chưa có zone</option>}
+                {greenhouses.map((greenhouse) => (
+                  <optgroup key={greenhouse.greenhouse_id} label={greenhouse.greenhouse_id}>
+                    {greenhouse.zones.map((item) => (
+                      <option key={item.zone_id} value={`${greenhouse.greenhouse_id}/${item.zone_id}`}>
+                        {greenhouse.greenhouse_id} / {item.zone_id}
+                      </option>
                     ))}
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => { history.refresh(); alerts.refresh(); }}
-                  disabled={history.loading}
-                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-700 disabled:opacity-60"
-                >
-                  <RefreshCw size={16} className={history.loading || refreshing ? 'animate-spin' : ''} aria-hidden="true" /> Làm mới
-                </button>
-              </>
-            )}
-          />
-
-          {(topologyError || history.error || history.stale) && (
-            <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              <AlertTriangle size={18} className="mt-0.5 shrink-0" />
-              <span>{history.stale ? 'Đang hiển thị dữ liệu lịch sử đã lưu từ lần tải trước. ' : ''}{history.error || topologyError}</span>
-            </div>
-          )}
-
-          <section className="rounded-xl border border-gray-200 bg-white p-4 sm:p-6" aria-labelledby="report-chart">
-            <h2 id="report-chart" className="text-xl font-semibold text-gray-700">Biểu đồ cảm biến 24 giờ qua</h2>
-            <p className="mb-4 text-xs text-gray-500">Mỗi điểm được ghép theo timestamp đầy đủ; giá trị thiếu được để trống.</p>
-            {topologyLoading || (history.loading && graphData.length === 0) ? (
-              <div className="flex h-[360px] items-center justify-center" aria-label="Đang tải biểu đồ">
-                <div className="h-10 w-10 animate-spin rounded-full border-b-2 border-t-2 border-indigo-500" />
-              </div>
-            ) : history.error && graphData.length === 0 ? (
-              <div className="flex h-[360px] flex-col items-center justify-center gap-3 text-red-600">
-                <AlertTriangle size={28} /><p>{history.error}</p>
-                <button type="button" onClick={history.refresh} className="rounded-lg border border-red-300 px-3 py-2 text-sm hover:bg-red-50">Thử lại</button>
-              </div>
-            ) : graphData.length ? (
-              <Graph data={graphData} title="" />
-            ) : (
-              <div className="flex h-[360px] items-center justify-center text-gray-500">Không có dữ liệu trong 24 giờ qua.</div>
-            )}
-            {history.lastUpdated && <p className="mt-2 text-xs text-gray-400">Bản đo mới nhất trong biểu đồ: {history.lastUpdated.toLocaleString('vi-VN')}</p>}
-          </section>
-
-          {selectedZone && (
-            <section aria-label="Thống kê theo ngày">
-              <div className="mb-3 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Cảm biến cho thống kê ngày">
-                {(catalog?.sensors || []).map((sensor) => (
-                  <button key={sensor.sensor_type} type="button" role="tab" aria-selected={sensorType === sensor.sensor_type}
-                    onClick={() => setSensorType(sensor.sensor_type)}
-                    className={`whitespace-nowrap rounded-lg border px-3 py-2 text-sm ${sensorType === sensor.sensor_type
-                      ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'}`}>
-                    {sensor.label}
-                  </button>
+                  </optgroup>
                 ))}
-              </div>
-              <DailyStatsPanel gh={gh} zone={zone} sensorType={sensorType} definition={definition} timeZone={timeZone} />
-            </section>
-          )}
+              </Select>
+            </label>
+            <Button
+              type="button"
+              onClick={() => { history.refresh(); alerts.refresh(); }}
+              disabled={history.loading}
+            >
+              <RefreshCw size={15} className={history.loading || refreshing ? 'animate-spin' : ''} aria-hidden="true" />
+              <span>Làm mới</span>
+            </Button>
+          </>
+        )}
+      />
 
-          {gh && (
-            <section aria-label="Cảnh báo hệ thống">
-              <AlertsPanel activeAlerts={alerts.data} activeError={alerts.error} greenhouseIds={[gh]}
-                sensors={sensors} timeZone={timeZone} onSelectZone={selectZone} />
-            </section>
-          )}
+      {history.stale && <StaleBanner message="Đang hiển thị dữ liệu lịch sử đã lưu từ lần tải trước." />}
+      {(topologyError || history.error) && (
+        <ErrorState message={history.error || topologyError} onRetry={() => { history.refresh(); }} />
+      )}
 
-          {!topologyLoading && !greenhouses.length && !topologyError && (
-            <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-gray-500">Chưa có zone hoặc dữ liệu để tạo báo cáo.</div>
-          )}
-          {alerts.error && alerts.data?.length > 0 && (
-            <p className="text-sm text-amber-700">Lần cập nhật cảnh báo gần nhất lỗi: {errorMessage(alerts.error)}</p>
-          )}
+      <section className="rounded-xl border border-border bg-surface p-4 sm:p-6" aria-labelledby="report-chart">
+        <h2 id="report-chart" className="text-lg font-bold text-ink">Biểu đồ cảm biến 24 giờ qua</h2>
+        <p className="mb-4 text-xs text-ink-subtle">
+          Mỗi đại lượng một trục Y riêng theo cùng trục thời gian; giá trị thiếu được để trống.
+        </p>
+        {topologyLoading || (history.loading && graphData.length === 0) ? (
+          <div className="flex h-72 items-center justify-center" aria-label="Đang tải biểu đồ">
+            <div className="h-9 w-9 animate-spin rounded-full border-2 border-border border-t-brand-700" />
+          </div>
+        ) : history.error && graphData.length === 0 ? (
+          <ErrorState message={history.error} onRetry={history.refresh} />
+        ) : graphData.length ? (
+          <Graph data={graphData} />
+        ) : (
+          <EmptyState title="Không có dữ liệu trong 24 giờ qua" />
+        )}
+        {history.lastUpdated && (
+          <p className="mt-3 text-xs text-ink-subtle">
+            Bản đo mới nhất trong biểu đồ: {history.lastUpdated.toLocaleString('vi-VN')}
+          </p>
+        )}
+      </section>
+
+      {selectedZone && (
+        <section className="space-y-3" aria-label="Thống kê theo ngày">
+          <Tabs
+            ariaLabel="Cảm biến cho thống kê ngày"
+            value={sensorType}
+            onChange={setSensorType}
+            tabs={(catalog?.sensors || []).map((sensor) => ({
+              value: sensor.sensor_type,
+              label: sensor.label,
+            }))}
+          />
+          <DailyStatsPanel gh={gh} zone={zone} sensorType={sensorType} definition={definition} timeZone={timeZone} />
+        </section>
+      )}
+
+      {gh && (
+        <section aria-label="Cảnh báo hệ thống">
+          <AlertsPanel activeAlerts={alerts.data} activeError={alerts.error} greenhouseIds={[gh]}
+            sensors={sensors} timeZone={timeZone} onSelectZone={selectZone} />
+        </section>
+      )}
+
+      {!topologyLoading && !greenhouses.length && !topologyError && (
+        <EmptyState title="Chưa có zone hoặc dữ liệu để tạo báo cáo" />
+      )}
+      {alerts.error && alerts.data?.length > 0 && (
+        <p className="text-sm text-status-warning-text">Lần cập nhật cảnh báo gần nhất lỗi: {errorMessage(alerts.error)}</p>
+      )}
     </div>
   );
 };

@@ -101,7 +101,7 @@ const CreateUserModal = ({ isOpen, onClose, onCreateUser, isLoading, allRolesFro
         {error && <p className="text-red-500 text-xs">{error}</p>}
         <div className="flex justify-end space-x-3 pt-2">
           <button type="button" onClick={handleClose} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300">Hủy</button>
-          <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-60" disabled={isLoading}>
+          <button type="submit" className="px-4 py-2 bg-brand-700 text-white font-semibold rounded-lg hover:bg-brand-800 disabled:opacity-60" disabled={isLoading}>
             {isLoading ? "Đang tạo..." : "Tạo người dùng"}
           </button>
         </div>
@@ -246,7 +246,7 @@ const Admin = () => {
                 <button
                   type="button"
                   onClick={() => setIsCreateUserModalOpen(true)}
-                  className="bg-brand-600 hover:bg-brand-700 text-white font-semibold py-2 px-4 rounded-lg transition duration-200 inline-flex items-center text-sm shadow-sm"
+                  className="bg-brand-700 hover:bg-brand-800 text-white font-semibold py-2 px-4 rounded-lg transition duration-200 inline-flex items-center text-sm"
                 >
                   <PlusCircle className="h-5 w-5 mr-2" aria-hidden="true" />Thêm người dùng
                 </button>

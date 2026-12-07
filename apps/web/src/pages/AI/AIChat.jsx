@@ -119,11 +119,11 @@ const AIChat = () => {
               {chatHistory.map((msg, index) => (
                 <div key={index} className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}>
                   <div className={`flex items-start max-w-[80%] sm:max-w-[70%] ${msg.sender === 'user' ? 'flex-row-reverse' : ''}`}>
-                     {msg.sender === 'ai' && <div className="w-8 h-8 p-1.5 rounded-full bg-blue-500 text-white mr-2 mt-1 flex-shrink-0 flex items-center justify-center shadow"><Bot size={18}/></div>}
-                     {msg.sender === 'user' && <div className="w-8 h-8 p-1.5 rounded-full bg-green-500 text-white ml-2 mt-1 flex-shrink-0 flex items-center justify-center shadow"><User2 size={18}/></div>}
-                    <div className={`px-3.5 py-2.5 rounded-2xl shadow-sm ${
-                      msg.sender === 'user' ? 'bg-blue-500 text-white rounded-br-none' 
-                                           : (msg.isError ? 'bg-red-100 text-red-700 rounded-bl-none border border-red-200' : 'bg-gray-100 text-gray-800 rounded-bl-none border border-gray-200')
+                     {msg.sender === 'ai' && <div className="w-8 h-8 p-1.5 rounded-full bg-accent-700 text-white mr-2 mt-1 shrink-0 flex items-center justify-center"><Bot size={18} aria-hidden="true"/></div>}
+                     {msg.sender === 'user' && <div className="w-8 h-8 p-1.5 rounded-full bg-brand-700 text-white ml-2 mt-1 shrink-0 flex items-center justify-center"><User2 size={18} aria-hidden="true"/></div>}
+                    <div className={`px-3.5 py-2.5 rounded-xl border ${
+                      msg.sender === 'user' ? 'bg-brand-700 text-white border-brand-700 rounded-br-none'
+                                           : (msg.isError ? 'bg-status-critical-bg text-status-critical-text rounded-bl-none border-status-critical-border' : 'bg-surface-muted text-ink rounded-bl-none border-border')
                     }`}>
                       <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                       {msg.sender === 'ai' && msg.actions_by_ai && msg.actions_by_ai.length > 0 && (
@@ -135,7 +135,7 @@ const AIChat = () => {
                         </div>
                       )}
                        {msg.sender === 'ai' && msg.intent && msg.intent !== 'unknown' && msg.intent !== 'fallback_error' && !msg.isError && (
-                            <p className="text-xs text-blue-500 italic mt-1.5 opacity-80">Intent: {msg.intent}</p>
+                            <p className="text-xs text-accent-700 italic mt-1.5">Intent: {msg.intent}</p>
                        )}
                     </div>
                   </div>
@@ -147,7 +147,7 @@ const AIChat = () => {
               {isLoading && (
                 <div className="flex items-start justify-start">
                    <div className="flex items-center px-3 py-2 rounded-lg bg-gray-100 text-gray-700 border border-gray-200 animate-pulse">
-                     <Bot className="w-5 h-5 mr-2 text-blue-500" />
+                     <Bot className="w-5 h-5 mr-2 text-brand-700" aria-hidden="true" />
                      <p className="text-sm">AI đang nghĩ...</p>
                    </div>
                 </div>
@@ -177,13 +177,13 @@ const AIChat = () => {
                 onChange={(e) => setMessage(e.target.value)}
                 aria-label="Nhập tin nhắn cho trợ lý AI"
                 placeholder="Hỏi AI hoặc ra lệnh..."
-                className="flex-grow min-w-0 p-2.5 sm:p-3 border border-border-strong rounded-xl focus:ring-2 focus:ring-brand-500 text-sm"
+                className="flex-grow min-w-0 p-2.5 sm:p-3 border border-border-control rounded-lg text-sm"
                 disabled={isLoading}
               />
               <button
                 type="submit"
                 aria-label="Gửi tin nhắn"
-                className="bg-brand-600 hover:bg-brand-700 text-white p-2.5 sm:p-3 rounded-xl flex items-center justify-center transition-colors disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+                className="bg-brand-700 hover:bg-brand-800 text-white p-2.5 sm:p-3 rounded-lg flex items-center justify-center transition-colors disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
                 disabled={isLoading || !message.trim()}
               >
                 <Send className="w-5 h-5" aria-hidden="true" />

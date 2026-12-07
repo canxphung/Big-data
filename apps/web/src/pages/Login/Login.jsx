@@ -1,183 +1,124 @@
-// Login.jsx
-import React, { useState, useEffect } from "react";
-import { useNavigate, useParams, Link, useLocation } from "react-router-dom";
+// src/pages/Login/Login.jsx
+import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
-import BrandLogo from "../../components/ui/BrandLogo";
-import { useAuth } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
+import BrandLogo from "../../components/ui/BrandLogo";
+import Button from "../../components/ui/Button";
+import { Field, Input } from "../../components/ui/Field";
+import { ErrorState } from "../../components/ui/StateBlocks";
+import { useAuth } from "../../contexts/authContextStore";
 
 const Login = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [notification, setNotification] = useState({ show: false, message: "", type: "success" });
+  const [notification, setNotification] = useState({ show: false, message: "", type: "error" });
 
   const { login, authError, setAuthError } = useAuth();
 
-  const { userType } = useParams(); // 'customer' hoặc 'admin'
-  const location = useLocation();
-  // logType from state is fine if navigating internally with state.
-  // userType from params is fallback or direct URL access.
-  const logType = location.state?.logType || userType || "customer"; // Default to customer if no type
-  
-  const navigate = useNavigate();
-
   useEffect(() => {
-    setAuthError(""); 
+    setAuthError("");
   }, [setAuthError]);
 
   useEffect(() => {
     if (authError) {
-      // Notification is now managed locally within the component for display
-      setNotification({ 
-          show: true, 
-          message: authError, 
-          type: "error", 
-          onClose: () => setNotification(prev => ({...prev, show: false})) 
+      setNotification({
+        show: true,
+        message: authError,
+        type: "error",
+        onClose: () => setNotification((prev) => ({ ...prev, show: false })),
       });
     }
   }, [authError]);
 
-  useEffect(() => {
-    if (!userType && !location.state?.logType) { 
-      navigate("/login-as"); 
-    }
-  }, [userType, location.state?.logType, navigate]);
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsLoading(true);
-    setAuthError(""); 
-
-    // login function in AuthContext now returns {success, message}
-    const result = await login(email, password, logType); 
-    
-    setIsLoading(false); // Set loading false regardless of outcome AFTER await
-    
-    if (!result.success) {
-      // Error already set in AuthContext's authError, which triggers the useEffect above
-      // No need to call setNotification here if useEffect [authError] handles it.
-      // If you want immediate feedback before authError state update trickles down:
-      // setNotification({ show: true, message: result.message || "Đăng nhập thất bại.", type: "error", onClose: () => setNotification(prev => ({...prev, show: false})) });
-    }
-    // Navigation is handled by AuthContext after successful login
+    setAuthError("");
+    await login(email, password);
+    setIsLoading(false);
   };
 
   return (
-    <div className="flex min-h-screen w-full overflow-hidden">
-      <div className="hidden md:flex w-2/5 bg-surface flex-col justify-center px-16 items-center">
-        <div className="flex flex-col gap-2 justify-center items-center">
-          <BrandLogo size={64} />
-          <div className="text-3xl font-bold flex items-center gap-1">
-            <span className="text-brand-700">Smart</span>
-            <span className="text-accent-700">Water</span>
-          </div>
-        </div>
-        <div className="mt-20 flex flex-col items-center justify-between">
-          <h1 className="text-5xl font-bold text-brand-700 leading-tight">
-            Chào Mừng!
-          </h1>
-          <p className="mt-6 text-lg text-ink-muted max-w-md">
-            Đăng nhập để truy cập tài khoản của bạn và khám phá các tính năng
-            mới nhất của chúng tôi.
+    <div className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 py-8 text-ink">
+      <div className="w-full max-w-md rounded-xl border border-border bg-surface p-6 sm:p-8 shadow-sm">
+        <div className="mb-6 flex flex-col items-center text-center">
+          <BrandLogo size={36} withWordmark className="text-xl text-ink" />
+          <h1 className="mt-4 text-2xl font-bold text-ink">Đăng nhập</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Truy cập bảng điều khiển giám sát và vận hành tưới nhà kính.
           </p>
         </div>
-      </div>
 
-      <div className="flex-1 bg-gradient-to-br from-brand-700 to-brand-accent flex items-center justify-center py-8">
-        <div className="bg-surface rounded-2xl shadow-2xl px-6 sm:px-8 md:px-14 py-10 w-[90%] max-w-md border border-border">
-          <div className="mb-6 text-center">
-            <h2 className="text-3xl sm:text-4xl font-bold text-brand-700">Đăng nhập</h2>
-            <p className="text-lg text-ink-muted mt-2">
-              {logType === "admin" ? "Quản trị viên" : "Khách hàng"}
-            </p>
+        {authError && (
+          <div className="mb-4">
+            <ErrorState message={authError} />
           </div>
+        )}
 
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
-              <label htmlFor="email" className="text-sm text-gray-600">Email</label>
-              <input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Nhập email của bạn"
-                className="w-full mt-1 px-4 py-3 rounded-md bg-surface-muted border-b-2 border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500 transition"
-                required
-                autoComplete="email"
-              />
-            </div>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Field id="email" label="Email" required>
+            <Input
+              id="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="ten@congty.vn"
+              required
+              autoComplete="email"
+            />
+          </Field>
 
+          <Field id="password" label="Mật khẩu" required>
             <div className="relative">
-              <label htmlFor="password" className="text-sm text-gray-600">Mật khẩu</label>
-              <input
+              <Input
                 id="password"
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Nhập mật khẩu của bạn"
-                className="w-full mt-1 px-4 py-3 rounded-md bg-surface-muted border-b-2 border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500 transition"
+                placeholder="Nhập mật khẩu"
+                className="pr-10"
                 required
                 autoComplete="current-password"
               />
               <button
                 type="button"
-                className="absolute right-3 top-9 cursor-pointer rounded p-1 text-ink-subtle hover:text-ink"
-                onClick={() => setShowPassword(!showPassword)}
+                className="absolute inset-y-0 right-0 flex items-center px-3 text-ink-subtle hover:text-ink"
+                onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
               >
-                {showPassword ? (
-                  <Eye size={22} />
-                ) : (
-                  <EyeOff size={22} />
-                )}
+                {showPassword ? <Eye size={18} aria-hidden="true" /> : <EyeOff size={18} aria-hidden="true" />}
               </button>
             </div>
+          </Field>
 
-            <button
-              type="submit"
-              className={`w-full py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-full font-semibold text-lg shadow-lg 
-                         transition-all duration-300 flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2
-                         ${isLoading ? "opacity-70 cursor-not-allowed" : ""}`}
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <>
-                  <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-r-2 border-white mr-2"></div>
-                  Đang đăng nhập...
-                </>
-              ) : (
-                "Đăng nhập"
-              )}
-            </button>
-          </form>
+          <Button type="submit" size="lg" className="w-full" disabled={isLoading}>
+            {isLoading ? (
+              <>
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" aria-hidden="true" />
+                <span>Đang đăng nhập...</span>
+              </>
+            ) : (
+              "Đăng nhập"
+            )}
+          </Button>
+        </form>
 
-          <div className="mt-8 text-center text-sm text-ink-muted">
-            <span className="mr-1">Chưa có tài khoản?</span>
-            <Link
-              to="/register"
-              className="text-brand-700 hover:underline font-medium"
-            >
-              Yêu cầu đăng ký tài khoản!
-            </Link>
-          </div>
-
-          <div className="mt-4 text-center">
-            <Link
-              to="/login-as"
-              className="text-brand-600 hover:underline text-sm"
-            >
-              Quay lại trang chọn vai trò
-            </Link>
-          </div>
-        </div>
+        <p className="mt-6 text-center text-sm text-ink-muted">
+          Chưa có tài khoản?{" "}
+          <Link to="/register" className="font-semibold text-accent-700 hover:underline">
+            Đăng ký tài khoản
+          </Link>
+        </p>
       </div>
-      {notification.show && notification.onClose && ( // Ensure onClose is passed to toast
+
+      {notification.show && notification.onClose && (
         <NotificationToast
           message={notification.message}
           type={notification.type}
-          onClose={notification.onClose} 
+          onClose={notification.onClose}
         />
       )}
     </div>

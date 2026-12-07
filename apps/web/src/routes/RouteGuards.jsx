@@ -18,7 +18,7 @@ export const ProtectedRoute = () => {
   }
 
   if (!currentUser) {
-    return <Navigate to="/login-as" replace />;
+    return <Navigate to="/login" replace />;
   }
 
   return <Outlet />;
@@ -40,7 +40,7 @@ export const AdminOnlyRoute = () => {
   }
 
   if (!currentUser) {
-    return <Navigate to="/login-as" replace />;
+    return <Navigate to="/login" replace />;
   }
 
   if (!isAdmin()) {

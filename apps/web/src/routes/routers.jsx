@@ -7,7 +7,6 @@ import Login from "../pages/Login/Login";
 import SignUp from "../pages/SignUp/SignUp";
 import Unauthorized from "../pages/Authentication/Unauthorized";
 import NotFound from "../pages/Authentication/NotFound";
-import LandingPage from "../pages/LandingPage/LandingPage";
 import { AdminOnlyRoute, AuthLayout, ProtectedRoute } from "./RouteGuards";
 
 const About = lazy(() => import("../pages/FAQ/About"));
@@ -30,12 +29,16 @@ export const router = createBrowserRouter([
     children: [
       // Public routes
       {
+        path: "/login",
+        element: <Login />,
+      },
+      {
         path: "/login-as",
-        element: <LandingPage />,
+        element: <Navigate to="/login" replace />,
       },
       {
         path: "/login/:userType",
-        element: <Login />,
+        element: <Navigate to="/login" replace />,
       },
       {
         path: "/register",
@@ -120,12 +123,6 @@ export const router = createBrowserRouter([
             ],
           },
         ],
-      },
-
-      // Fallback for /login to redirect to /login-as (unified to /login in Stage 3)
-      {
-        path: "/login",
-        element: <Navigate to="/login-as" replace />,
       },
 
       // Not Found Route - must be last

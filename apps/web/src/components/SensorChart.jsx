@@ -30,13 +30,13 @@ const SensorChart = ({
   const seriesName = yAxisLabel === "Value" ? title || "Giá trị" : yAxisLabel;
 
   return (
-    <div className="bg-white p-4 rounded-lg shadow h-72 md:h-80 flex flex-col">
+    <div className="flex h-72 flex-col rounded-xl border border-border bg-surface p-4 md:h-80">
       {title && (
-        <h3 className="text-base font-semibold text-center text-ink mb-3">
+        <h3 className="mb-3 text-center text-base font-semibold text-ink">
           {title}
         </h3>
       )}
-      <div className="flex-1 min-h-0">
+      <div className="min-h-0 flex-1">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 8, right: 16, bottom: 20, left: 8 }}>
             <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} vertical={false} />
@@ -62,6 +62,7 @@ const SensorChart = ({
               }}
             />
             <Tooltip
+              cursor={{ stroke: CHART_UI.cursor, strokeDasharray: "3 3" }}
               formatter={(value) => [
                 value === null || value === undefined ? "—" : Number(value).toLocaleString("vi-VN", { maximumFractionDigits: 3 }),
                 seriesName,
@@ -73,8 +74,8 @@ const SensorChart = ({
               name={title}
               stroke={lineColor}
               strokeWidth={2}
-              dot={{ r: 3, fill: lineColor }}
-              activeDot={{ r: 5 }}
+              dot={{ r: 4, fill: lineColor }}
+              activeDot={{ r: 6 }}
             />
           </LineChart>
         </ResponsiveContainer>

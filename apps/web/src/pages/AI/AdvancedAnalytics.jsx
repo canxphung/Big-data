@@ -87,7 +87,7 @@ const AdvancedAnalytics = () => {
                     type="button"
                     role="tab"
                     aria-selected={selectedAnalysisType === 'prediction'}
-                    className={`px-3 sm:px-4 py-2.5 font-medium text-sm sm:text-base border-b-2 transition-colors flex items-center whitespace-nowrap ${selectedAnalysisType === 'prediction' ? 'text-brand-700 border-brand-600' : 'text-ink-subtle hover:text-ink border-transparent hover:border-border-strong'}`}
+                    className={`px-3 sm:px-4 py-2.5 font-semibold text-sm sm:text-base border-b-2 transition-colors flex items-center whitespace-nowrap ${selectedAnalysisType === 'prediction' ? 'text-brand-700 border-brand-700' : 'text-ink-subtle hover:text-ink border-transparent hover:border-border-strong'}`}
                     onClick={() => setSelectedAnalysisType('prediction')} >
                     <TrendingUp className="inline-block w-4 h-4 sm:w-5 sm:h-5 mr-2" aria-hidden="true" /> Dự đoán
                     </button>
@@ -95,7 +95,7 @@ const AdvancedAnalytics = () => {
                     type="button"
                     role="tab"
                     aria-selected={selectedAnalysisType === 'correlation'}
-                    className={`px-3 sm:px-4 py-2.5 font-medium text-sm sm:text-base border-b-2 transition-colors flex items-center whitespace-nowrap ${selectedAnalysisType === 'correlation' ? 'text-brand-700 border-brand-600' : 'text-ink-subtle hover:text-ink border-transparent hover:border-border-strong'}`}
+                    className={`px-3 sm:px-4 py-2.5 font-semibold text-sm sm:text-base border-b-2 transition-colors flex items-center whitespace-nowrap ${selectedAnalysisType === 'correlation' ? 'text-brand-700 border-brand-700' : 'text-ink-subtle hover:text-ink border-transparent hover:border-border-strong'}`}
                     onClick={() => setSelectedAnalysisType('correlation')} >
                     <BarChart3 className="inline-block w-4 h-4 sm:w-5 sm:h-5 mr-2" aria-hidden="true" /> Tương quan
                     </button>
@@ -103,11 +103,11 @@ const AdvancedAnalytics = () => {
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 text-sm">
                     <Filter className="w-5 h-5 text-ink-subtle hidden sm:block shrink-0" aria-hidden="true" />
                     <label htmlFor="startDate" className="font-medium text-ink sm:sr-only">Từ ngày</label>
-                    <input type="date" id="startDate" aria-label="Từ ngày" value={filterStartDate} onChange={(e) => setFilterStartDate(e.target.value)} className="border border-border-strong p-2 rounded-md focus:ring-2 focus:ring-brand-500"/>
+                    <input type="date" id="startDate" aria-label="Từ ngày" value={filterStartDate} onChange={(e) => setFilterStartDate(e.target.value)} className="border border-border-control p-2 rounded-lg" />
                     <label htmlFor="endDate" className="font-medium text-ink sm:sr-only">Đến ngày</label>
-                    <input type="date" id="endDate" aria-label="Đến ngày" value={filterEndDate} onChange={(e) => setFilterEndDate(e.target.value)} className="border border-border-strong p-2 rounded-md focus:ring-2 focus:ring-brand-500"/>
+                    <input type="date" id="endDate" aria-label="Đến ngày" value={filterEndDate} onChange={(e) => setFilterEndDate(e.target.value)} className="border border-border-control p-2 rounded-lg" />
                     <button type="button" onClick={handleApplyFilters} disabled={isLoadingAnalytics}
-                        className="w-full sm:w-auto px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition text-sm disabled:opacity-70">
+                        className="w-full sm:w-auto px-4 py-2 bg-brand-700 text-white font-semibold rounded-lg hover:bg-brand-800 transition text-sm disabled:opacity-70">
                         Áp dụng
                     </button>
                 </div>

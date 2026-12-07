@@ -31,7 +31,7 @@ export const AuthProvider = ({ children }) => {
     setUserPermissions([]);
     setUserRoles([]);
     setUsers([]);
-    navigate("/login-as");
+    navigate("/login");
   }, [navigate]);
 
   useEffect(() => {

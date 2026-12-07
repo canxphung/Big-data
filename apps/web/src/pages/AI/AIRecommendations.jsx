@@ -12,7 +12,7 @@ const getRecommendationVisuals = (recommendation) => {
   const reasonText = recommendation?.reason?.toLowerCase() || "";
   const zones = recommendation?.zones || [];
   let icon = Lightbulb;
-  let color = 'bg-blue-100 text-blue-800 border-blue-300'; // Default
+  let color = 'bg-surface-muted text-ink border-border'; // Default
   let typeText = "Chung";
 
   if (zones.some(z => z.plant_types?.includes("tomato"))) {
@@ -25,15 +25,15 @@ const getRecommendationVisuals = (recommendation) => {
   
   if (reasonText.includes("soil") || recommendation?.should_irrigate) {
     icon = Droplet;
-    color = 'bg-sky-100 text-sky-800 border-sky-300';
+    color = 'bg-accent-50 text-accent-700 border-accent-100';
     typeText = `Tưới (${typeText})`;
   } else if (reasonText.includes("temperature") || reasonText.includes("nhiệt độ")) {
     icon = Thermometer;
-    color = 'bg-red-100 text-red-800 border-red-300';
+    color = 'bg-status-critical-bg text-status-critical-text border-status-critical-border';
     typeText = `Nhiệt độ (${typeText})`;
   } else if (reasonText.includes("light") || reasonText.includes("ánh sáng")) {
-    icon = Lightbulb; // already default
-    color = 'bg-yellow-100 text-yellow-800 border-yellow-300';
+    icon = Lightbulb;
+    color = 'bg-status-warning-bg text-status-warning-text border-status-warning-border';
     typeText = `Ánh sáng (${typeText})`;
   }
   return { IconComponent: icon, typeColorClass: color, typeText };
@@ -51,12 +51,12 @@ const RecommendationHistoryCard = ({ item, onResend }) => {
   let StatusIcon = ListChecks;
 
   switch(status) {
-      case 'created': statusText = "Mới tạo"; statusColor = "bg-blue-100 text-blue-700"; StatusIcon=Clock4; break;
-      case 'sent_to_core': statusText = "Đã gửi đi"; statusColor = "bg-indigo-100 text-indigo-700"; StatusIcon=Send; break;
+      case 'created': statusText = "Mới tạo"; statusColor = "bg-accent-50 text-accent-700"; StatusIcon=Clock4; break;
+      case 'sent_to_core': statusText = "Đã gửi đi"; statusColor = "bg-brand-50 text-brand-700"; StatusIcon=Send; break;
       case 'applied':
-      case 'completed': statusText = "Đã áp dụng"; statusColor = "bg-green-100 text-green-700"; StatusIcon=CheckCircle; break;
+      case 'completed': statusText = "Đã áp dụng"; statusColor = "bg-status-ok-bg text-status-ok-text"; StatusIcon=CheckCircle; break;
       case 'rejected_by_core':
-      case 'failed': statusText = "Thất bại/Từ chối"; statusColor = "bg-red-100 text-red-700"; StatusIcon=AlertTriangle; break;
+      case 'failed': statusText = "Thất bại/Từ chối"; statusColor = "bg-status-critical-bg text-status-critical-text"; StatusIcon=AlertTriangle; break;
       default: statusText = status || "Không rõ";
   }
   
@@ -108,7 +108,7 @@ const RecommendationHistoryCard = ({ item, onResend }) => {
           <button
             type="button"
             onClick={() => onResend(item.id)}
-            className="w-full mt-2 text-xs py-1.5 px-3 bg-brand-600 hover:bg-brand-700 text-white rounded-md transition-colors flex items-center justify-center"
+            className="w-full mt-2 text-xs font-semibold py-2 px-3 bg-brand-700 hover:bg-brand-800 text-white rounded-lg transition-colors flex items-center justify-center"
           >
               <Send size={14} className="mr-1.5" aria-hidden="true"/> Gửi lại lệnh tưới
           </button>
@@ -167,7 +167,7 @@ const OptimizedScheduleDisplay = ({ scheduleData, onApplyUnavailable }) => {
             <button
                 type="button"
                 onClick={() => onApplyUnavailable?.("Chức năng 'Áp dụng lịch' đang được phát triển.")}
-                className="px-6 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg font-medium transition-colors text-sm disabled:opacity-50"
+                className="px-6 py-2 bg-brand-700 hover:bg-brand-800 text-white rounded-lg font-semibold transition-colors text-sm disabled:opacity-50"
             >
                 Áp dụng lịch tối ưu này (Tính năng đang phát triển)
             </button>

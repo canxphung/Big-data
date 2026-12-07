@@ -1,109 +1,104 @@
 // src/components/Graph.jsx
-import React, { useEffect, useState } from "react";
+// Hiển thị 3 biểu đồ nhỏ xếp chồng (mỗi biểu đồ một trục Y duy nhất, cùng trục thời gian) theo Quy tắc 6.
+import React from "react";
 import {
-  LineChart,
+  CartesianGrid,
   Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
 } from "recharts";
+import { EmptyState } from "./ui/StateBlocks";
 import { CHART_SERIES, CHART_UI } from "../utils/chartTheme";
 
-const formatTick = (v) => (Number.isFinite(v) ? Number(v).toFixed(1) : "");
+const SERIES_PANELS = [
+  {
+    key: "soil",
+    label: "Độ ẩm đất (%)",
+    unit: "%",
+    color: CHART_SERIES.soil,
+    domain: [0, 100],
+  },
+  {
+    key: "temp",
+    label: "Nhiệt độ không khí (°C)",
+    unit: "°C",
+    color: CHART_SERIES.temperature,
+    domain: ["dataMin - 2", "dataMax + 2"],
+  },
+  {
+    key: "humidity",
+    label: "Độ ẩm không khí (%)",
+    unit: "%",
+    color: CHART_SERIES.humidity,
+    domain: [0, 100],
+  },
+];
 
-const Graph = ({ data, title = "Biểu đồ cảm biến" }) => {
-  const [isCompact, setIsCompact] = useState(
-    () => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches
-  );
+const formatTick = (v) =>
+  Number.isFinite(v) ? Number(v).toLocaleString("vi-VN", { maximumFractionDigits: 1 }) : "";
 
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 639px)");
-    const update = () => setIsCompact(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-
+const Graph = ({ data, title = "" }) => {
   if (!data || data.length === 0) {
     return (
-      <div className="w-full h-[360px] bg-surface rounded-xl shadow p-4 flex items-center justify-center">
-        <p className="text-ink-subtle">Không có dữ liệu để hiển thị biểu đồ.</p>
-      </div>
+      <EmptyState
+        title="Không có dữ liệu biểu đồ"
+        description="Không có bản đo hợp lệ trong 24 giờ qua."
+      />
     );
   }
 
   return (
-    <div className="w-full h-[360px] bg-surface rounded-xl shadow p-2 sm:p-4">
-      {title && (
-        <h2 className="text-lg font-semibold mb-2 text-center text-ink">
-          {title}
-        </h2>
-      )}
-      <ResponsiveContainer width="100%" height={title ? "85%" : "100%"}>
-        <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} />
-          <XAxis dataKey="time" tick={{ fontSize: 11, fill: CHART_UI.axisText }} minTickGap={35} />
-          <YAxis
-            yAxisId="left"
-            orientation="left"
-            stroke={CHART_SERIES.soil}
-            width={36}
-            tick={{ fontSize: 11 }}
-            tickFormatter={formatTick}
-          />
-          <YAxis
-            yAxisId="middle"
-            orientation="right"
-            stroke={CHART_SERIES.temperature}
-            width={40}
-            tick={{ fontSize: 11 }}
-            tickFormatter={formatTick}
-            domain={["dataMin - 2", "dataMax + 2"]}
-          />
-          <YAxis
-            yAxisId="right"
-            orientation="right"
-            stroke={CHART_SERIES.humidity}
-            width={40}
-            hide={isCompact}
-            tick={{ fontSize: 11 }}
-            tickFormatter={formatTick}
-            domain={["dataMin - 5", "dataMax + 5"]}
-          />
-          <Tooltip />
-          <Legend wrapperStyle={{ fontSize: 12 }} />
-          <Line
-            yAxisId="left"
-            type="monotone"
-            dataKey="soil"
-            name="Độ ẩm đất (%)"
-            stroke={CHART_SERIES.soil}
-            strokeWidth={2}
-            dot={false}
-          />
-          <Line
-            yAxisId="middle"
-            type="monotone"
-            dataKey="temp"
-            name="Nhiệt độ (°C)"
-            stroke={CHART_SERIES.temperature}
-            strokeWidth={2}
-            dot={false}
-          />
-          <Line
-            yAxisId="right"
-            type="monotone"
-            dataKey="humidity"
-            name="Độ ẩm KK (%)"
-            stroke={CHART_SERIES.humidity}
-            strokeWidth={2}
-            dot={false}
-          />
-        </LineChart>
-      </ResponsiveContainer>
+    <div className="space-y-4">
+      {title && <h3 className="text-base font-semibold text-ink">{title}</h3>}
+      {SERIES_PANELS.map((panel, index) => (
+        <div key={panel.key} className={index > 0 ? "border-t border-border pt-4" : ""}>
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted">
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: panel.color }} aria-hidden="true" />
+              <span>{panel.label}</span>
+            </span>
+          </div>
+          <div className="h-44 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={CHART_UI.grid} />
+                <XAxis
+                  dataKey="time"
+                  tick={{ fontSize: 11, fill: CHART_UI.axisText }}
+                  minTickGap={40}
+                />
+                <YAxis
+                  width={44}
+                  domain={panel.domain}
+                  tick={{ fontSize: 11, fill: CHART_UI.axisText }}
+                  tickFormatter={formatTick}
+                />
+                <Tooltip
+                  cursor={{ stroke: CHART_UI.cursor, strokeDasharray: "3 3" }}
+                  formatter={(value) => [
+                    value === null || value === undefined
+                      ? "—"
+                      : `${Number(value).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} ${panel.unit}`,
+                    panel.label,
+                  ]}
+                />
+                <Line
+                  type="monotone"
+                  dataKey={panel.key}
+                  name={panel.label}
+                  stroke={panel.color}
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      ))}
     </div>
   );
 };

@@ -1,53 +1,33 @@
 import React from "react";
+import { Compass } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import BrandLogo from "../../components/ui/BrandLogo";
+import Button from "../../components/ui/Button";
 
 const NotFound = () => {
   const navigate = useNavigate();
 
   return (
-    <div className="flex flex-col justify-center items-center min-h-screen bg-surface-muted p-4">
-      <div className="bg-white p-8 rounded-lg shadow-lg max-w-md w-full text-center">
-        <div className="text-blue-500 text-6xl mb-6">404</div>
-
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          className="h-24 w-24 text-blue-500 mx-auto mb-6"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-          />
-        </svg>
-
-        <h1 className="text-2xl font-bold mb-3 text-gray-800">
-          Không tìm thấy trang
-        </h1>
-
-        <p className="text-gray-600 mb-8">
-          Trang bạn đang tìm kiếm không tồn tại hoặc đã được di chuyển.
+    <div className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 py-8 text-ink">
+      <div className="w-full max-w-md rounded-xl border border-border bg-surface p-8 text-center shadow-sm">
+        <div className="mb-5 flex justify-center">
+          <BrandLogo size={28} withWordmark className="text-base text-ink" />
+        </div>
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-surface-muted text-accent-700">
+          <Compass size={28} aria-hidden="true" />
+        </div>
+        <p className="text-sm font-bold text-accent-700 tabular-nums">Lỗi 404</p>
+        <h1 className="mt-1 text-2xl font-bold text-ink">Không tìm thấy trang</h1>
+        <p className="mt-2 text-sm text-ink-muted">
+          Trang bạn đang tìm không tồn tại hoặc đường dẫn đã được chuyển.
         </p>
-
-        <div className="flex flex-wrap gap-3 justify-center">
-          <button
-            type="button"
-            onClick={() => navigate("/")}
-            className="px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors"
-          >
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button type="button" onClick={() => navigate("/")}>
             Về trang chủ
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            className="px-4 py-2 bg-gray-200 text-ink rounded-md hover:bg-gray-300 transition-colors"
-          >
+          </Button>
+          <Button type="button" variant="secondary" onClick={() => navigate(-1)}>
             Quay lại
-          </button>
+          </Button>
         </div>
       </div>
     </div>

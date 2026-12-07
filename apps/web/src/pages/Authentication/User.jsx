@@ -89,7 +89,7 @@ const ChangePasswordModal = ({ isOpen, onClose, onChangePassword, isLoading }) =
           </button>
           <button
             type="submit"
-            className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
+            className="px-4 py-2 bg-brand-700 text-white font-semibold rounded-lg hover:bg-brand-800 transition-colors disabled:opacity-50"
             disabled={isLoading}
           >
             {isLoading ? "Đang đổi..." : "Đổi mật khẩu"}
@@ -126,7 +126,7 @@ const User = () => {
 
   useEffect(() => {
     if (!authLoading && !currentUser) {
-      navigate("/login-as");
+      navigate("/login");
     } else if (currentUser) {
       setImageLoadError(false);
       setUserInfo({
@@ -260,10 +260,10 @@ const User = () => {
     }
     // Add more roles (manager, operator)
     if (rolesArray.some(role => (typeof role === 'string' ? role : role.name) === "manager")) {
-        return "bg-blue-100 text-blue-700 border border-blue-300";
+        return "bg-accent-50 text-accent-700 border border-accent-100";
     }
     if (rolesArray.some(role => (typeof role === 'string' ? role : role.name) === "operator")) {
-        return "bg-yellow-100 text-yellow-700 border border-yellow-300";
+        return "bg-status-warning-bg text-status-warning-text border border-status-warning-border";
     }
     return "bg-gray-100 text-gray-700 border border-gray-300";
   };
@@ -272,9 +272,9 @@ const User = () => {
 
   if (authLoading || !currentUser) {
     return (
-      <div className="flex justify-center items-center min-h-screen bg-gray-100">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>
-        <span className="ml-3 text-lg text-gray-700">Đang tải thông tin người dùng...</span>
+      <div className="flex justify-center items-center py-16">
+        <div className="animate-spin rounded-full h-10 w-10 border-2 border-border border-t-brand-700"></div>
+        <span className="ml-3 text-sm font-semibold text-ink-muted">Đang tải thông tin người dùng...</span>
       </div>
     );
   }
@@ -415,7 +415,7 @@ const User = () => {
                                 {userPermissions.map((permissionName, index) => (
                                     <span
                                     key={index}
-                                    className="px-2.5 py-0.5 bg-blue-100 text-blue-800 text-xs rounded-full border border-blue-300"
+                                    className="px-2.5 py-0.5 bg-brand-50 text-brand-700 text-xs font-semibold rounded-full border border-brand-200"
                                     >
                                     {permissionName.replace(/[:_]/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
                                     </span>
@@ -433,7 +433,7 @@ const User = () => {
             {isAdmin() && ( // Only show activity log for admin looking at any profile, or user looking at own if they have VIEW_REPORTS
             <PermissionGate permission={PERMISSIONS.VIEW_REPORTS}>
               <div className="mt-6 p-6 border rounded-lg bg-white shadow-md">
-                <h2 className="text-xl font-semibold text-gray-800 mb-4 flex items-center"><Activity size={20} className="mr-2 text-blue-500" /> Hoạt động gần đây (ví dụ)</h2>
+                <h2 className="text-xl font-semibold text-ink mb-4 flex items-center"><Activity size={20} className="mr-2 text-brand-700" aria-hidden="true" /> Hoạt động gần đây</h2>
                 <ul className="space-y-3 text-sm">
                   {currentUser.lastLoginAt && <li className="flex items-center"><LogIn size={16} className="mr-2 text-gray-400"/> Đăng nhập thành công - {new Date(currentUser.lastLoginAt).toLocaleString('vi-VN')}</li>}
                   {/* Add more specific activity log items if backend provides them for user */}
@@ -494,7 +494,7 @@ const User = () => {
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button type="button" onClick={() => setIsEditProfileModalOpen(false)} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 transition-colors">Hủy</button>
-                <button type="submit" disabled={isProcessing} className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50">
+                <button type="submit" disabled={isProcessing} className="px-4 py-2 bg-brand-700 text-white font-semibold rounded-lg hover:bg-brand-800 transition-colors disabled:opacity-50">
                   {isProcessing ? "Đang lưu..." : "Lưu thay đổi"}
                 </button>
               </div>

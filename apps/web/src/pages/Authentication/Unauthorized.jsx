@@ -1,54 +1,33 @@
 import React from "react";
+import { ShieldAlert } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import BrandLogo from "../../components/ui/BrandLogo";
+import Button from "../../components/ui/Button";
 
 const Unauthorized = () => {
   const navigate = useNavigate();
 
   return (
-    <div className="flex flex-col justify-center items-center min-h-screen bg-surface-muted p-4">
-      <div className="bg-white p-8 rounded-lg shadow-lg max-w-md w-full text-center">
-        <div className="text-red-500 text-6xl mb-6">403</div>
-
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          className="h-24 w-24 text-red-500 mx-auto mb-6"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-          />
-        </svg>
-
-        <h1 className="text-2xl font-bold mb-3 text-gray-800">
-          Không có quyền truy cập
-        </h1>
-
-        <p className="text-gray-600 mb-8">
-          Bạn không có quyền truy cập vào trang này. Vui lòng liên hệ với quản
-          trị viên hoặc quay lại trang trước đó.
+    <div className="flex min-h-screen flex-col items-center justify-center bg-canvas px-4 py-8 text-ink">
+      <div className="w-full max-w-md rounded-xl border border-border bg-surface p-8 text-center shadow-sm">
+        <div className="mb-5 flex justify-center">
+          <BrandLogo size={28} withWordmark className="text-base text-ink" />
+        </div>
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-status-critical-bg text-status-critical-text">
+          <ShieldAlert size={28} aria-hidden="true" />
+        </div>
+        <p className="text-sm font-bold text-status-critical-text tabular-nums">Lỗi 403</p>
+        <h1 className="mt-1 text-2xl font-bold text-ink">Không có quyền truy cập</h1>
+        <p className="mt-2 text-sm text-ink-muted">
+          Bạn không có quyền truy cập trang này. Vui lòng liên hệ quản trị viên hoặc quay lại màn hình trước đó.
         </p>
-
-        <div className="flex flex-wrap gap-3 justify-center">
-          <button
-            type="button"
-            onClick={() => navigate("/")}
-            className="px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 transition-colors"
-          >
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button type="button" onClick={() => navigate("/")}>
             Về trang chủ
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate(-1)}
-            className="px-4 py-2 bg-gray-200 text-ink rounded-md hover:bg-gray-300 transition-colors"
-          >
+          </Button>
+          <Button type="button" variant="secondary" onClick={() => navigate(-1)}>
             Quay lại
-          </button>
+          </Button>
         </div>
       </div>
     </div>

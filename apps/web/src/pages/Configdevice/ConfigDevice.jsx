@@ -360,7 +360,7 @@ const ConfigDevice = () => {
                 type="button"
                 onClick={fetchAllStatusAndConfig}
                 disabled={isLoading}
-                className="inline-flex items-center px-3 py-2 bg-brand-600 text-white rounded-lg hover:bg-brand-700 transition-colors disabled:opacity-50 text-sm"
+                className="inline-flex items-center px-3 py-2 bg-brand-700 text-white font-semibold rounded-lg hover:bg-brand-800 transition-colors disabled:opacity-50 text-sm"
               >
                 <RefreshCw className={`w-4 h-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
                 {isLoading ? 'Đang tải...' : 'Tải lại tất cả'}
@@ -383,7 +383,7 @@ const ConfigDevice = () => {
                 <div className="bg-surface-subtle rounded-lg p-3 border-l-4 border-brand-500"><p className="text-xs text-ink-subtle uppercase">Chế độ</p><p className="font-semibold text-brand-700">{pumpMode === "manual" ? "Thủ công" : "Tự động"}</p></div>
               </div>
               <PermissionGate permission={PERMISSIONS.CONTROL_IRRIGATION}>
-                <div className="mb-4"><button type="button" onClick={handleTogglePump} disabled={isLoading || (pumpMode === 'auto')} className={`w-full py-2.5 px-4 rounded-lg font-semibold transition-all flex items-center justify-center ${pumpMode === 'auto' ? 'bg-gray-300 text-gray-600 cursor-not-allowed' : (pumpRunning ? 'bg-red-600 hover:bg-red-700 text-white' : 'bg-brand-600 hover:bg-brand-700 text-white')}`}><Power className="w-5 h-5 mr-2" aria-hidden="true" />{pumpRunning ? "TẮT BƠM" : "BẬT BƠM"}</button></div>
+                <div className="mb-4"><button type="button" onClick={handleTogglePump} disabled={isLoading || (pumpMode === 'auto')} className={`w-full py-2.5 px-4 rounded-lg font-semibold transition-all flex items-center justify-center ${pumpMode === 'auto' ? 'bg-surface-muted text-ink-subtle cursor-not-allowed' : (pumpRunning ? 'bg-danger-700 hover:bg-danger-800 text-white' : 'bg-brand-700 hover:bg-brand-800 text-white')}`}><Power className="w-5 h-5 mr-2" aria-hidden="true" />{pumpRunning ? "TẮT BƠM" : "BẬT BƠM"}</button></div>
               </PermissionGate>
               <PermissionGate permission={PERMISSIONS.CONFIGURE_DEVICES}>
                  {renderSlider("pumpSpeed", "Tốc độ bơm (mục tiêu)", pumpSpeed, handlePumpSpeedChange, 0, 100, "%", pumpMode === 'auto')}
@@ -421,8 +421,8 @@ const ConfigDevice = () => {
             <div className="bg-surface rounded-xl shadow-sm border border-border p-5 sm:p-6">
                 <h2 className="text-xl font-semibold mb-6 text-center text-ink">Cấu hình ngưỡng tự động</h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="border border-border rounded-lg p-4 hover:shadow-md transition-shadow"><div className="flex items-center mb-2"><Droplet className="w-5 h-5 text-brand-600 mr-2" aria-hidden="true"/><h3 className="text-lg font-medium text-ink">Ngưỡng độ ẩm đất (cho bơm)</h3></div><p className="text-sm text-ink-muted mb-3">Bơm sẽ tự động dựa trên các ngưỡng này khi ở chế độ tự động.</p><p className="text-sm mb-2">Nguy cấp: {moistureThresholds.critical}%, Thấp: {moistureThresholds.low}%, Tối ưu: {moistureThresholds.optimal}%</p><button type="button" onClick={() => setShowMoistureModal(true)} disabled={isLoading} className="w-full mt-2 px-4 py-2 bg-brand-600 text-white text-sm rounded-md hover:bg-brand-700 transition disabled:opacity-60">Thay đổi</button></div>
-                    <div className="border border-border rounded-lg p-4 hover:shadow-md transition-shadow"><div className="flex items-center mb-2"><Sun className="w-5 h-5 text-amber-600 mr-2" aria-hidden="true"/><h3 className="text-lg font-medium text-ink">Ngưỡng ánh sáng (cho đèn)</h3></div><p className="text-sm text-ink-muted mb-3">Đèn sẽ tự động dựa trên các ngưỡng này khi ở chế độ tự động (nếu được hỗ trợ).</p><p className="text-sm mb-2">Tối thiểu: {lightSensorThresholds.min} Lux, Tối đa: {lightSensorThresholds.max} Lux</p><button type="button" onClick={() => setShowLightModal(true)} disabled={isLoading} className="w-full mt-2 px-4 py-2 bg-amber-600 text-white text-sm rounded-md hover:bg-amber-700 transition disabled:opacity-60">Thay đổi</button></div>
+                    <div className="border border-border rounded-lg p-4 hover:shadow-md transition-shadow"><div className="flex items-center mb-2"><Droplet className="w-5 h-5 text-brand-700 mr-2" aria-hidden="true"/><h3 className="text-lg font-medium text-ink">Ngưỡng độ ẩm đất (cho bơm)</h3></div><p className="text-sm text-ink-muted mb-3">Bơm sẽ tự động dựa trên các ngưỡng này khi ở chế độ tự động.</p><p className="text-sm mb-2 tabular-nums">Nguy cấp: {moistureThresholds.critical}%, Thấp: {moistureThresholds.low}%, Tối ưu: {moistureThresholds.optimal}%</p><button type="button" onClick={() => setShowMoistureModal(true)} disabled={isLoading} className="w-full mt-2 px-4 py-2 bg-brand-700 text-white font-semibold text-sm rounded-lg hover:bg-brand-800 transition disabled:opacity-60">Thay đổi</button></div>
+                    <div className="border border-border rounded-lg p-4 hover:shadow-md transition-shadow"><div className="flex items-center mb-2"><Sun className="w-5 h-5 text-status-warning mr-2" aria-hidden="true"/><h3 className="text-lg font-medium text-ink">Ngưỡng ánh sáng (cho đèn)</h3></div><p className="text-sm text-ink-muted mb-3">Đèn sẽ tự động dựa trên các ngưỡng này khi ở chế độ tự động (nếu được hỗ trợ).</p><p className="text-sm mb-2 tabular-nums">Tối thiểu: {lightSensorThresholds.min} Lux, Tối đa: {lightSensorThresholds.max} Lux</p><button type="button" onClick={() => setShowLightModal(true)} disabled={isLoading} className="w-full mt-2 px-4 py-2 bg-brand-700 text-white font-semibold text-sm rounded-lg hover:bg-brand-800 transition disabled:opacity-60">Thay đổi</button></div>
                 </div>
             </div>
           </PermissionGate>
@@ -444,13 +444,13 @@ const ConfigDevice = () => {
                   type="number"
                   value={moistureThresholds[key]}
                   onChange={(e) => setMoistureThresholds(prev => ({...prev, [key]: parseFloat(e.target.value)}))}
-                  className="w-full border border-border-strong rounded-md shadow-sm p-2 focus:ring-brand-500 focus:border-brand-500"
+                  className="w-full border border-border-control rounded-lg p-2"
                 />
               </div>
             ))}
             <div className="flex justify-end gap-3 pt-3">
               <button type="button" onClick={() => {setShowMoistureModal(false); setMoistureThresholds(originalMoistureThresholds);}} className="px-4 py-2 bg-gray-200 text-ink rounded-md hover:bg-gray-300">Hủy</button>
-              <button type="submit" disabled={isLoading} className="px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 disabled:opacity-50">{isLoading ? "Đang lưu..." : "Lưu ngưỡng"}</button>
+              <button type="submit" disabled={isLoading} className="px-4 py-2 bg-brand-700 text-white font-semibold rounded-lg hover:bg-brand-800 disabled:opacity-50">{isLoading ? "Đang lưu..." : "Lưu ngưỡng"}</button>
             </div>
           </form>
         </Modal>
@@ -460,12 +460,12 @@ const ConfigDevice = () => {
             {(['min', 'max', 'optimal_min', 'optimal_max']).map(key => (
                 <div key={key}>
                     <label htmlFor={`light_${key}`} className="block text-sm font-medium text-ink mb-1">Ngưỡng {key.replace('_', ' ')} (Lux):</label>
-                    <input id={`light_${key}`} type="number" value={lightSensorThresholds[key]} onChange={(e) => setLightSensorThresholds(prev => ({...prev, [key]: parseFloat(e.target.value)}))} className="w-full border border-border-strong rounded-md shadow-sm p-2 focus:ring-brand-500 focus:border-brand-500" />
+                    <input id={`light_${key}`} type="number" value={lightSensorThresholds[key]} onChange={(e) => setLightSensorThresholds(prev => ({...prev, [key]: parseFloat(e.target.value)}))} className="w-full border border-border-control rounded-lg p-2" />
                 </div>
             ))}
              <div className="flex justify-end gap-3 pt-3">
                 <button type="button" onClick={() => {setShowLightModal(false); setLightSensorThresholds(originalLightSensorThresholds);}} className="px-4 py-2 bg-gray-200 text-ink rounded-md hover:bg-gray-300">Hủy</button>
-                <button type="submit" disabled={isLoading} className="px-4 py-2 bg-brand-600 text-white rounded-md hover:bg-brand-700 disabled:opacity-50">{isLoading ? "Đang lưu..." : "Lưu ngưỡng"}</button>
+                <button type="submit" disabled={isLoading} className="px-4 py-2 bg-brand-700 text-white font-semibold rounded-lg hover:bg-brand-800 disabled:opacity-50">{isLoading ? "Đang lưu..." : "Lưu ngưỡng"}</button>
             </div>
           </form>
         </Modal>

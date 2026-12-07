@@ -160,7 +160,7 @@ const ScheduleContent = () => {
                 <div>
                   <label htmlFor="title" className="block font-medium text-ink mb-1">Tên lịch trình <span className="text-status-critical">*</span></label>
                   <input type="text" name="title" id="title" value={formData.title} onChange={handleFormInputChange}
-                    className="w-full p-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500" placeholder="VD: Tưới rau buổi sáng" />
+                    className="w-full p-2.5 border border-border-control rounded-lg" placeholder="VD: Tưới rau buổi sáng" />
                   {formErrors.title && <p className="text-status-critical-text text-xs mt-1">{formErrors.title}</p>}
                 </div>
 
@@ -183,13 +183,13 @@ const ScheduleContent = () => {
                     <div>
                         <label htmlFor="start_time" className="block font-medium text-ink mb-1">Giờ bắt đầu <span className="text-status-critical">*</span></label>
                         <input type="time" name="start_time" id="start_time" value={formData.start_time} onChange={handleFormInputChange}
-                                className="w-full p-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500"/>
+                                className="w-full p-2.5 border border-border-control rounded-lg"/>
                         {formErrors.start_time && <p className="text-status-critical-text text-xs mt-1">{formErrors.start_time}</p>}
                     </div>
                     <div>
                         <label htmlFor="duration_minutes" className="block font-medium text-ink mb-1">Thời lượng (phút) <span className="text-status-critical">*</span></label>
                         <input type="number" name="duration_minutes" id="duration_minutes" min="1" max="120" value={formData.duration_minutes} onChange={handleFormInputChange}
-                            className="w-full p-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500" placeholder="VD: 10" />
+                            className="w-full p-2.5 border border-border-control rounded-lg" placeholder="VD: 10" />
                         {formErrors.duration_minutes && <p className="text-status-critical-text text-xs mt-1">{formErrors.duration_minutes}</p>}
                     </div>
                 </div>
@@ -197,7 +197,7 @@ const ScheduleContent = () => {
                 <div>
                   <label htmlFor="description" className="block font-medium text-ink mb-1">Mô tả</label>
                   <textarea name="description" id="description" value={formData.description} onChange={handleFormInputChange} rows="2"
-                    className="w-full p-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500" placeholder="Ghi chú thêm (nếu có)"></textarea>
+                    className="w-full p-2.5 border border-border-control rounded-lg" placeholder="Ghi chú thêm (nếu có)"></textarea>
                 </div>
 
                  <div className="flex items-center pt-1">
@@ -207,7 +207,7 @@ const ScheduleContent = () => {
 
                 <div className="flex gap-3 pt-2">
                     <button type="submit"
-                        className="flex-1 bg-brand-600 hover:bg-brand-700 transition text-white font-medium py-2.5 rounded-lg disabled:opacity-70"
+                        className="flex-1 bg-brand-700 hover:bg-brand-800 transition text-white font-semibold py-2.5 rounded-lg disabled:opacity-70"
                         disabled={loading}
                     >
                         {isEditing ? "Cập nhật" : "Thêm mới"}
