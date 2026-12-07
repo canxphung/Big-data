@@ -374,8 +374,8 @@ const User = () => {
 
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="p-6 border rounded-lg bg-white shadow-md">
-                <h2 className="text-xl font-semibold text-gray-800 mb-4 border-b pb-2">Thông tin cá nhân</h2>
+              <div className="p-5 sm:p-6 border border-border rounded-lg bg-surface shadow-sm min-w-0">
+                <h2 className="text-xl font-semibold text-ink mb-4 border-b border-border pb-2">Thông tin cá nhân</h2>
                 <dl className="space-y-3">
                   {[
                     { label: "Họ", value: userInfo.firstName, icon: UserIcon },
@@ -386,29 +386,29 @@ const User = () => {
                     { label: "Địa chỉ", value: userInfo.address, icon: MapPin },
                     { label: "Ngày sinh", value: userInfo.birth ? new Date(userInfo.birth).toLocaleDateString('vi-VN') : "Chưa cập nhật", icon: CalendarDays}
                   ].map(item => (
-                    <div key={item.label} className="flex items-start">
-                        <dt className="w-1/3 text-sm font-medium text-gray-500 flex items-center shrink-0">
-                            <item.icon size={16} className="mr-2 text-gray-400"/>{item.label}
+                    <div key={item.label} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2">
+                        <dt className="sm:w-1/3 text-sm font-medium text-ink-subtle flex items-center shrink-0">
+                            <item.icon size={16} className="mr-2 text-ink-subtle shrink-0" aria-hidden="true"/>{item.label}
                         </dt>
-                        <dd className="w-2/3 text-sm text-gray-900">{item.value || <span className="italic text-gray-400">Chưa cập nhật</span>}</dd>
+                        <dd className="sm:w-2/3 min-w-0 text-sm text-ink break-words">{item.value || <span className="italic text-ink-subtle">Chưa cập nhật</span>}</dd>
                     </div>
                   ))}
                 </dl>
               </div>
 
-              <div className="p-6 border rounded-lg bg-white shadow-md">
-                <h2 className="text-xl font-semibold text-gray-800 mb-4 border-b pb-2">Thông tin hệ thống</h2>
+              <div className="p-5 sm:p-6 border border-border rounded-lg bg-surface shadow-sm min-w-0">
+                <h2 className="text-xl font-semibold text-ink mb-4 border-b border-border pb-2">Thông tin hệ thống</h2>
                 <dl className="space-y-3">
                     {[
-                        { label: "Trạng thái TK", value: currentUser.isActive ? "Đang hoạt động" : "Vô hiệu hóa", icon: ShieldCheck, isStatus: true, statusColor: currentUser.isActive ? "text-green-600" : "text-red-600"},
+                        { label: "Trạng thái TK", value: currentUser.isActive ? "Đang hoạt động" : "Vô hiệu hóa", icon: ShieldCheck, isStatus: true, statusColor: currentUser.isActive ? "text-status-ok-text" : "text-status-critical-text"},
                         { label: "Ngày tham gia", value: currentUser.createdAt ? new Date(currentUser.createdAt).toLocaleDateString('vi-VN') : "N/A", icon: CalendarDays },
-                        { label: "Đăng nhập cuối", value: currentUser.lastLoginAt ? new Date(currentUser.lastLoginAt).toLocaleString('vi-VN') : "N/A", icon: LogIn } // Assuming lastLoginAt from User model
+                        { label: "Đăng nhập cuối", value: currentUser.lastLoginAt ? new Date(currentUser.lastLoginAt).toLocaleString('vi-VN') : "N/A", icon: LogIn }
                     ].map(item => (
-                        <div key={item.label} className="flex items-start">
-                             <dt className="w-1/3 text-sm font-medium text-gray-500 flex items-center shrink-0">
-                                <item.icon size={16} className="mr-2 text-gray-400"/>{item.label}
+                        <div key={item.label} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-2">
+                             <dt className="sm:w-1/3 text-sm font-medium text-ink-subtle flex items-center shrink-0">
+                                <item.icon size={16} className="mr-2 text-ink-subtle shrink-0" aria-hidden="true"/>{item.label}
                             </dt>
-                            <dd className={`w-2/3 text-sm font-semibold ${item.isStatus ? item.statusColor : 'text-gray-900'}`}>
+                            <dd className={`sm:w-2/3 min-w-0 text-sm font-semibold break-words ${item.isStatus ? item.statusColor : 'text-ink'}`}>
                                 {item.value}
                             </dd>
                         </div>
