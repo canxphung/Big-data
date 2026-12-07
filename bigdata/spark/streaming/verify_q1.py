@@ -36,6 +36,8 @@ from streaming.bronze_stream import build_spark, config_from_env  # noqa: E402
 LATE_AFTER_S = 120
 RECENT_S = 120
 DATE_DIR = re.compile(r"/date=(\d{4}-\d{2}-\d{2})/")
+STAT_COLUMNS = ("kafka_topic", "kafka_partition", "kafka_offset", "quality", "error_reason", "sensor_type", "date",
+                "message_id", "ingest_time", "event_time")
 
 
 def lake_files(spark, path: str) -> dict:
@@ -80,10 +82,12 @@ def main() -> int:
     # Retention xóa thư mục `date=` cũ nhưng `_spark_metadata` vẫn liệt kê file của chúng: đọc với schema cố định
     # (không suy từ footer) và chỉ các ngày còn trên lake (lọc partition nên Spark không mở file đã xóa).
     oldest = min((m.group(1) for m in map(DATE_DIR.search, storage["files"]) if m), default=None)
-    bronze = spark.read.schema(bronze_schema(spark, catalog_doc)).parquet(cfg.output_path)
+    full = spark.read.schema(bronze_schema(spark, catalog_doc)).parquet(cfg.output_path)
     if oldest is not None:
-        bronze = bronze.filter(F.col("date").isNull() | (F.col("date") >= F.lit(oldest).cast("date")))
-    bronze = bronze.withColumn("_file", F.input_file_name()).cache()
+        full = full.filter(F.col("date").isNull() | (F.col("date") >= F.lit(oldest).cast("date")))
+    # Chỉ cache các cột nhỏ cho thống kê. raw_value/kafka_key chiếm phần lớn dung lượng và chỉ cần cho cửa sổ --last
+    # so với Kafka, nên đọc lại từ lake: cache cả bảng làm driver 1 GB hết heap khi bronze ~3 triệu dòng.
+    bronze = full.withColumn("_file", F.input_file_name()).select(*STAT_COLUMNS, "_file").cache()
     rows = bronze.count()
 
     per_partition = {}
@@ -114,7 +118,7 @@ def main() -> int:
         for p, v in per_partition.items():
             cond = (F.col("kafka_partition") == p) & (F.col("kafka_offset") >= start[topic][str(p)])
             window = cond if window is None else (window | cond)
-        mine = bronze.filter(window).select("kafka_partition", "kafka_offset", "kafka_key", "raw_value")
+        mine = full.filter(window).select("kafka_partition", "kafka_offset", "kafka_key", "raw_value")
         joined = kafka.join(mine, ["kafka_partition", "kafka_offset"], "full_outer")
         c = joined.agg(
             F.count(F.lit(1)).alias("compared"),
