@@ -11,6 +11,9 @@ describe('Authentication API', () => {
   
   // Kết nối database và tạo user test trước khi chạy test
   beforeAll(async () => {
+    if (!/auth_(test|ci)_/.test(config.db.mongo.uri || '')) {
+      throw new Error('Auth tests require a disposable auth_test_* or auth_ci_* database');
+    }
     await mongoose.connect(config.db.mongo.uri, {
       useNewUrlParser: true,
       useUnifiedTopology: true
@@ -30,7 +33,7 @@ describe('Authentication API', () => {
   
   // Xóa dữ liệu test sau khi chạy xong
   afterAll(async () => {
-    await User.deleteMany({});
+    await User.findByIdAndDelete(testUser._id);
     await mongoose.connection.close();
   });
   
@@ -81,5 +84,13 @@ describe('Authentication API', () => {
     
     expect(response.statusCode).toBe(200);
     expect(response.body).toHaveProperty('message', 'Successfully logged out');
+  });
+
+  test('Should reject a revoked refresh token', async () => {
+    const response = await request(app)
+      .post(`${config.apiPrefix}/auth/refresh-token`)
+      .send({ refreshToken });
+
+    expect(response.statusCode).toBe(401);
   });
 });

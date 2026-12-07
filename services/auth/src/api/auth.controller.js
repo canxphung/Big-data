@@ -1,7 +1,7 @@
 const authService = require('../core/auth/auth.service');
 const logger = require('../infrastructure/logging/logger');
 const userService = require('../core/users/user.service');
-const { generateAccessToken, generateRefreshToken } = require('../core/auth/jwt.utils');
+const { generateAccessToken, generateRefreshToken, verifyToken } = require('../core/auth/jwt.utils');
 const config = require('../infrastructure/config/index');
 /**
  * Xử lý yêu cầu đăng nhập
@@ -132,7 +132,7 @@ const register = async (req, res) => {
     const refreshToken = generateRefreshToken(user);
     
     // Lưu refresh token
-    await user.addRefreshToken(refreshToken);
+    await user.addRefreshToken(refreshToken, new Date(verifyToken(refreshToken).exp * 1000));
     
     return res.status(201).json({
       message: 'Registration successful',

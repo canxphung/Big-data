@@ -152,6 +152,22 @@ userSchema.methods.addRefreshToken = function(token, expiresAt) {
   return this.save();
 };
 
+userSchema.methods.hasValidRefreshToken = function(token) {
+  return this.refreshTokens.some(entry =>
+    entry.token === token && entry.expiresAt && entry.expiresAt.getTime() > Date.now()
+  );
+};
+
+userSchema.methods.removeRefreshToken = function(token) {
+  this.refreshTokens = this.refreshTokens.filter(entry => entry.token !== token);
+  return this.save();
+};
+
+userSchema.methods.removeAllRefreshTokens = function() {
+  this.refreshTokens = [];
+  return this.save();
+};
+
 // Phương thức lấy tên đầy đủ
 userSchema.virtual('fullName').get(function() {
   return `${this.firstName} ${this.lastName}`;

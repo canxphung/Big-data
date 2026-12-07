@@ -32,8 +32,8 @@ class AuthService {
     const refreshToken = generateRefreshToken(user);
 
     // Lưu refresh token vào database
-    const refreshExpiresIn = config.jwt.refreshExpiresIn.replace(/[^0-9]/g, '');
-    await user.addRefreshToken(refreshToken, refreshExpiresIn);
+    const refreshExpiresAt = new Date(verifyToken(refreshToken).exp * 1000);
+    await user.addRefreshToken(refreshToken, refreshExpiresAt);
     
     return {
       user: {
