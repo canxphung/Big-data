@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-07T15:29:51.496006+00:00",
+  "host": {
+    "python": {
+      "command": [
+        "python3",
+        "--version"
+      ],
+      "version": "Python 3.10.20",
+      "exit_code": 0
+    },
+    "node": {
+      "command": [
+        "node",
+        "--version"
+      ],
+      "version": "v24.14.0",
+      "exit_code": 0
+    },
+    "npm": {
+      "command": [
+        "npm",
+        "--version"
+      ],
+      "version": "11.9.0",
+      "exit_code": 0
+    },
+    "go": {
+      "command": [
+        "go",
+        "version"
+      ],
+      "version": "go version go1.25.8 linux/amd64",
+      "exit_code": 0
+    },
+    "docker": {
+      "command": [
+        "docker",
+        "--version"
+      ],
+      "version": "Docker version 29.5.2, build 79eb04c7d8",
+      "exit_code": 0
+    }
+  },
+  "images": {
+    "apache/kafka:3.8.1": {
+      "present": true,
+      "id": "sha256:22c4bea38875408e8f9fe52aca8e3a6ee67f9aa0090db59af99a2f6647558db5",
+      "repo_digests": [
+        "apache/kafka@sha256:22c4bea38875408e8f9fe52aca8e3a6ee67f9aa0090db59af99a2f6647558db5"
+      ],
+      "created": "2024-10-17T18:36:44.683877906Z"
+    },
+    "cassandra:4.1.9": {
+      "present": true,
+      "id": "sha256:55886edc5ecb0104e6b6073368f5d9994a872686add84f36c5542316b27b707c",
+      "repo_digests": [
+        "cassandra@sha256:55886edc5ecb0104e6b6073368f5d9994a872686add84f36c5542316b27b707c"
+      ],
+      "created": "2025-05-20T02:24:25Z"
+    },
+    "da_cnpm_242-ai_service:local": {
+      "present": false
+    },
+    "da_cnpm_242-api_gateway:local": {
+      "present": true,
+      "id": "sha256:48fc2e45df2cee404ace68f58bc3173b5adc9b8b7a197b1e5c2f13c30f1bdc31",
+      "repo_digests": [
+        "da_cnpm_242-api_gateway@sha256:48fc2e45df2cee404ace68f58bc3173b5adc9b8b7a197b1e5c2f13c30f1bdc31"
+      ],
+      "created": "2026-12-07T15:16:52.389920345Z"
+    },
+    "da_cnpm_242-cassandra-init:local": {
+      "present": true,
+      "id": "sha256:84e3348e06369907ab4b133d751b2060cd3e47e396da998a158f6e588257956e",
+      "repo_digests": [
+        "da_cnpm_242-cassandra-init@sha256:84e3348e06369907ab4b133d751b2060cd3e47e396da998a158f6e588257956e"
+      ],
+      "created": "2026-12-05T20:01:51.480309384Z"
+    },
+    "da_cnpm_242-data_processor:local": {
+      "present": true,
+      "id": "sha256:1f8ccccd15c0e51be57265dfc5782c7df14c6c211cd7d698e1ae02a89a266195",
+      "repo_digests": [
+        "da_cnpm_242-data_processor@sha256:1f8ccccd15c0e51be57265dfc5782c7df14c6c211cd7d698e1ae02a89a266195"
+      ],
+      "created": "2026-12-07T15:16:40.313676765Z"
+    },
+    "da_cnpm_242-hadoop:local": {
+      "present": true,
+      "id": "sha256:70586aa60e7afc4dc6ab47aac6ad90a47bb9f2720cfda90f91aa16c6cb6bb3ab",
+      "repo_digests": [
+        "da_cnpm_242-hadoop@sha256:70586aa60e7afc4dc6ab47aac6ad90a47bb9f2720cfda90f91aa16c6cb6bb3ab"
+      ],
+      "created": "2026-12-06T07:39:40.890396882Z"
+    },
+    "da_cnpm_242-mqtt-bridge:local": {
+      "present": true,
+      "id": "sha256:cda9f16cf2c32977c4e174df2df00c3fdcefe1896eb2a3a863f01121a9cc5dcc",
+      "repo_digests": [
+        "da_cnpm_242-mqtt-bridge@sha256:cda9f16cf2c32977c4e174df2df00c3fdcefe1896eb2a3a863f01121a9cc5dcc"
+      ],
+      "created": "2026-12-07T15:16:40.839363175Z"
+    },
+    "da_cnpm_242-simulator:local": {
+      "present": true,
+      "id": "sha256:e0c459ce97e6e0fcebadf632e90603286f98656c058e710d915d770daa9dcbe5",
+      "repo_digests": [
+        "da_cnpm_242-simulator@sha256:e0c459ce97e6e0fcebadf632e90603286f98656c058e710d915d770daa9dcbe5"
+      ],
+      "created": "2026-12-07T15:16:40.508133796Z"
+    },
+    "da_cnpm_242-spark:local": {
+      "present": true,
+      "id": "sha256:7d219cd4c208b39d8ae6dfd38abc0cd289ae01c09277795ed751941804175b2e",
+      "repo_digests": [
+        "da_cnpm_242-spark@sha256:7d219cd4c208b39d8ae6dfd38abc0cd289ae01c09277795ed751941804175b2e"
+      ],
+      "created": "2026-12-07T15:29:34.751002098Z"
+    },
+    "da_cnpm_242-user_auth_service:local": {
+      "present": true,
+      "id": "sha256:b00fa03318daf43b5cf1911ee098530d3f31f158a4f2a9bf0b3a411b1724bc4c",
+      "repo_digests": [
+        "da_cnpm_242-user_auth_service@sha256:b00fa03318daf43b5cf1911ee098530d3f31f158a4f2a9bf0b3a411b1724bc4c"
+      ],
+      "created": "2026-12-07T15:16:43.675588953Z"
+    },
+    "da_cnpm_242-web:local": {
+      "present": true,
+      "id": "sha256:0ab97ec1c4894d21f858a83ea811b8d8859229120d796b21b147855f323df68e",
+      "repo_digests": [
+        "da_cnpm_242-web@sha256:0ab97ec1c4894d21f858a83ea811b8d8859229120d796b21b147855f323df68e"
+      ],
+      "created": "2026-12-07T15:16:53.588367599Z"
+    },
+    "eclipse-mosquitto:2.0.20": {
+      "present": true,
+      "id": "sha256:21421af7b32bf9ce508e9090c8eb13bb81f410ca778dc205506180a6f862d0eb",
+      "repo_digests": [
+        "eclipse-mosquitto@sha256:21421af7b32bf9ce508e9090c8eb13bb81f410ca778dc205506180a6f862d0eb"
+      ],
+      "created": "2024-10-16T19:28:05Z"
+    },
+    "mongo:7.0.7": {
+      "present": true,
+      "id": "sha256:0e145625e78b94224d16222ff2609c4621ff6e2c390300e4e6bf698305596792",
+      "repo_digests": [
+        "mongo@sha256:0e145625e78b94224d16222ff2609c4621ff6e2c390300e4e6bf698305596792"
+      ],
+      "created": "2024-03-18T16:01:38Z"
+    },
+    "postgres:15-alpine": {
+      "present": false
+    },
+    "redis:7.2.4": {
+      "present": true,
+      "id": "sha256:5a93f6b2e391b78e8bd3f9e7e1e1e06aeb5295043b4703fb88392835cec924a0",
+      "repo_digests": [
+        "redis@sha256:5a93f6b2e391b78e8bd3f9e7e1e1e06aeb5295043b4703fb88392835cec924a0"
+      ],
+      "created": "2024-04-05T21:53:10Z"
+    }
+  },
+  "spark": {
+    "image": "da_cnpm_242-spark:local",
+    "exit_code": 0,
+    "runtime_report": [
+      "Python 3.10.12",
+      "184f8bd4a3cd22299c49090d88b894f81fd7546b4ee64879519a0d76a685dbb8  /opt/spark/jars/spark-sql-kafka-0-10_2.12-3.5.7.jar",
+      "9701914db5c6d09628b58d2d2c1ccd2c9ea28f32f83dd6cb21f98b8237531ff4  /opt/spark/jars/spark-token-provider-kafka-0-10_2.12-3.5.7.jar",
+      "9d0a9058c8ede79db6e54ae378ed16fe8d1bead2894635a4aa6aa0b7981668c6  /opt/spark/jars/kafka-clients-3.4.1.jar",
+      "ea0505ee7515e58b1ac0e686e4d1a5d9f7d808e251a61bc371aa0595b9963f83  /opt/spark/jars/commons-pool2-2.11.1.jar",
+      "d9ad7f7eec75b256a809b2f7df9b20a5f1d44e2dc5a54082a7f7ead27a8b9ab0  /opt/spark/jars/spark-cassandra-connector-assembly_2.12-3.5.1.jar",
+      "openjdk version \"11.0.30\" 2026-01-20",
+      "OpenJDK Runtime Environment Temurin-11.0.30+7 (build 11.0.30+7)",
+      "OpenJDK 64-Bit Server VM Temurin-11.0.30+7 (build 11.0.30+7, mixed mode, sharing)",
+      "Welcome to",
+      "      ____              __",
+      "     / __/__  ___ _____/ /__",
+      "    _\\ \\/ _ \\/ _ `/ __/  '_/",
+      "   /___/ .__/\\_,_/_/ /_/\\_\\   version 3.5.7",
+      "      /_/",
+      "                        ",
+      "Using Scala version 2.12.18, OpenJDK 64-Bit Server VM, 11.0.30",
+      "Branch HEAD",
+      "Compiled by user runner on 2025-09-17T20:37:30Z",
+      "Revision ed00d046951a7ecda6429accd3b9c5b2dc792b65",
+      "Url https://github.com/apache/spark",
+      "Type --help for more information."
+    ],
+    "connectors": [
+      {
+        "sha256": "184f8bd4a3cd22299c49090d88b894f81fd7546b4ee64879519a0d76a685dbb8",
+        "maven_path": "org/apache/spark/spark-sql-kafka-0-10_2.12/3.5.7/spark-sql-kafka-0-10_2.12-3.5.7.jar",
+        "file": "spark-sql-kafka-0-10_2.12-3.5.7.jar",
+        "actual_sha256": "184f8bd4a3cd22299c49090d88b894f81fd7546b4ee64879519a0d76a685dbb8",
+        "verified": true
+      },
+      {
+        "sha256": "9701914db5c6d09628b58d2d2c1ccd2c9ea28f32f83dd6cb21f98b8237531ff4",
+        "maven_path": "org/apache/spark/spark-token-provider-kafka-0-10_2.12/3.5.7/spark-token-provider-kafka-0-10_2.12-3.5.7.jar",
+        "file": "spark-token-provider-kafka-0-10_2.12-3.5.7.jar",
+        "actual_sha256": "9701914db5c6d09628b58d2d2c1ccd2c9ea28f32f83dd6cb21f98b8237531ff4",
+        "verified": true
+      },
+      {
+        "sha256": "9d0a9058c8ede79db6e54ae378ed16fe8d1bead2894635a4aa6aa0b7981668c6",
+        "maven_path": "org/apache/kafka/kafka-clients/3.4.1/kafka-clients-3.4.1.jar",
+        "file": "kafka-clients-3.4.1.jar",
+        "actual_sha256": "9d0a9058c8ede79db6e54ae378ed16fe8d1bead2894635a4aa6aa0b7981668c6",
+        "verified": true
+      },
+      {
+        "sha256": "ea0505ee7515e58b1ac0e686e4d1a5d9f7d808e251a61bc371aa0595b9963f83",
+        "maven_path": "org/apache/commons/commons-pool2/2.11.1/commons-pool2-2.11.1.jar",
+        "file": "commons-pool2-2.11.1.jar",
+        "actual_sha256": "ea0505ee7515e58b1ac0e686e4d1a5d9f7d808e251a61bc371aa0595b9963f83",
+        "verified": true
+      },
+      {
+        "sha256": "d9ad7f7eec75b256a809b2f7df9b20a5f1d44e2dc5a54082a7f7ead27a8b9ab0",
+        "maven_path": "com/datastax/spark/spark-cassandra-connector-assembly_2.12/3.5.1/spark-cassandra-connector-assembly_2.12-3.5.1.jar",
+        "file": "spark-cassandra-connector-assembly_2.12-3.5.1.jar",
+        "actual_sha256": "d9ad7f7eec75b256a809b2f7df9b20a5f1d44e2dc5a54082a7f7ead27a8b9ab0",
+        "verified": true
+      }
+    ]
+  }
+}
