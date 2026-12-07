@@ -6,10 +6,12 @@ warning (ngoài khoảng normal, biên tính là normal) → normal.
 
 Yêu cầu `spark.sql.session.timeZone=UTC`: event_time được chuẩn hóa và đổi giờ địa phương dựa trên đó.
 """
+from typing import Optional
+
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from .catalog import CATALOG_COLUMNS, catalog_rows
+from .catalog import CATALOG_COLUMNS, catalog_rows, load_catalog
 from .schemas import (CATALOG_SCHEMA, ENVELOPE_SCHEMA, GROUND_TRUTH_SCHEMA, IRRIGATION_PAYLOAD_SCHEMA,
                       SENSOR_EVENT_SCHEMA)
 
@@ -160,6 +162,19 @@ BRONZE_COLUMNS = ("kafka_topic", "kafka_partition", "kafka_offset", "kafka_times
                   "dataset_id", "quality", "status", "error_reason", "processed_at", "date", "sensor_type")
 BRONZE_PARTITIONS = ("date", "sensor_type")
 UNKNOWN_SENSOR_TYPE = "_unknown"
+KAFKA_SOURCE_SCHEMA = ("key binary, value binary, topic string, partition int, offset long, timestamp timestamp, "
+                       "timestampType int")
+
+
+def bronze_schema(spark: SparkSession, catalog: Optional[dict] = None):
+    """Schema của bronze/sensor_readings (thứ tự `BRONZE_COLUMNS`), dựng từ `bronze_rows` trên một khung Kafka rỗng.
+
+    Đọc bronze phải dùng schema này, không để Spark suy schema từ footer: retention xóa thư mục `date=` cũ trong khi
+    `_spark_metadata` của file sink vẫn liệt kê file của chúng, mà Spark suy schema bằng footer của file đầu danh sách
+    (thường là file cũ nhất đã bị xóa). Có schema rồi, lọc theo `date` thì Spark bỏ qua partition đã xóa."""
+    doc = catalog or load_catalog()
+    empty = spark.createDataFrame([], KAFKA_SOURCE_SCHEMA)
+    return bronze_rows(empty, catalog_frame(spark, doc), doc["topology"]["timezone"]).select(*BRONZE_COLUMNS).schema
 
 
 def bronze_rows(kafka: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future_s: int = 60) -> DataFrame:

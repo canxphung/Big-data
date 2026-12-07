@@ -102,6 +102,28 @@ class CompactTest(unittest.TestCase):
         self.assertEqual(rows["m-6"]["source"], "device")
         self.assertEqual(tuple(c for c in rows["m-1"] if c != "variants"), SILVER_COLUMNS)
 
+    def test_b0_runs_after_retention_drops_the_oldest_day_of_the_file_sink(self):
+        """Q1 là file sink: retention xóa thư mục `date=` nhưng `_spark_metadata` vẫn liệt kê file của nó. Nếu để Spark
+        suy schema từ footer, nó mở file đầu danh sách (ngày cũ nhất, đã xóa) và B0 lỗi; B0 đọc bằng schema cố định."""
+        from batch.compact_and_clean import committed_bronze, run_date
+        from common import lake
+        from common.transforms import bronze_schema
+
+        staged, bronze = f"{self.tmp}/staged", lake.bronze_path(self.uri)
+        sample = self.sample()
+        old = [r for r in sample if r[4] == 7]                               # m-5 (offset 7): partition 05/12
+        for batch in (old, [r for r in sample if r not in old]):             # ngày cũ ở batch đầu của file sink
+            self.bronze(batch).write.mode("append").parquet(staged)
+            (self.spark.readStream.schema(bronze_schema(self.spark, CATALOG)).parquet(staged)
+             .writeStream.format("parquet").option("path", bronze).option("checkpointLocation", f"{self.tmp}/ckpt")
+             .partitionBy("date", "sensor_type").trigger(once=True).start().awaitTermination())
+        self.assertTrue(lake.delete(self.spark, f"{bronze}/date=2026-12-05", recursive=True))
+
+        committed = committed_bronze(self.spark, bronze)
+        self.assertTrue(any("/date=2026-12-05/" in f for f in committed))   # metadata vẫn liệt kê file đã xóa
+        result = run_date(self.spark, self.uri, DAY, committed, "_greenhouse", False, -1, "test")
+        self.assertEqual((result["status"], result["rows"]), ("written", 4))
+
     def test_schema_matches_contract(self):
         from batch.compact_and_clean import SILVER_COLUMNS, SILVER_PARTITIONS, silver_frame
 

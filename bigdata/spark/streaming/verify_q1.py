@@ -3,7 +3,8 @@
     docker compose --profile pipeline run --rm --no-deps spark_bronze \\
         /opt/spark/bin/spark-submit --master 'local[2]' /opt/app/streaming/verify_q1.py --last 50000
 
-Đọc bronze bằng `spark.read.parquet` (chỉ file đã commit trong `_spark_metadata`), rồi:
+Đọc bronze bằng `spark.read.parquet` (chỉ file đã commit trong `_spark_metadata`) với schema cố định, bỏ các ngày đã
+bị retention xóa (bản ghi của chúng có thể hiện thành lỗ hổng offset), rồi:
 
 - Theo từng partition Kafka: số dòng, offset nhỏ/lớn nhất, offset trùng (một offset nhiều dòng) và lỗ hổng (offset
   thiếu giữa nhỏ nhất và lớn nhất). Topic không compact, producer không transaction nên offset liên tục.
@@ -21,6 +22,7 @@ import argparse
 import json
 import logging
 import pathlib
+import re
 import sys
 import time
 
@@ -28,10 +30,12 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from common.catalog import load_catalog  # noqa: E402
+from common.transforms import bronze_schema  # noqa: E402
 from streaming.bronze_stream import build_spark, config_from_env  # noqa: E402
 
 LATE_AFTER_S = 120
 RECENT_S = 120
+DATE_DIR = re.compile(r"/date=(\d{4}-\d{2}-\d{2})/")
 
 
 def lake_files(spark, path: str) -> dict:
@@ -73,7 +77,13 @@ def main() -> int:
 
     listed_ms = int(time.time() * 1000)
     storage = lake_files(spark, cfg.output_path)  # trước khi đọc metadata: file đã commit nào cũng có trong danh sách
-    bronze = spark.read.parquet(cfg.output_path).withColumn("_file", F.input_file_name()).cache()
+    # Retention xóa thư mục `date=` cũ nhưng `_spark_metadata` vẫn liệt kê file của chúng: đọc với schema cố định
+    # (không suy từ footer) và chỉ các ngày còn trên lake (lọc partition nên Spark không mở file đã xóa).
+    oldest = min((m.group(1) for m in map(DATE_DIR.search, storage["files"]) if m), default=None)
+    bronze = spark.read.schema(bronze_schema(spark, catalog_doc)).parquet(cfg.output_path)
+    if oldest is not None:
+        bronze = bronze.filter(F.col("date").isNull() | (F.col("date") >= F.lit(oldest).cast("date")))
+    bronze = bronze.withColumn("_file", F.input_file_name()).cache()
     rows = bronze.count()
 
     per_partition = {}

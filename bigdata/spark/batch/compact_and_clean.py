@@ -114,13 +114,21 @@ def write_silver(silver, path: str) -> None:
      .parquet(path))
 
 
+def read_bronze(spark, bronze: str):
+    """Bronze với schema cố định (`bronze_schema`): file của partition đã bị retention xóa vẫn nằm trong
+    `_spark_metadata`, nên không được để Spark suy schema từ footer. Người gọi lọc theo `date`."""
+    from common.transforms import bronze_schema
+
+    return spark.read.schema(bronze_schema(spark)).parquet(bronze)
+
+
 def committed_bronze(spark, bronze: str) -> Set[str]:
-    """File bronze đã commit (theo `_spark_metadata`), đường dẫn đầy đủ."""
+    """File bronze đã commit (theo `_spark_metadata`), đường dẫn đầy đủ; có thể gồm file đã bị retention xóa."""
     from common import lake
 
     if not lake.exists(spark, bronze):
         return set()
-    return set(spark.read.parquet(bronze).inputFiles())
+    return set(read_bronze(spark, bronze).inputFiles())
 
 
 def run_date(spark, uri: str, day: date, committed: Set[str], scope_key: str, force: bool, orphan_min_age_s: int,
@@ -152,7 +160,7 @@ def run_date(spark, uri: str, day: date, committed: Set[str], scope_key: str, fo
         result["status"] = "unchanged"
         return result
 
-    rows = (spark.read.parquet(bronze).filter(F.col("date") == F.lit(day))
+    rows = (read_bronze(spark, bronze).filter(F.col("date") == F.lit(day))
             .select("date", "quality", "error_reason", "kafka_timestamp", *_KEPT).persist())
     try:
         quality = {f"{r['quality']}/{r['error_reason'] or '-'}": r["count"]
