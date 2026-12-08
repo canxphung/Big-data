@@ -100,4 +100,17 @@ elif [ "$MONGO_VALUE" = "password" ]; then
   echo "         value on a server with a fresh volume (openssl rand -hex 24)."
 fi
 
+# PostgreSQL (chỉ profile AI): như MongoDB, chỉ sinh khi .env vừa được tạo. Compose rơi về `postgres` nếu trống.
+PG_VALUE="$(env_value .env POSTGRES_PASSWORD)"
+if [ -z "$PG_VALUE" ]; then
+  if was_created ".env"; then
+    set_env_value .env POSTGRES_PASSWORD "$(random_hex 24)"
+    echo "Set POSTGRES_PASSWORD in .env (generated, not printed)"
+  else
+    echo "WARNING: POSTGRES_PASSWORD is empty in .env; Compose falls back to 'postgres' (only used with AI=1)."
+  fi
+elif [ "$PG_VALUE" = "postgres" ]; then
+  echo "WARNING: POSTGRES_PASSWORD is the default 'postgres'. Fine locally; use a strong value on a server."
+fi
+
 echo "=== Bootstrap completed successfully ==="
