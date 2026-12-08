@@ -73,7 +73,7 @@ def check_port(host, port):
 def main():
     parser = argparse.ArgumentParser(description="Kiểm tra môi trường local mà không in biến môi trường/secret")
     parser.add_argument("--mode", default=os.environ.get("MODE", "bigdata"),
-                        choices=["bigdata", "legacy", "ai", "tools", "pipeline", "backfill"])
+                        choices=["bigdata", "ai", "tools", "pipeline", "backfill"])
     parser.add_argument("--require-live", action="store_true", help="FAIL nếu HTTP/TCP endpoint không sẵn sàng")
     parser.add_argument("--min-free-gb", type=float, default=2.0)
     args = parser.parse_args()
@@ -94,8 +94,6 @@ def main():
                    result.stdout.strip() if result.returncode == 0 else "không kết nối được")
 
     compose = ["docker", "compose", "-f", "compose.yaml"]
-    if args.mode == "legacy":
-        compose += ["-f", "infra/compose/legacy.yaml"]
     result = run(compose + ["--profile", args.mode, "config", "--quiet"])
     report.add("PASS" if result.returncode == 0 else "FAIL", f"Compose/{args.mode}",
                "cú pháp, biến bắt buộc và interpolation hợp lệ" if result.returncode == 0

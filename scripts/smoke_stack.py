@@ -114,7 +114,7 @@ def main():
             assert request(web, auth_path + '/me', token=token)['email'] == credentials['email']
             health = request(web, core_path + '/health', token=token)
             assert health['status'] == 'healthy' and health['data_source'] == 'bigdata'
-            assert health['connections']['adafruit'] == 'skipped'
+            assert health['connections'] == {'data_source': 'bigdata', 'redis': 'ok'}
             snapshot = request(web, core_path + '/sensors/snapshot', token=token)
             expected_sensors = {'temperature', 'humidity', 'light', 'soil_moisture', 'co2',
                                 'soil_temperature', 'soil_ph', 'soil_ec', 'water_level', 'water_flow'}

@@ -72,10 +72,6 @@ USER_ENV_STRIP_KEYS = (
     "LAKE_REPLICATION",
     "DOMAIN",
     "CORE_WRITE_ROLES",
-    "FIREBASE_CREDENTIALS_PATH",
-    "FIREBASE_DATABASE_URL",
-    "ADAFRUIT_IO_USERNAME",
-    "ADAFRUIT_IO_KEY",
 )
 
 JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")

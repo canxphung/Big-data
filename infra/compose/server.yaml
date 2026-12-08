@@ -3,7 +3,7 @@
 # host nào, nên mọi request phải qua Caddy → nginx → gateway (xác thực + phân quyền).
 services:
   caddy:
-    profiles: [bigdata, legacy]
+    profiles: [bigdata]
     image: caddy:2.8.4-alpine
     ports:
       - "80:80"

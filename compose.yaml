@@ -2,7 +2,7 @@ name: da_cnpm_242 # Giữ project/volume cũ; smoke dùng project riêng.
 
 services:
   web:
-    profiles: [bigdata, legacy]
+    profiles: [bigdata]
     image: da_cnpm_242-web:local
     build:
       context: ./apps/web
@@ -22,7 +22,7 @@ services:
     restart: unless-stopped
 
   api_gateway:
-    profiles: [bigdata, legacy]
+    profiles: [bigdata]
     image: da_cnpm_242-api_gateway:local
     build: ./services/api-gateway
     ports:
@@ -50,7 +50,7 @@ services:
     restart: unless-stopped
 
   data_processor:
-    profiles: [bigdata, legacy]
+    profiles: [bigdata]
     image: da_cnpm_242-data_processor:local
     build: ./services/core-operations
     ports:
@@ -60,7 +60,6 @@ services:
     environment:
       API_HOST: 0.0.0.0
       API_PORT: "8000"
-      DATA_SOURCE: bigdata
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_DB: "0"
@@ -70,11 +69,6 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: ${CORE_KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
       # Lịch sử (/api/bigdata/readings) đọc Cassandra iot.sensor_readings; vắng thì API đó trả 503.
       CASSANDRA_HOST: ${CORE_CASSANDRA_HOST:-cassandra}
-      # Không đọc cloud credentials ở chế độ Big Data.
-      FIREBASE_CREDENTIALS_PATH: ""
-      FIREBASE_DATABASE_URL: ""
-      ADAFRUIT_IO_USERNAME: ""
-      ADAFRUIT_IO_KEY: ""
     depends_on:
       redis:
         condition: service_healthy
@@ -88,7 +82,7 @@ services:
     restart: unless-stopped
 
   user_auth_service:
-    profiles: [bigdata, legacy]
+    profiles: [bigdata]
     image: da_cnpm_242-user_auth_service:local
     build: ./services/auth
     environment:
@@ -116,7 +110,7 @@ services:
 
   redis:
     # `pipeline`: Spark Q5 ghi giá trị mới nhất vào đây.
-    profiles: [bigdata, legacy, ai, tools, pipeline]
+    profiles: [bigdata, ai, tools, pipeline]
     image: redis:7.2.4
     command: [redis-server, --appendonly, "yes", --appendfsync, everysec]
     volumes:
@@ -130,7 +124,7 @@ services:
     restart: unless-stopped
 
   mongodb:
-    profiles: [bigdata, legacy, tools]
+    profiles: [bigdata, tools]
     image: mongo:7.0.7
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:-root}

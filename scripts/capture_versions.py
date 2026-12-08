@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = ROOT / "deploy/env/runtime-manifest.json"
-PROFILES = ["bigdata", "legacy", "ai", "tools", "pipeline", "backfill"]
+PROFILES = ["bigdata", "ai", "tools", "pipeline", "backfill"]
 
 
 def run(command, timeout=60):

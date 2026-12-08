@@ -7,7 +7,7 @@ AI ?= 0
 PIPELINE ?= 0
 SERVER ?= 0
 DEV_SMALL ?= 0
-COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
+COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
 .PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status
 
@@ -28,7 +28,7 @@ help:
 	@echo "  make bench [EXPERIMENT=ALL|E1|E2|E3|E4] [RUN_ID=...] - Run benchmark suite E1-E4"
 	@echo "  make test-gateway    - Run API Gateway Go unit tests"
 	@echo "  make test-all        - Run all offline test suites"
-	@echo "  make config          - Validate selected Compose mode (bigdata/legacy/tools/pipeline)"
+	@echo "  make config          - Validate selected Compose mode (bigdata/tools/pipeline)"
 	@echo "  make build           - Build selected images"
 	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0, PIPELINE=0, SERVER=0)"
 	@echo "                         SERVER=1: chỉ Caddy mở 80/443 với HTTPS cho DOMAIN (xem docs/runbooks/server-deployment.md)"
