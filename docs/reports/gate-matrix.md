@@ -1,130 +1,158 @@
-# Ma trận Cổng G0–G4 (Bản nháp A07 trình A00 ký) — A00-06
+# Ma trận Gate Nghiệm thu G0a–G5 (A00-06)
 
-> [!IMPORTANT]
-> Tài liệu này là bản nháp tổng hợp bằng chứng do **A07** thực hiện để **A00** xem xét và ký nghiệm thu task `A00-06` (`task-board.md` giữ trạng thái chờ A00 ký, không tự đóng `DONE`).
+Báo cáo làm lại toàn bộ `A00-06` bám sát đúng bảng gate mục 9 của [`docs/PROJECT_UPGRADE_PLAN.md`](../../docs/PROJECT_UPGRADE_PLAN.md) và quy tắc trong [`docs/agents/A00-06-gate-plan.md`](../../docs/agents/A00-06-gate-plan.md).
 
-- **Commit tích hợp chạy toàn bộ Stage 6:** `d6cbcbb59feba571d912ba1e52a9e6336e05fe81` (`d6cbcbb`), kiểm tra lúc working tree sạch (`git status --porcelain` rỗng).
-- **Evidence JSON gốc cho `d6cbcbb`:**
-  - Phần A (khi `da_cnpm_242` dừng): [`artifacts/a07/20261208-gate-d6cbcbb/part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json)
-  - Phần B (sau `make up MODE=bigdata PIPELINE=1` trên `da_cnpm_242`): [`artifacts/a07/20261208-gate-d6cbcbb/part_b.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_b.json)
-- **Các báo cáo thành phần gắn kèm (cùng chuỗi commit Stage 1–5 trước `d6cbcbb`):**
-  - Stage 1 (`A07-05`): [`docs/reports/fault-matrix.md`](../../docs/reports/fault-matrix.md) (`83446b2` / `af2cf08`)
-  - Stage 2 (`A03-07` host sleep): [`docs/reports/host-sleep.md`](../../docs/reports/host-sleep.md) (`e085d80`)
-  - Stage 3 (`A01-07` tài nguyên 3×4): [`docs/reports/resources.md`](../../docs/reports/resources.md) (`4f2fa87`)
-  - Stage 4 (`A07-06` / `A02-06` benchmark): [`docs/reports/benchmark.md`](../../docs/reports/benchmark.md) (`f22925e` / `446ed56`)
-  - Stage 5 (`A07-07` checkout sạch & demo): [`docs/reports/demo-script.md`](../../docs/reports/demo-script.md) (`df68b29` / `7d81db0`)
+## 1. Thông tin lượt kiểm tra & vận hành stack
+
+- **Commit tích hợp (`HEAD`, working tree sạch lúc bắt đầu):** `9d39407408b8bacc0af45ed604256fe5141b71d1` (`9d39407`)
+- **Ngày chạy:** `2026-12-08` (`+07:00`)
+- **Cấu hình máy & runtime:** Linux `6.6.114.1-microsoft-standard-WSL2` x86_64, `20` logical CPU, `16.589.582.336 B` RAM (`≈ 15,45 GiB`), Docker CLI `29.5.2` / Docker Daemon `29.2.1`, Python `3.10.20`, Node `v24.14.0` (`npm 11.9.0`), Go `1.25.8`, Spark `3.5.7` (Scala `2.12.18`, Java `11.0.30` trong image `da_cnpm_242-spark:local`).
+- **Quyết định đang áp dụng (`docs/agents/A07-local-plan.md` mục "Đã chốt"):**
+  - **Q1:** Cho phép dừng tạm stack chính `da_cnpm_242` bằng `make down` (giữ nguyên volume) để nhường RAM cho các project cô lập, sau đó khởi động lại và xác nhận sức khỏe.
+  - **Q2:** Tài khoản test chỉ được tạo trong MongoDB của các project cô lập (`greenhouse-*`, `gh-clean-*`) với mật khẩu ngẫu nhiên, không tạo tài khoản trên `da_cnpm_242`, không in mật khẩu/JWT ra log, báo cáo hay ảnh.
+  - **Q3:** Giữ nguyên toàn bộ volume đã tạo sau kiểm thử; không bao giờ chạy `docker compose down -v`.
+- **Cửa sổ dừng và khởi động lại stack chính `da_cnpm_242`:**
+  - **Dừng (`make down`):** `2026-12-08T21:34:14+07:00` → `2026-12-08T21:34:19+07:00` (`rc=0`, giữ nguyên volume).
+  - **Chạy lại (`make up MODE=bigdata PIPELINE=1`):** `2026-12-08T22:20:55+07:00` → `2026-12-08T22:22:06+07:00` (`rc=0`, `70,61 s`).
+  - **Kiểm tra sau phục hồi:** `make doctor` `rc=0` (`0 FAIL`, chỉ `WARN` `ai_service:8080` do không bật `AI=1`), `http://localhost:5173/` HTTP `200`, `http://localhost:8000/api/v1/health` HTTP `200`, `http://localhost:8001/health` HTTP `200`, `/api/bigdata/zones` trả `12` zone (`stale=0`), `/api/bigdata/pipeline/metrics` `status="ok"`, `ingest_rate_1m=16.067`, `spark_lag_events=0`.
 
 ---
 
-## 1. Tổng quan trạng thái Gate
+## 2. Bảng tổng hợp Gate & Mốc R0–R4
 
-| Gate | Phạm vi chính | Trạng thái trên `d6cbcbb` | Tóm tắt điều kiện / mục mở |
+| Gate | Kết quả | PASS | FAIL | NOT_RUN | Mốc tương ứng (mục 9) | Đạt mốc |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| G0a — Repo/contracts | **PASS** | 4 | 0 | 0 | Cho phép mở worker | **Đạt** |
+| G0b — App nền | **PASS** | 6 | 0 | 0 | R0 | **Đạt** |
+| G1 — Ingestion/storage | **PASS** | 4 | 0 | 0 | Đầu vào streaming | **Đạt** |
+| G2 — Pipeline bền | **PASS** | 4 | 0 | 0 | R1 | **Đạt** |
+| G3 — App local | **NOT_RUN** | 7 | 0 | 1 | R2 | Chưa đạt (`NOT_RUN`) |
+| G4 — Big Data local | **FAIL** | 4 | 2 | 2 | R3 | Chưa đạt (`FAIL`) |
+| G5 — Cloud đã thử | **NOT_RUN** | 0 | 0 | 3 | R4 / P7 đầy đủ | Chưa đạt (`NOT_RUN`) |
+| **Tổng cộng** | — | **29** | **2** | **6** | — | — |
+
+---
+
+## 3. Bảng chi tiết từng gate
+
+### G0a — Repo/contracts — PASS
+
+| Tiêu chí (mục 9) | Cách chứng minh | Kết quả | Commit | Evidence | Issue mở |
+| --- | --- | --- | --- | --- | --- |
+| Baseline commit | `git rev-list --max-parents=0 HEAD` → `6b9d69d` (`init commit`); A00-01 (`F01`) → `7a3ad05`; A00-02 (`git log --oneline --grep "move directories to target layout"`) → `68534a4` | PASS | `9d39407` | [`task-board.md`](../../docs/agents/task-board.md) | — |
+| Migration manifest | Kiểm tra 8 ánh xạ trong `docs/agents/migration-manifest.md` trên `HEAD`: 8/8 `new_path` tồn tại (`apps/web/`, `services/api-gateway/`, `services/auth/`, `services/core-operations/`, `services/ai/`, `docs/design/bigdata-design.md`, `docs/runbooks/local-development.md`, `compose.yaml`), 8/8 `old_path` không còn (`old_exists=False`), khớp layout trong `AGENTS.md` | PASS | `9d39407` | [`migration-manifest.md`](../../docs/agents/migration-manifest.md) · [`AGENTS.md`](../../AGENTS.md) | — |
+| UTF-8 ignore đúng | Kiểm tra byte `.gitignore` bằng Python (`utf8_ok=True`, `has_bom=False`, `has_nul=False`, `749 B`); `git check-ignore -v .env services/auth/.env apps/web/.env artifacts/x apps/web/node_modules` chặn đúng 5 file/thư mục nhạy cảm & generated, không chặn `.env.example` và `services/auth/.env.example` | PASS | `9d39407` | [`.gitignore`](../../.gitignore) | — |
+| Contract fixtures + owner map | `make test-contracts` (`19 passed`, `rc=0`) và `python3 packages/contracts/build_catalog.py && git diff --exit-code -- packages/contracts/sensor_catalog.json services/core-operations/config/sensor_catalog.py` (`rc=0`); bảng "**Sở hữu:**" A00–A08 trong `docs/PROJECT_UPGRADE_PLAN.md` phủ mọi thư mục của layout `AGENTS.md` (cùng `.github/` → A07, `tests/` → A07, `scripts/` tách theo miền A01/A02/A07) | PASS | `9d39407` | [`offline_part1.json`](../../artifacts/a07/20261208-gate-9d39407/offline_part1.json) · [`PROJECT_UPGRADE_PLAN.md`](../../docs/PROJECT_UPGRADE_PLAN.md) | — |
+
+### G0b — App nền — PASS
+
+| Tiêu chí (mục 9) | Cách chứng minh | Kết quả | Commit | Evidence | Issue mở |
+| --- | --- | --- | --- | --- | --- |
+| Build/check đã chọn chạy được | `make config` PASS ở `bigdata`, `bigdata PIPELINE=1`, `bigdata AI=1`, `bigdata PIPELINE=1 AI=1`, `DEV_SMALL=1`, `pipeline`, `tools`, `backfill`, và `legacy` (lỗi rõ `rc=2` khi thiếu biến, `rc=0` với biến config-only); `make test-contracts` (`19 pass`), `make test-unit` (`109 pass`, 1 skip legacy xét riêng ở G3), `make test-bigdata` (`175 pass`, `54 skip` chạy đủ qua `make test-spark` `50/50` + `test_redis_latest` với Redis `4/4` = `229/229`), `make test-core-scripts` (`2 pass`, 15 opt-in live/HTTP xét ở G3), `make test-gateway && cd services/api-gateway && go vet ./...` (`rc=0`), Jest `services/auth` trên MongoDB `7.0.7` (`2 suites, 14/14 pass`), `cd apps/web && npm run lint && npm run build` (`0 error, 0 warning`, `rc=0`), `make smoke` (`rc=0`) dựng 6 image & container, `scripts/capture_versions.py` (`rc=0`, 5 connector JAR `verified=True`) | PASS | `9d39407` | [`offline_part1.json`](../../artifacts/a07/20261208-gate-9d39407/offline_part1.json) · [`test_spark.json`](../../artifacts/a07/20261208-gate-9d39407/test_spark.json) · [`runtime-manifest.json`](../../artifacts/a07/20261208-gate-9d39407/runtime-manifest.json) · [`isolated_unit_integration.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_unit_integration.json) | — |
+| auth bypass/JWT/cache/ngưỡng — Auth bypass (F02) | `services/api-gateway/internal/auth/auth_test.go`: `TestPublicRequestMatching`, `TestAnonymousWritesToPublicReadPathsRejected`, `TestCoreWritesRequireRole` (`go test ./... -count=1` PASS, `rc=0`) | PASS | `9d39407` | [`auth_test.go`](../../services/api-gateway/internal/auth/auth_test.go) · [`offline_part1.json`](../../artifacts/a07/20261208-gate-9d39407/offline_part1.json) | — |
+| auth bypass/JWT/cache/ngưỡng — JWT (F03) | `services/api-gateway/internal/auth/auth_test.go`: `TestMiddleware` (reject garbage, expired, refresh token), `TestSubjectMapsToUserID` (`sub` → `UserID`); `services/auth/tests/auth.test.js`: `Should login a user and return tokens`, `Should refresh token with valid refresh token`, `Should reject a revoked refresh token` (`14/14` PASS) | PASS | `9d39407` | [`auth_test.go`](../../services/api-gateway/internal/auth/auth_test.go) · [`auth.test.js`](../../services/auth/tests/auth.test.js) · [`isolated_unit_integration.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_unit_integration.json) | — |
+| auth bypass/JWT/cache/ngưỡng — Cache (F07/F09) | `tests/unit/test_core_ports.py`: `InjectionTest::test_collector_reads_from_injected_source_and_stores` (chạy `collect_latest_data` qua `base_collector.py:240` gọi `_cache_reading(reading, ttl=600)`), `InjectionTest::test_collector_does_not_cache_fabricated_zero_on_bad_payload` (không cache `0.0` khi payload lỗi), `InjectionTest::test_optimized_data_manager_uses_the_single_data_manager` (`OptimizedDataManager is DataManager`); ghi chú: `_snapshot_cache_ttl` `3 s` chưa có unit test assert giá trị TTL riêng | PASS | `9d39407` | [`test_core_ports.py`](../../tests/unit/test_core_ports.py) · [`offline_part1.json`](../../artifacts/a07/20261208-gate-9d39407/offline_part1.json) | — |
+| auth bypass/JWT/cache/ngưỡng — Ngưỡng (F08) | `tests/unit/test_core_status_thresholds.py`: `ThresholdTest::test_temperature`, `ThresholdTest::test_humidity`, `ThresholdTest::test_soil_moisture`, `ThresholdTest::test_every_static_sensor_matches_catalog_rule` + `tests/contracts/test_contracts.py`: `CatalogTest::test_temperature_boundaries`, `CatalogTest::test_humidity_and_soil_moisture_critical_high_not_warning` (`109/110` & `19/19` PASS) | PASS | `9d39407` | [`test_core_status_thresholds.py`](../../tests/unit/test_core_status_thresholds.py) · [`offline_part1.json`](../../artifacts/a07/20261208-gate-9d39407/offline_part1.json) | — |
+| Lỗi nền còn lại có ID/owner | Đối chiếu đủ bảng `F01–F16` (mục 2 plan): `F01` (`7a3ad05`), `F02/F03/F07/F08` (`47cfa62`), `F04/F05/F11/F14` (`ff5b55e`), `F06/F09` (`ee07fba`/`26f3bbc`), `F10` (`A05-05`), `F12` (`A00-03`/`A05-02`), `F13` (đã bỏ `redis` khỏi `services/auth`), `F15` (`b324ac7`), `F16` (`fc2b81f`) đều đã sửa ở code; các mục kiểm tra còn mở ngoài phạm vi offline đã gán ID/owner (`F06/F16` live legacy → A04/A07; `F15` AI API live → A01; `F13` block config `db.redis` thừa ở `services/auth/src/infrastructure/config/index.js` và audit `npm ci` → A04) | PASS | `9d39407` | [`PROJECT_UPGRADE_PLAN.md`](../../docs/PROJECT_UPGRADE_PLAN.md) · [`task-board.md`](../../docs/agents/task-board.md) | — |
+
+### G1 — Ingestion/storage — PASS
+
+| Tiêu chí (mục 9) | Cách chứng minh | Kết quả | Commit | Evidence | Issue mở |
+| --- | --- | --- | --- | --- | --- |
+| MQTT→Kafka fixture | `docker compose exec -T mqtt_bridge python -m mqtt_bridge.verify --duration 30` trên `greenhouse-gate-9d39407-v2`: MQTT `500` tin / `497` ID → Kafka khớp `497/497`, `Thiếu: 0`, `Trùng: 4`, p99 ingest `52 ms` (`rc=0`); `make test-bigdata` chạy `bigdata/tests/test_bridge.py` (`34` tests gồm `test_contract_fixtures_round_trip`, `test_every_branch_matches_raw_envelope_schema`) PASS | PASS | `9d39407` | [`isolated_full_gate_run.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_full_gate_run.json) · [`test_bridge.py`](../../bigdata/tests/test_bridge.py) | — |
+| Session recovery | `make fault-matrix CASE=F1,F2 RUN_ID=20261208-gate-faults-infra` trên `greenhouse-fault-20261208-gate-faults-infra`: `F1` tắt `mqtt_bridge` 60 s (`44,47 s`, `1.838/1.838`, `0` mất/trùng), `F2` restart Kafka (`84,66 s`, `1.502/1.502`, `0` mất/trùng); `make fault-downlink` trên `downlink-fault-20261208-214407-3ceb508d`: `rc=0`, exit `70` sau PUBACK trước commit, `2` delivery cùng `command_id`, consumer lag `0` | PASS | `9d39407` | [`matrix.json`](../../artifacts/fault/20261208-gate-faults-infra/matrix.json) · [`fault_downlink_run.json`](../../artifacts/a07/20261208-gate-9d39407/fault_downlink_run.json) | — |
+| Init HDFS/CQL/Redis | Trên `greenhouse-gate-9d39407-v2` (volume mới): `kafka_init`, `cassandra_init`, `hdfs_init` đều `Exited (0)` và chạy lại `hdfs_init` idempotent `rc=0`; `make smoke` trên `greenhouse-smoke-20261208-213434-22b6203d` khởi tạo Redis/MongoDB sạch `rc=0` | PASS | `9d39407` | [`isolated_full_gate_run.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_full_gate_run.json) · [`report.json`](../../artifacts/smoke/20261208-213434-22b6203d/report.json) | — |
+| Persistence/connection smoke | `make smoke` (`rc=0`): Redis AOF + cấu hình core qua container recreate; `F5` trên `greenhouse-fault-20261208-gate-faults`: dừng/bật Cassandra (`3.943/3.943`, `0` mất/trùng); `F7` trên `greenhouse-fault-20261208-gate-faults-infra`: dừng/bật datanode (`15.549/15.549`, `0` mất/lỗ hổng); `make test-integration` với `REDIS_TEST_URL` trên Redis `7.2.4` (`16/16` PASS) | PASS | `9d39407` | [`report.json`](../../artifacts/smoke/20261208-213434-22b6203d/report.json) · [`matrix.json`](../../artifacts/fault/20261208-gate-faults/matrix.json) · [`matrix.json`](../../artifacts/fault/20261208-gate-faults-infra/matrix.json) · [`isolated_unit_integration.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_unit_integration.json) | — |
+
+### G2 — Pipeline bền — PASS
+
+| Tiêu chí (mục 9) | Cách chứng minh | Kết quả | Commit | Evidence | Issue mở |
+| --- | --- | --- | --- | --- | --- |
+| Bronze full provenance | `make verify-bronze LAST=50000` chỉ đọc trên `da_cnpm_242` (`rc=0`, `2.640.285` dòng bronze, đối chiếu `300.000` offset Kafka across 6 partition: `missing=0`, `not_in_kafka=0`, `bytes_or_key_mismatch=0`, `orphan_files=0`, `0` lỗ hổng); và trên `greenhouse-gate-9d39407-v2` (`rc=0`, `4.891/4.891` dòng khớp Kafka, `0` lỗi) | PASS | `9d39407` | [`main_stack_readonly.json`](../../artifacts/a07/20261208-gate-9d39407/main_stack_readonly.json) · [`isolated_full_gate_run.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_full_gate_run.json) | — |
+| Cassandra logical uniqueness | `F3` (`4.078/4.078` trong `20261208-gate-faults-infra`) và `F5` (`3.943/3.943` trong `20261208-gate-faults`) chạy `verify_q2.py` `missing=0, duplicate=0`; đối chiếu `E4` (`2026-12-06`) trên `da_cnpm_242`: Silver `1.419.207` = Cassandra `1.419.207` (`diff=0`) | PASS | `9d39407` | [`matrix.json`](../../artifacts/fault/20261208-gate-faults-infra/matrix.json) · [`matrix.json`](../../artifacts/fault/20261208-gate-faults/matrix.json) · [`E4.json`](../../artifacts/bench/20261208-gate-e4/E4.json) | — |
+| Monotonic latest | Chạy với Redis `7.2.4` (`REDIS_TEST_URL=redis://127.0.0.1:16379/14`): `bigdata/tests/test_redis_latest.py::RedisLuaTest` (`test_newer_overwrites_older_is_ignored`, `test_same_event_time_uses_seq`, `test_water_level_and_active_zones`, `test_core_repository_reads_what_q5_writes` `4/4` PASS, tổng `6/6` PASS `rc=0`); `F3` trên `9d39407` xác nhận key Redis không lùi; dùng lại `F6` từ `0f3f3de` (`artifacts/fault/20261208-205600-fault-fix2/F6.json`, `git diff --stat 0f3f3de..9d39407 -- services/core-operations/ bigdata/ compose.yaml infra/ scripts/fault_matrix.py` rỗng) | PASS | `9d39407` / `0f3f3de` | [`isolated_unit_integration.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_unit_integration.json) · [`matrix.json`](../../artifacts/fault/20261208-gate-faults-infra/matrix.json) · [`F6.json`](../../artifacts/fault/20261208-205600-fault-fix2/F6.json) | — |
+| Watermark/restart tests | `make test-spark` (`50/50` PASS, `rc=0`): `bigdata/tests/test_spark_transforms.py` (`SparkTransformTest::test_aggregate_1m_counts_each_message_once`, `test_alert_function_round_trips_state_and_sets_timeout`, `test_alert_inputs_skip_untrusted_event_time`) và `make test-bigdata`: `bigdata/tests/test_pipeline_metrics.py` (`PipelineMetricsTest::test_rates_use_serving_query_only_and_window`, `test_idle_batches_and_unset_watermark`); cộng restart thật `F3` (`40,32 s`), `F4` (`36,04 s`), `F7` (`24,62 s`) PASS trên `9d39407` | PASS | `9d39407` | [`test_spark.json`](../../artifacts/a07/20261208-gate-9d39407/test_spark.json) · [`matrix.json`](../../artifacts/fault/20261208-gate-faults-infra/matrix.json) | — |
+
+### G3 — App local — NOT_RUN
+
+| Tiêu chí (mục 9) | Cách chứng minh | Kết quả | Commit | Evidence | Issue mở |
+| --- | --- | --- | --- | --- | --- |
+| Gateway/auth/API/web — Gateway/auth | `make smoke` (`rc=0`: JWT/RBAC 401 & 403, `create-admin`, rate limit per IP), `make test-gateway && go vet ./...` (`rc=0`), `services/auth` Jest trên MongoDB `7.0.7` (`14/14` PASS), và `greenhouse-gate-9d39407-v2` qua Gateway (ẩn danh `401`, user bơm `403`, admin login `200`) | PASS | `9d39407` | [`report.json`](../../artifacts/smoke/20261208-213434-22b6203d/report.json) · [`isolated_unit_integration.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_unit_integration.json) · [`isolated_full_gate_run.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_full_gate_run.json) | — |
+| Gateway/auth/API/web — API | `tests/unit` (`109/110`: `test_readings_api.py`, `test_history_api.py`, `test_daily_stats_api.py`, `test_pump_commands.py`, `test_dependency_recovery.py`); `F5` (`32,58 s`) và `F8` (`28,8 s`) PASS trực tiếp trên `9d39407`; `F6` PASS dùng lại từ `0f3f3de` (`14,67 s`, `git diff --stat 0f3f3de..9d39407 -- services/core-operations/ bigdata/ compose.yaml infra/ scripts/fault_matrix.py` rỗng) | PASS | `9d39407` / `0f3f3de` | [`matrix.json`](../../artifacts/fault/20261208-gate-faults/matrix.json) · [`F6.json`](../../artifacts/fault/20261208-205600-fault-fix2/F6.json) · [`fault-matrix.md`](fault-matrix.md) | — |
+| Gateway/auth/API/web — Web | `cd apps/web && npm run lint && npm run build` (`rc=0`, 0 error, 0 warning); Chromium `147.0.7727.15` headless trên `greenhouse-web2-9d39407` với tài khoản Q2 cô lập: login `admin` → `/admin`, điều hướng `/`, `/bigdata`, `/zones/gh01/z1`, `/alerts`, bấm bật/tắt bơm (`202` → `applied`), đăng nhập `user` xác nhận nút bơm bị ẩn & hiện thông báo quyền, `consoleErrors=[]`, `pageErrors=[]`, `badResponses=[]`, `pwLeaked=false` | PASS | `9d39407` | [`playwright_ui_gate.json`](../../artifacts/a07/20261208-gate-9d39407/playwright_ui_gate.json) · [`web_home.png`](../../artifacts/a07/20261208-gate-9d39407/web_home.png) · [`web_bigdata.png`](../../artifacts/a07/20261208-gate-9d39407/web_bigdata.png) · [`web_alerts.png`](../../artifacts/a07/20261208-gate-9d39407/web_alerts.png) | — |
+| 12 zone/111 streams | Chỉ đọc trên `da_cnpm_242`: `GET http://localhost:8001/api/bigdata/zones` trả `3` nhà kính × `4` zone = `12` zone (`stale=0`); `docker compose -p da_cnpm_242 exec -T redis redis-cli --scan --pattern "gh:*:latest*"` đếm đúng `111` key (`108` zone + `3` `water_level`) | PASS | `9d39407` | [`main_stack_readonly.json`](../../artifacts/a07/20261208-gate-9d39407/main_stack_readonly.json) | — |
+| 10 card đúng scope | API trên `da_cnpm_242` (`GET /api/bigdata/zones/gh01/z1/latest`): đủ `10` sensor, riêng `water_level` có `scope="greenhouse"`, `9` sensor còn lại `scope="zone"`; Chromium `147.0.7727.15` trên `/zones/gh01/z1` (`greenhouse-web2-9d39407`) xác nhận `10` thẻ `SensorTile` và đúng `1` huy hiệu `"Nhà kính"` trên thẻ `Mực nước bồn chứa` | PASS | `9d39407` | [`main_stack_readonly.json`](../../artifacts/a07/20261208-gate-9d39407/main_stack_readonly.json) · [`playwright_ui_gate.json`](../../artifacts/a07/20261208-gate-9d39407/playwright_ui_gate.json) · [`web_zone_gh01_z1.png`](../../artifacts/a07/20261208-gate-9d39407/web_zone_gh01_z1.png) | — |
+| Command ACK | `F9` (`21,28 s`, 2 result giống hệt & 1 lần bơm), `F10` (`17,25 s`, `expired` & 0 lần bơm), `F11` (`make fault-downlink` exit `70`, lag `0`) PASS trên `9d39407`; `greenhouse-gate-9d39407-v2` qua Gateway `POST /pump/on` → `202` → `applied`, `state="on"` rồi `/pump/off` → `202` → `applied`; Playwright UI trên `greenhouse-web2-9d39407` bấm `Bật 1 phút` → `"Lệnh bật thiết bị đã thực hiện"` → `Tắt` → `"Lệnh tắt thiết bị đã thực hiện"` | PASS | `9d39407` | [`matrix.json`](../../artifacts/fault/20261208-gate-faults/matrix.json) · [`fault_downlink_run.json`](../../artifacts/a07/20261208-gate-9d39407/fault_downlink_run.json) · [`isolated_full_gate_run.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_full_gate_run.json) · [`playwright_ui_gate.json`](../../artifacts/a07/20261208-gate-9d39407/playwright_ui_gate.json) | — |
+| Legacy regression — offline & config (`MODE=legacy`) | `tests/unit/test_core_ports.py`, `test_bigdata_mode_no_credentials.py` PASS; `make config MODE=legacy` fail-fast `rc=2` khi thiếu biến và `rc=0` với giá trị giả config-only | PASS | `9d39407` | [`offline_part1.json`](../../artifacts/a07/20261208-gate-9d39407/offline_part1.json) | — |
+| Legacy regression — live Adafruit/Firebase | `test_legacy_adafruit_client_implements_ports` skip (`Adafruit_IO`/`paho` chưa cài) và `13` test trong `services/core-operations/test` (`test_connection`, `test_irrigation`, `test_sensors` Cloud/Live + `test_system` cần `CORE_TEST_URL`) skip | **NOT_RUN** | `9d39407` | [`offline_part1.json`](../../artifacts/a07/20261208-gate-9d39407/offline_part1.json) | **A04 / A07** (`A04-02`, `A04-04`): thiếu `Adafruit_IO`/`paho`, `CORE_TEST_URL`, `RUN_LIVE_TESTS=1` & credentials Firebase/Adafruit IO thật |
+
+### G4 — Big Data local — FAIL
+
+| Tiêu chí (mục 9) | Cách chứng minh | Kết quả | Commit | Evidence | Issue mở |
+| --- | --- | --- | --- | --- | --- |
+| Batch/ML artifacts — `batch-status` và artifact B0–B3 | `make batch-status` trên `da_cnpm_242` (`rc=0`, chu kỳ `b0` `28,8 s` & `b1` `13,6 s` `ok`); HDFS trên `da_cnpm_242` còn `/iot/gold/{hourly_features,correlation,anomalies,anomaly_evaluation,features_5m}`, `/iot/gold/_reports/b2/day=2026-12-{05,06,07}.json`, `/iot/backfills/bf-30d/models/soil_moisture/20261030-ebeb648d7a/report.json`; chứng minh code batch/ML không đổi từ `cc28919`: `git diff --stat cc28919..9d39407 -- bigdata/spark/batch/ bigdata/spark/ml/ bigdata/spark/common/` → rỗng (`0` file đổi) | PASS | `9d39407` / `cc28919` | [`main_stack_readonly.json`](../../artifacts/a07/20261208-gate-9d39407/main_stack_readonly.json) · [`main_restore_and_volumes.json`](../../artifacts/a07/20261208-gate-9d39407/main_restore_and_volumes.json) · [`task-board.md`](../../docs/agents/task-board.md) | — |
+| Batch/ML artifacts — Chạy `b3` trên lake mới ở HEAD | Trên `greenhouse-gate-9d39407-v2`, cả `scheduler.py` (`b3` tuần `2026-W50`, `attempts=2`) lẫn lệnh tay `make b3` (`train_soil_moisture.py --to yesterday --days 14`) đều thoát `rc=1` tại `train_soil_moisture.py:352` (`AnalysisException: [UNABLE_TO_INFER_SCHEMA] Unable to infer schema for Parquet`) thay vì trả trạng thái `insufficient_data` | **FAIL** | `9d39407` | [`isolated_full_gate_run.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_full_gate_run.json) · [`train_soil_moisture.py`](../../bigdata/spark/batch/train_soil_moisture.py#L352) | **A06** (`A06-06`, `A06-07`): `write_features`/`train_soil_moisture.py` đọc thư mục `gold/features_5m` rỗng hoặc chưa tồn tại nên crash `rc=1` khi chạy lần đầu trên lake chưa đủ ngày lịch sử |
+| Data quality evaluation | `verify_q6.py` (`verify-archive`) trên project cô lập mới `greenhouse-gate-9d39407-v2` (`rc=0`, đối chiếu Kafka: `ground_truth` `89/89`, `malformed` `3/3`, `duplicate` `18/18`, `spike` `2/2`, `late` `9/9`, `irrigation_events` `18/18`, `0` missing/mismatch); cộng B2 `anomaly_evaluation` trên `bf-30d` (`zscore_local` `18.229/18.274` spike, precision `0,997`) với `git diff --stat cc28919..9d39407 -- bigdata/spark/batch/ bigdata/spark/ml/ bigdata/spark/common/` rỗng | PASS | `9d39407` / `cc28919` | [`isolated_full_gate_run.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_full_gate_run.json) · [`task-board.md`](../../docs/agents/task-board.md) | — |
+| E1–E5 — E1 (Capacity & mục tiêu `5.000 msg/s`) | Dùng lại từ `446ed56` (`git diff --stat 446ed56..9d39407 -- bigdata/ compose.yaml infra/ scripts/bench.py` → rỗng): ổn định tối đa **`1.994,72 msg/s`** (`30×6×8`, 15 phút, `0` restart), tại `r5000` (`40×6×15`) Kafka chỉ nhận **`2.973,37 msg/s`** (`59,71% < 90%`, `generator_limited=true`, `simulator` CPU `142,1%`, `spark_streaming` `99,97%` của `3g` & restart `2` lần ở lượt 15 phút) | **FAIL** | `446ed56` | [`benchmark.md`](benchmark.md) · [`E1_r2000.json`](../../artifacts/bench/20261208-184600-e1-15m/E1_r2000.json) · [`E1_ladder.json`](../../artifacts/bench/20261208-174000-bench/E1_ladder.json) | **A02 / A01 / A00** (`A02-06`, `A01-07`): chưa đạt mục tiêu `5.000 msg/s` (nút cổ chai `simulator` đơn tiến trình MQTT QoS 1 và `spark_streaming` `mem_limit: 3g`) |
+| E1–E5 — E2 (Latency browser) & E3 (Scale 3/12 partition) | Trong `docs/reports/benchmark.md` (`446ed56`, `git diff --stat 446ed56..9d39407 -- bigdata/ compose.yaml infra/ scripts/bench.py` rỗng): đã đo `E2` API `/latest` 1 s (`4.528 / 7.081 ms` ở trigger `5 s`) và `E3` `local[2]` vs `local[4]` ở 6 partition; nhưng còn thiếu đo sensor→browser realtime cho `E2` và 3/12 partition cho `E3` (cùng phần lõi `/latest` sau `cad92a4`/`0f3f3de` chưa benchmark lại E2) | **NOT_RUN** | `446ed56` | [`benchmark.md`](benchmark.md) · [`E2.json`](../../artifacts/bench/20261208-174000-bench/E2.json) · [`E3.json`](../../artifacts/bench/20261208-174000-bench/E3.json) | **A07 / A01** (`A07-06`, `A03-07`): cần chạy E2 (đo browser + core `0f3f3de`) và benchmark 3/12 partition Kafka nếu đủ tài nguyên |
+| E1–E5 — E4 (Storage/query) & E5 (Recovery `F3`) | `make bench EXPERIMENT=E4 RUN_ID=20261208-gate-e4` (`rc=0`, ngày `2026-12-06`): Kafka `1.424.172` = Bronze `1.424.172` (`242,86 B/rec`) → Silver `1.419.207` (`57,63 B/rec`) = Cassandra `1.419.207` (`66,09 B/rec`), `row_count_match=true` 20/20 cửa sổ, API `/readings` p50 `17,26 → 15,83 ms` (p95 `33,86 → 18,93 ms`) vs Spark SQL p50 `223,36 → 199,60 ms` (p95 `543,10 → 257,98 ms`); `E5` chạy qua `F3` trên `9d39407` (`40,32 s`, `4.078/4.078`, `0` mất/trùng, Redis không lùi) | PASS | `9d39407` | [`E4.json`](../../artifacts/bench/20261208-gate-e4/E4.json) · [`matrix.json`](../../artifacts/fault/20261208-gate-faults-infra/matrix.json) | — |
+| CI | Workflow `.github/workflows/ci.yml` đã cấu hình 8 job (`changes`, `contracts`, `web`, `gateway`, `auth`, `python-unit`, `bigdata-unit`, `spark-transform`, `redis-integration`) và các lệnh tương đương đã PASS local trên `9d39407`, nhưng repo chưa có remote GitHub nên workflow chưa chạy trên GitHub Actions | **NOT_RUN** | `9d39407` | [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) · [`task-board.md`](../../docs/agents/task-board.md) | **A07 / A00** (`A07-02`): cần remote GitHub và kích hoạt GitHub Actions để chạy workflow thật |
+| Demo từ checkout sạch | Clone sạch từ `9d39407` với `COMPOSE_PROJECT_NAME=gh-clean-9d39407`: `make bootstrap` (`rc=0`), `make doctor` trước up (`0 FAIL`), `make up MODE=bigdata PIPELINE=1` (`rc=0`, `98,51 s`), `make doctor` sau up (`0 FAIL`), `create-admin` + login `200`, Web `200`, `/zones` 12, `/zones/gh01/z1/latest` 10 sensor `water_level` scope `greenhouse`, `make verify-bronze LAST=5000` (`rc=0`), `make batch-status` (`rc=0`), `make down` (`rc=0`, giữ volume) | PASS | `9d39407` | [`clean_checkout_9d39407.json`](../../artifacts/a07/20261208-gate-9d39407/clean_checkout_9d39407.json) · [`demo-script.md`](demo-script.md) | — |
+
+### G5 — Cloud đã thử — NOT_RUN
+
+| Tiêu chí (mục 9) | Cách chứng minh | Kết quả | Commit | Evidence | Issue mở |
+| --- | --- | --- | --- | --- | --- |
+| Endpoint/profile cụ thể | Chưa chọn nhà cung cấp hay cấu hình profile cloud thật (`deploy/` hiện chỉ có `deploy/env/*.example` local) | **NOT_RUN** | `9d39407` | [`task-board.md`](../../docs/agents/task-board.md) | **A08** (`A08-01`): cần người dùng chọn provider/kế hoạch triển khai và cấp tài khoản/ngân sách |
+| Fixtures chạy thật qua cloud | Chưa chạy được `packages/contracts/fixtures` qua MQTT TLS, Kafka SASL_SSL, Cassandra cloud hoặc Wokwi firmware | **NOT_RUN** | `9d39407` | [`task-board.md`](../../docs/agents/task-board.md) | **A08** (`A08-02`, `A08-04`): cần endpoint, chứng chỉ TLS/SASL, credentials và môi trường Wokwi/MQTT |
+| Connectivity/teardown evidence | Chưa có script connectivity checker cloud và log chi phí/teardown đã chạy thật | **NOT_RUN** | `9d39407` | [`task-board.md`](../../docs/agents/task-board.md) | **A08** (`A08-03`, `A08-05`): cần endpoint/credentials cloud thật để xác minh kết nối và thu hồi tài nguyên |
+
+---
+
+## 4. Dữ liệu lịch sử trên stack chính (`da_cnpm_242`)
+
+Khi chạy `make verify-archive` chỉ đọc trên `da_cnpm_242` ở commit `9d39407`, lệnh trả về **`rc=2`**, khác với **`rc=0`** khi chạy cùng mã nguồn trên project cô lập mới `greenhouse-gate-9d39407-v2` (ở G4). Truy vấn trực tiếp dữ liệu trên HDFS và Kafka của `da_cnpm_242` chứng minh toàn bộ sai lệch bắt nguồn từ dữ liệu lịch sử sinh trước các bản sửa/giới hạn retention, không phải lỗi của code hiện tại:
+
+1. **`51` nhãn `late` thiếu bản tin cảm biến trong bronze (`14.103 / 14.154` khớp) và `1` nhãn `duplicate` chỉ có 1 bản (`7.156 / 7.157` khớp):**
+   - Toàn bộ `51` bản ghi `late` bị thiếu nằm ở `kafka_offset` từ **`175`** đến **`932`** (trong tổng số `0..23.561` của `/iot/bronze/ground_truth`), có `ingest_time` trong khoảng **`2026-12-06T09:07:27.406Z` → `2026-12-06T09:52:07.075Z`**.
+   - Nhãn `duplicate` duy nhất bị lệch (`fault_id=52268b80-064b-4168-b798-da6ea30e7cd3`, `kafka_offset=931`, `details={"delay_s":9.73}`, `count=1`) có `ingest_time` = **`2026-12-06T09:52:05.074Z`**.
+   - **Đối chiếu commit sửa Q6 (`3f4a02e` — `fix(simulator): emit late and duplicate labels when the message is sent`):** thời điểm commit `3f4a02e` là **`2026-12-06 17:11:00 +0700` (`2026-12-06T10:11:00Z`)**, tức **sau** toàn bộ `52` bản ghi lỗi nêu trên ít nhất ~`19` phút. Từ offset `933` tới `23.561` (hơn `22.600` nhãn sau bản sửa), `verify-archive` không phát sinh thêm lỗi nhãn nào.
+2. **`1` bản ghi `irrigation_events` báo `not_in_kafka: 1`:**
+   - Dòng ở `iot.actuator.commands` partition `1`, `kafka_offset=1` trong `/iot/bronze/irrigation_events` có `kafka_timestamp` = **`2026-12-06T10:06:53.163Z`** (> `52` giờ trước lúc kiểm tra `2026-12-08T14:30Z`).
+   - Theo [`infra/kafka/create-topics.sh`](../../infra/kafka/create-topics.sh#L23), topic `iot.actuator.commands` đặt `retention.ms=86400000` (**`1` ngày**). Khi kiểm tra, Kafka chỉ còn `AvailableOffsetRange(2,2)` (offset `1` đã bị xóa hợp lệ theo retention), trong khi HDFS bronze vẫn lưu bền vững.
+
+Evidence: [`main_stack_readonly.json`](../../artifacts/a07/20261208-gate-9d39407/main_stack_readonly.json) · [`historical_q6_proof2.json`](../../artifacts/a07/20261208-gate-9d39407/historical_q6_proof2.json).
+
+---
+
+## 5. Danh sách Issue mở (FAIL / NOT_RUN & backlog theo Owner)
+
+| Owner | Task ID | Trạng thái / Mức độ | Tóm tắt & điều kiện mở khóa |
 | --- | --- | --- | --- |
-| **G0a** | Contract, layout, `make config`, unit/gateway/bigdata test | **PASS** | Mọi mode `bigdata`/`pipeline`/`tools`/`backfill`/`DEV_SMALL` PASS (`legacy` mặc định fail-fast `rc=2` đúng thiết kế; `legacy` config-only PASS); toàn bộ test offline `rc=0`. |
-| **G0b** | Web lint/build, Smoke auth/RBAC/AOF, Clean checkout, TLS/Legacy | **PASS** *(phạm vi Big Data local)* | Web build + Smoke 9/9 + Clean checkout PASS; **các mục `NOT_RUN`**: Legacy live (thiếu credential), Server TLS với domain thật (`SEC-04`), bấm nút bơm trên trình duyệt bằng tài khoản admin (`A05-06`). |
-| **G1** | Ingestion & Spark Streaming Q1–Q6, verify-bronze/archive, fault F1–F11 | **FAIL** | `test-spark` 50/50 & `fault-downlink` & `verify-bronze` PASS; **FAIL ở `F5`** (`/readings` kẹt 503 sau khi restart Cassandra), **FAIL ở `F6`** (`/latest`/`/metrics` treo >45 s khi Redis dừng), và **`verify-archive` `rc=2`** trên volume lịch sử `da_cnpm_242` (`51` nhãn late cũ + `1` offset command đã compact; trên volume sạch Stage 5 `verify-archive` PASS `rc=0`). |
-| **G2** | Storage 4 tầng, Batch DAG B0→B1→B2→B3, `batch-status` | **PASS** *(có ghi nhận)* | `batch-status` `rc=0`, E4 đối chiếu ngày `2026-12-06` khớp `0` sai lệch Kafka=Bronze→Silver=Cassandra (`1.424.172`→`1.419.207`); còn `b3` lỗi `rc=1` khi chạy lần đầu trên hồ rỗng chưa có ngày bạc quá khứ (`gh-clean-20261208`) và Forecast serving API chờ A00 duyệt proposal. |
-| **G3** | Sức khỏe vận hành `doctor`, tài nguyên 3×4, kịch bản Demo | **IN_PROGRESS** *(có mục mở)* | `doctor` `0 FAIL`, Web `200`, demo script PASS; nhưng `spark_streaming` chạm **`99,53%` của `mem_limit: 3g`** ở demo 3×4 (chờ A01/A00 duyệt budget `4g` để đóng `A01-07`) + còn `F5`/`F6` + `A05-06`. |
-| **G4** | Benchmark E1–E5 & mục tiêu tải `5.000 msg/s` | **FAIL** *(đạt `~2.000 msg/s`)* | Đạt **`1.994,72 msg/s`** ổn định 15 phút (`0` lag slope, `0` restart); **KHÔNG ĐẠT `5.000 msg/s`** (`simulator` MQTT QoS 1 nghẽn ở `2.973,37 msg/s`, `spark_streaming` restart 2 lần ở `r5000` 15m). E3 `3`/`12` partition và browser latency `NOT_RUN`. |
+| **A00** | `A00-06` | Chờ A00 xem xét & ký | Xem xét và ký ma trận gate này cùng thứ tự ưu tiên xử lý các FAIL/NOT_RUN còn lại |
+| **A00** | `A00` + `A07-03` | `BLOCKED` | Chốt schema/producer DLQ + `iot.irrigation.events` trong [`forecast-dlq-irrigation-events.md`](../../docs/agents/proposals/forecast-dlq-irrigation-events.md) để mở khóa E2E reconciliation 1.000 bản ghi (`A07-03`) và forecast API (`A04-06`, `A01-05`) |
+| **A01** | `A01-07` | Backlog tài nguyên | `spark_streaming` chạm `99,53%` của `mem_limit: 3g` ở demo 3×4 và restart `2` lần ở `r5000` 15 phút ([`resources.md`](resources.md)); cần chốt budget (`4g` cho `spark_streaming`, `2g` cho `spark_bronze`, giới hạn cho `kafka`/`mongodb`) |
+| **A02** | `A02-06` | **FAIL (G4 — E1)** | Mục tiêu **`5.000 msg/s`** chưa đạt: ổn định tối đa `1.994,72 msg/s`, tại `r5000` bộ sinh `simulator` đơn tiến trình MQTT QoS 1 bão hòa CPU `142,1%` chỉ phát `2.973,37 msg/s` (`59,71% < 90%`). Cần quyết định thiết kế đa tiến trình/Go client hoặc điều chỉnh trần nghiệm thu cùng A01/A00 |
+| **A04** | `A04-02`, `A04-04` | **NOT_RUN (G3 — Legacy live)** | Chưa chạy live legacy (`Adafruit_IO`/`paho` và `RUN_LIVE_TESTS=1` thiếu credentials); cần bổ sung unit test xác nhận giá trị `_snapshot_cache_ttl = 3s` (F09) và dọn block config `db.redis` thừa trong `services/auth/src/infrastructure/config/index.js` (F13) |
+| **A06** | `A06-06`, `A06-07` | **FAIL (G4 — B3 lake mới)** | Chạy `b3` (`train_soil_moisture.py --to yesterday --days 14`) trên lake mới chưa có 14 ngày silver lỗi **`rc=1`** (`AnalysisException: [UNABLE_TO_INFER_SCHEMA]` tại dòng 352) thay vì trả `insufficient_data` như thiết kế scheduler |
+| **A07** | `A07-02` | **NOT_RUN (G4 — CI)** | Workflow `.github/workflows/ci.yml` chưa chạy trên GitHub Actions do repo chưa gắn remote GitHub |
+| **A07** | `A07-06` | **NOT_RUN (G4 — E2/E3)** | Chưa đo `E2` qua browser realtime (và chưa chạy lại `E2` API sau sửa `cad92a4`/`0f3f3de`); chưa đo `E3` ở `3` và `12` Kafka partitions |
+| **A08** | `A08-01`..`A08-05` | **NOT_RUN (G5 — Cloud)** | Chờ chọn provider, endpoint TLS/SASL/CQL/lake, credentials/ngân sách và môi trường Wokwi hybrid |
 
 ---
 
-## 2. Chi tiết kiểm tra từng Gate (Lệnh, Kết quả, Bằng chứng)
+## 6. Project & Volume test tạo thêm trong lượt này (giữ lại theo Q3)
 
-### G0a — Nền tảng Contract, Cấu hình & Kiểm thử Offline (Commit `d6cbcbb`)
+Tổng cộng **`81`** volume thuộc **`9`** project cô lập mới tạo trong lượt kiểm tra trên `9d39407` (đo từ `docker system df -v`, không có container nào giữ volume ngoài stack chính sau `down`):
 
-| Hạng mục | Lệnh chạy trên `d6cbcbb` | Kết quả | Chi tiết đo được | Evidence |
-| --- | --- | --- | --- | --- |
-| Contract & Catalog | `make test-contracts` | **PASS** | `19 tests` in `0.123 s`, OK | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Suite offline gộp | `make test-all` | **PASS** (`34,33 s`) | Contracts `19` OK; `tests/unit`: `102` run, `1` skipped (`0.700 s`); `bigdata/tests`: `229` run, `54` skipped (`32.193 s`); `services/core-operations/test`: `17` run, `15` skipped (`0.001 s`); `api-gateway`: `4` Go packages OK (`cmd/server`, `internal/auth`, `internal/config`, `internal/middleware`), `2` `[no test files]` | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Compose `bigdata` | `make config MODE=bigdata` | **PASS** (`0,05 s`) | `rc=0` | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Compose `bigdata+pipeline` | `make config MODE=bigdata PIPELINE=1` | **PASS** (`0,05 s`) | `rc=0` | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Compose `bigdata+ai` | `make config MODE=bigdata AI=1` | **PASS** (`0,05 s`) | `rc=0` | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Compose `bigdata+pipeline+ai` | `make config MODE=bigdata PIPELINE=1 AI=1` | **PASS** (`0,05 s`) | `rc=0` | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Compose `DEV_SMALL=1` | `make config MODE=bigdata PIPELINE=1 DEV_SMALL=1` | **PASS** (`0,06 s`) | `rc=0` | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Compose `pipeline` / `tools` / `backfill` | `make config MODE=pipeline`, `MODE=tools`, `docker compose --profile backfill config -q` | **PASS** | Đều `rc=0` (`0,05–0,06 s`) | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Compose `legacy` | `make config MODE=legacy` (mặc định vs giá trị mẫu) | **PASS** *(config-only)* | Mặc định thiếu credential fail-fast `rc=2`; đặt biến config-only trả `rc=0` (`0,06 s`) | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-
-### G0b — Web Build, Smoke Auth/RBAC & Checkout sạch
-
-| Hạng mục | Lệnh / Phạm vi | Kết quả | Chi tiết đo được | Evidence |
-| --- | --- | --- | --- | --- |
-| Web Lint & Build | `cd apps/web && npm run lint && npm run build` (`d6cbcbb`) | **PASS** (`4,15 s`) | `eslint .` `rc=0` (`0` errors); `vite build` `2.345` modules (`2,72 s`) | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Smoke Stack | `make smoke` (`d6cbcbb`) | **PASS** (`61,06 s`) | Project `greenhouse-smoke-20261208-201336-7fd9b26b`: **9/9 PASS** (health, snapshot, auth JWT, RBAC 401/403, `create-admin`, per-IP rate limit, Redis AOF restart, 0 leak mật khẩu/JWT) | [`artifacts/smoke/20261208-201336-7fd9b26b/report.json`](../../artifacts/smoke/20261208-201336-7fd9b26b/report.json) |
-| Checkout sạch + Demo flow | `gh-clean-20261208` (`df68b29`, `README` đã vá ở `7d81db0`) | **PASS** | `make bootstrap` `0,04 s`, `make up` `94,77 s` (`COMPOSE_PROJECT_NAME`), `doctor` `0 FAIL`, admin login `200`, `spike` `8,23 s`, `dropout` mở `22,37 s`/tự đóng `46,56 s`, pump `202`→`state=on` | [`demo-script.md`](../../docs/reports/demo-script.md) |
-| Legacy live, Server TLS domain thật, Admin UI browser | Ngoài khả năng xác minh không credential/không login browser tự động | **`NOT_RUN`** | Không có Firebase/Adafruit live credentials, không có DNS domain thật, không chạy thao tác trình duyệt với quyền `admin` (`A05-06`) | — |
-
-### G1 — Ingestion & Spark Streaming Q1–Q6, Fault Tolerance
-
-| Hạng mục | Lệnh / Commit | Kết quả | Chi tiết đo được | Evidence |
-| --- | --- | --- | --- | --- |
-| Spark Transform Suite | `make test-spark` (`d6cbcbb`) | **PASS** (`114,44 s`) | `50 tests in 107.454 s`, OK trong image `da_cnpm_242-spark:local` | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Downlink Crash Boundary | `make fault-downlink` (`d6cbcbb`) | **PASS** (`75,20 s`) | `downlink-fault-20261208-201437-f28963cc`: `crash_exit_code=70`, `mqtt_command_deliveries=2`, `identical_device_results=true`, `consumer_lag_zero=true` | [`part_a.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_a.json) |
-| Q1 Bronze Verify | `make verify-bronze` (`da_cnpm_242`, `d6cbcbb`) | **PASS** (`142,91 s`) | `2.584.949` dòng, so `300.000` offset trên 6 partition (`50.000`/partition): `0` missing, `0` mismatch, `0` orphan file, `14.916` parquet files | [`part_b.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_b.json) |
-| Q6 Archive Verify (`da_cnpm_242`) | `make verify-archive` (`da_cnpm_242`, `d6cbcbb`) | **FAIL (`rc=2`, `52,87 s`)** | Trên volume lịch sử `da_cnpm_242`: `ground_truth` Kafka `22.627/22.627` khớp byte, **nhưng** còn `51` nhãn `late` cũ trước bản vá `A03-06` thiếu trong bronze, `1` `duplicate` mismatch, `2` episode chưa đóng và `1` offset `iot.actuator.commands:1` đã compact (`not_in_kafka=1`). *(Trên volume sạch `gh-clean-20261208` ở Stage 5 đạt **PASS `rc=0`**).* | [`part_b.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_b.json) · [`demo-walkthrough.json`](../../artifacts/a07/20261208-gate-d6cbcbb/../20261208-193800-clean/demo-walkthrough.json) |
-| Ma trận Fault F1–F11 | `make fault-matrix CASE=ALL` (`83446b2`/`af2cf08`) | **9 PASS / 2 FAIL** | PASS: F1–F4, F7–F11. **FAIL F5:** `/api/bigdata/readings` kẹt `503 > 180 s` sau khi restart Cassandra (session cache + IP cũ trong `data_processor`). **FAIL F6:** `/latest` & `/pipeline/metrics` treo `> 45 s` (và `/latest` `500`) khi Redis dừng. | [`fault-matrix.md`](../../docs/reports/fault-matrix.md) |
-| Host Sleep (`A03-07`) | `host_sleep_check.py` (`e085d80`) | **Tái hiện lỗi** | Ngủ `600 s` làm `spark_streaming` & `spark_bronze` tự restart; `local[4,4]`/`local[2,4]` vẫn bị `HeartbeatReceiver` (`120 s`) gỡ executor nên giữ `local[4]`/`local[2]`; dashboard live trình duyệt `NOT_RUN`. | [`host-sleep.md`](../../docs/reports/host-sleep.md) |
-
-### G2 — Storage 4 tầng & Batch DAG B0→B1→B2→B3
-
-| Hạng mục | Lệnh / Commit | Kết quả | Chi tiết đo được | Evidence |
-| --- | --- | --- | --- | --- |
-| Scheduler & Job State | `make batch-status` (`da_cnpm_242`, `d6cbcbb`) | **PASS** (`1,12 s`) | `lock.holder=null`; `finalized=[2026-12-05..07]`; chu kỳ mới nhất `20:16:53–20:17:48+07:00`: `b0` `36,6 s` (`changed=[2026-12-08]`), `b1` `18,5 s` (`ok=true`); `b2` xong `05..07/12`; `b3` `insufficient_data`; `retention` `ok`. | [`part_b.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_b.json) |
-| Đối chiếu 4 tầng (`E4`) | `make bench EXPERIMENT=E4` (`f22925e`, ngày `2026-12-06`) | **PASS** | Kafka `iot.sensor.raw` (`1.424.172`) = Bronze (`1.424.172`, `531` invalid) → bỏ `4.434` bản trùng = Silver (`1.419.207`, `57,63 B/rec`) = Cassandra (`1.419.207`, `64,97 B/rec`); API & Spark SQL khớp `20/20` cửa sổ. | [`benchmark.md`](../../docs/reports/benchmark.md) |
-| Mở rộng cần xử lý | — | **Ghi nhận** | 1) Trên volume sạch vừa khởi tạo (`gh-clean-20261208`), `b3` tuần `2026-W50` lỗi `rc=1` thay vì `insufficient_data` (ghi nhận cho A06); 2) Forecast serving (`A04-06` / `A06-06`) chờ A00 duyệt proposal. | [`demo-walkthrough.json`](../../artifacts/a07/20261208-193800-clean/demo-walkthrough.json) |
-
-### G3 — Sức khỏe Vận hành, Tài nguyên 3×4 & Demo
-
-| Hạng mục | Lệnh / Commit | Kết quả | Chi tiết đo được | Evidence |
-| --- | --- | --- | --- | --- |
-| Vận hành `da_cnpm_242` | `make doctor` + kiểm endpoint (`d6cbcbb`) | **PASS** (`1,47 s`) | `0 FAIL` (`ai_service:8080` `WARN` do không bật `AI=1`); `web:5173` HTTP `200`; `/api/v1/health` `healthy`; `pipeline/metrics` `status=ok`, `ingest_rate_1m=17,11 msg/s`, 7 query `lag=0`; `gh01/z1` `temperature=21,59 °C`, `is_stale=False`. | [`part_b.json`](../../artifacts/a07/20261208-gate-d6cbcbb/part_b.json) |
-| Tài nguyên 3×4 (`A01-07`) | `scripts/resource_study.py` (`4f2fa87`) | **Cảnh báo > 80%** | Idle `5,57 GB`; Demo 30m `8,45 GB` (`181/181` metrics OK, 7 query lag `0`); **`spark_streaming` đạt `99,53%` của `mem_limit: 3g` (`over_80_percent=true`)** và `spark_bronze` `77,40%` (`1536m`). Chờ A01/A00 chốt nâng `4g`/`2g`. | [`resources.md`](../../docs/reports/resources.md) |
-| Kịch bản Demo 10–15 phút | `gh-clean-20261208` (`df68b29`) | **PASS** | Trọn luồng khởi động, đăng nhập, tiêm lỗi/tự đóng, điều khiển bơm qua Gateway `202`, `verify-bronze`/`archive`, recovery runbook. | [`demo-script.md`](../../docs/reports/demo-script.md) |
-
-### G4 — Benchmark E1–E5 & Mục tiêu `5.000 msg/s`
-
-| Hạng mục | Kết quả | Chi tiết đo được | Evidence |
-| --- | --- | --- | --- |
-| E1 — Mức ổn định tối đa | **PASS tới ~2.000 msg/s** | `r100` (`98,7`), `r500` (`499,1`), `r1000` (`998,4`), `r2000` (`1.990,8` 5m & **`1.994,72 msg/s` 15m**) ổn định: `0` restart/OOM, lag slope `0,0`, e2e p95 `6.929 ms`. | [`benchmark.md`](../../docs/reports/benchmark.md) |
-| E1 — Mục tiêu `5.000 msg/s` | **FAIL** (`target_achieved=false`) | `r5000` (`4.980` danh nghĩa) dừng do `generator_limited=true`: `simulator` MQTT QoS 1 nghẽn ở `2.973,37 msg/s`, e2e tăng vọt `82,4 s / 94,3 s`, `spark_streaming` restart `2` lần ở lượt 15m. | [`benchmark.md`](../../docs/reports/benchmark.md) |
-| E2 — Latency `1/5/10 s` | **PASS** *(browser `NOT_RUN`)* | E2E p50/p95: `2.955/4.534` (`1 s`), `4.528/7.081` (`5 s`), `8.140/13.054 ms` (`10 s`); `/latest` `served-event`; clock skew giữa container chỉ `58–80 ms` (trong RTT `docker exec`). | [`benchmark.md`](../../docs/reports/benchmark.md) |
-| E3 — Scale `local[2]` vs `local[4]` | **PASS** *(3 & 12 partition `NOT_RUN`)* | Ở `~2.000 msg/s` (6 partition): `local[4]` giảm `23,8%–29,8%` batch duration của Q2/Q4 so với `local[2]`, giữ mọi query `< 4,8 s` (< trigger `5 s`). | [`benchmark.md`](../../docs/reports/benchmark.md) |
-| E4 & E5 | **PASS** | E4 4 tầng khớp `0` sai lệch, API nhanh hơn Spark SQL ~`12–13×` trên cửa sổ 1 giờ; E5 (kế thừa F3) phục hồi `SIGKILL spark_streaming` trong `40,62 s` với `0` mất/trùng. | [`benchmark.md`](../../docs/reports/benchmark.md) |
-
----
-
-## 3. Các vấn đề mở cần A00 / A01 / A02 / A04 / A05 / A06 xử lý
-
-1. **[A04 / Core API — `FAIL F5 & F6`]:** Đặt `socket_timeout=3.0` + `RedisError -> 503` cho Redis routes; reset Cassandra `Session` + `ConstantReconnectionPolicy` khi `NoHostAvailable`.
-2. **[A01 / A00 — Budget RAM `A01-07`]:** `spark_streaming` đang chạm `99,53%` của `3g` ngay ở demo 3×4 (và `99,97%` ở tải cao), `spark_bronze` đạt `83,4%–89,3%` của `1536m` ở `r2000`/`r5000`; đề xuất nâng lên `4g` / `2g` (hoặc cao hơn nếu scale) và đặt budget cho `kafka`.
-3. **[A02 — Mục tiêu `5.000 msg/s` `A02-06`]:** 1 container `simulator` MQTT QoS 1 bão hòa ở `2.973 msg/s`; cần shard đa simulator nếu vẫn giữ mục tiêu `5.000 msg/s`, hoặc chốt nghiệm thu ở trần `~2.000 msg/s`.
-4. **[A06 — `verify-archive` & `b3` trên lake mới]:** Cân nhắc xử lý lệch lịch sử `iot.actuator.commands` đã compact trong `verify_q6.py` / dọn dữ liệu lịch sử cũ nếu cần `verify-archive` sạch trên `da_cnpm_242`, và kiểm tra `b3` trả `insufficient_data` thay vì `rc=1` khi HDFS silver chưa có ngày quá khứ (`< today`).
-5. **[A05 / A03 — Giao diện trình duyệt có login]:** `A05-06` (nút bơm admin trên UI) và phần quan sát live browser của `A03-07`/`E2` vẫn `NOT_RUN`.
-
----
-
-## 4. Mốc vận hành stack chính & Tổng hợp 165 volume test giữ lại (theo Q3)
-
-### Mốc dừng / bật lại stack chính `da_cnpm_242` (không dùng `-v`)
-- **Cửa sổ 1 (Stage 1–3):** Dừng `2026-12-08T13:25:51+07:00` → `13:25:56+07:00`; Bật lại `16:54:55+07:00` → `16:56:05+07:00`.
-- **Cửa sổ 2 (Stage 4–6):** Dừng `2026-12-08T17:41:46+07:00` → `17:41:50+07:00`; Bật lại **`2026-12-08T20:16:05+07:00` → `20:17:13+07:00`** (`67,82 s`), xác nhận khỏe tại thời điểm chốt báo cáo (`make doctor` `0 FAIL`, Web `200`, Gateway `healthy`, `pipeline/metrics` `ok`, `gh01/z1` `is_stale=False`).
-
-### Tổng hợp 165 volume test đã tạo trong đợt `20261208` (`~14,91 GB` tổng trong `docker system df -v` lúc kết thúc Stage 6)
-
-- **Stage 1 — Fault Matrix F1–F10 & Downlink F11 (`12` volume, `~0,124 GB`):** chi tiết tại [`docs/reports/fault-matrix.md`](../../docs/reports/fault-matrix.md) (`greenhouse-fault-20261208-132600-fault_*`, `downlink-fault-20261208-135403-515f0975_*`).
-- **Stage 2 — Host Sleep 2 lượt (`18` volume, `~0,256 GB`):** chi tiết tại [`docs/reports/host-sleep.md`](../../docs/reports/host-sleep.md) (`greenhouse-bench-20261208-142500-sleep_*`, `greenhouse-bench-20261208-145800-sleep-nf_*`).
-- **Stage 3 — Idle 3×4 (`10` volume, `~0,384 GB`):** chi tiết tại [`docs/reports/resources.md`](../../docs/reports/resources.md) (`greenhouse-bench-20261208-164500-res-idle_*`).
-- **Stage 4 — Benchmark 12 project (`108` volume, `~13,421 GB`):** chi tiết tại [`docs/reports/benchmark.md`](../../docs/reports/benchmark.md) (`greenhouse-bench-20261208-174000-bench-*`, `greenhouse-bench-20261208-184600-e1-15m-e1-r2000_*`).
-- **Stage 5 — Checkout sạch (`11` volume, `~0,389 GB`):** chi tiết tại [`docs/reports/demo-script.md`](../../docs/reports/demo-script.md) (`gh-clean-20261208_*`).
-- **Stage 6 — Gate Smoke & Downlink trên `d6cbcbb` (`6` volume, `~0,336 GB`):**
-
-| Volume Stage 6 (`d6cbcbb`) | Dung lượng |
-| --- | ---: |
-| `greenhouse-smoke-20261208-201336-7fd9b26b_mongodb_data` | `315.2MB` |
-| `greenhouse-smoke-20261208-201336-7fd9b26b_data_processor_logs` | `21.87kB` |
-| `greenhouse-smoke-20261208-201336-7fd9b26b_redis_data` | `5.449kB` |
-| `downlink-fault-20261208-201437-f28963cc_kafka_data` | `21.25MB` |
-| `downlink-fault-20261208-201437-f28963cc_mosquitto_data` | `5.857kB` |
-| `downlink-fault-20261208-201437-f28963cc_simulator_data` | `426B` |
-
-*(Ngoài ra trên máy còn giữ nguyên các volume nền không đụng tới: `da_cnpm_242_*`, `greenhouse-smoke-20261202-*`, `greenhouse-servertest-200241_*`, `laundry-management_postgres_data`.)*
+| Project cô lập (`9` project / `81` volume) | Thành phần chính & dung lượng tiêu biểu | Số volume | Evidence liên quan |
+| --- | --- | ---: | --- |
+| `greenhouse-gate-9d39407` *(bao gồm Redis/Mongo test)* | `mongodb_data` `315.2MB`, `mongo_test` `314.7MB`, `cassandra_data` `67.21MB`, `redis_test` `1.658MB`, `hdfs_namenode` `1.049MB`, `kafka_data` `433.4kB`, `hdfs_datanode` `414.7kB`, `redis_data` `189.6kB`, `spark_checkpoints` `148.1kB`, `data_processor_logs` `9.116kB`, `mosquitto_data` `5.829kB`, `batch_state` `888B`, `simulator_data` `164B` | 13 | [`isolated_unit_integration.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_unit_integration.json) |
+| `greenhouse-smoke-20261208-213434-22b6203d` | `mongodb_data` `315.2MB`, `data_processor_logs` `21.87kB`, `redis_data` `5.449kB` | 3 | [`report.json`](../../artifacts/smoke/20261208-213434-22b6203d/report.json) |
+| `downlink-fault-20261208-214407-3ceb508d` | `kafka_data` `272.5kB`, `mosquitto_data` `5.857kB`, `simulator_data` `426B` | 3 | [`fault_downlink_run.json`](../../artifacts/a07/20261208-gate-9d39407/fault_downlink_run.json) |
+| `greenhouse-fault-20261208-gate-faults` (`F5,F8,F9,F10`) | `cassandra_data` `67.32MB`, `kafka_data` `22.92MB`, `spark_checkpoints` `2.199MB`, `hdfs_datanode` `1.906MB`, `redis_data` `1.637MB`, `hdfs_namenode` `1.049MB`, `data_processor_logs` `135.6kB`, `mosquitto_data` `5.85kB`, `simulator_data` `628B` | 9 | [`matrix.json`](../../artifacts/fault/20261208-gate-faults/matrix.json) |
+| `greenhouse-fault-20261208-gate-faults-infra` (`F1,F2,F3,F4,F7`) | `cassandra_data` `67.21MB`, `spark_checkpoints` `10.02MB`, `redis_data` `4.584MB`, `kafka_data` `4.565MB`, `hdfs_datanode` `4.323MB`, `hdfs_namenode` `1.049MB`, `data_processor_logs` `333.4kB`, `mosquitto_data` `5.861kB`, `simulator_data` `438B` | 9 | [`matrix.json`](../../artifacts/fault/20261208-gate-faults-infra/matrix.json) |
+| `greenhouse-gate-9d39407-v2` (pipeline đầy đủ, Q6, `b3`) | `mongodb_data` `315.5MB`, `cassandra_data` `67.21MB`, `spark_checkpoints` `2.957MB`, `redis_data` `1.995MB`, `hdfs_datanode` `1.962MB`, `kafka_data` `1.957MB`, `hdfs_namenode` `1.049MB`, `data_processor_logs` `95.28kB`, `mosquitto_data` `5.863kB`, `batch_state` `3.474kB`, `simulator_data` `691B` | 11 | [`isolated_full_gate_run.json`](../../artifacts/a07/20261208-gate-9d39407/isolated_full_gate_run.json) |
+| `greenhouse-web-9d39407` (browser UI lần 1) | `mongodb_data` `315.2MB`, `cassandra_data` `67.21MB`, `kafka_data` `21.47MB`, `hdfs_namenode` `1.049MB`, `hdfs_datanode` `660.6kB`, `redis_data` `273.3kB`, `spark_checkpoints` `192kB`, `data_processor_logs` `10.5kB`, `mosquitto_data` `5.862kB`, `batch_state` `1.069kB`, `simulator_data` `466B` | 11 | [`playwright_ui_gate.json`](../../artifacts/a07/20261208-gate-9d39407/playwright_ui_gate.json) |
+| `greenhouse-web2-9d39407` (browser UI đạt chuẩn) | `mongodb_data` `315.2MB`, `cassandra_data` `67.21MB`, `kafka_data` `21.39MB`, `hdfs_namenode` `1.049MB`, `hdfs_datanode` `429.2kB`, `redis_data` `179.1kB`, `spark_checkpoints` `131.7kB`, `data_processor_logs` `10.12kB`, `mosquitto_data` `5.863kB`, `batch_state` `888B`, `simulator_data` `691B` | 11 | [`playwright_ui_gate.json`](../../artifacts/a07/20261208-gate-9d39407/playwright_ui_gate.json) |
+| `gh-clean-9d39407` (clean checkout từ `9d39407`) | `mongodb_data` `315.2MB`, `cassandra_data` `67.21MB`, `kafka_data` `21.59MB`, `hdfs_namenode` `1.049MB`, `hdfs_datanode` `679.9kB`, `redis_data` `388kB`, `spark_checkpoints` `387.1kB`, `data_processor_logs` `8.944kB`, `mosquitto_data` `5.829kB`, `batch_state` `1.069kB`, `simulator_data` `164B` | 11 | [`clean_checkout_9d39407.json`](../../artifacts/a07/20261208-gate-9d39407/clean_checkout_9d39407.json) |
