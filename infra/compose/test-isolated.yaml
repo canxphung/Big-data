@@ -1,0 +1,24 @@
+# Overlay dùng cho các project test cô lập (fault, bench, resource):
+# bỏ hoặc ngẫu nhiên hóa cổng publish trên host, bỏ env service của người dùng, không đụng volume stack chính.
+services:
+  web:
+    ports: !override ["127.0.0.1::80"]
+  api_gateway:
+    ports: !override ["127.0.0.1::8000"]
+  data_processor:
+    ports: !override ["127.0.0.1::8000"]
+  ai_service:
+    ports: !override []
+    env_file: !reset []
+  mosquitto:
+    ports: !override []
+  kafka:
+    ports: !override []
+  cassandra:
+    ports: !override []
+  namenode:
+    ports: !override []
+  spark_bronze:
+    ports: !override []
+  spark_streaming:
+    ports: !override []
