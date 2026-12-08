@@ -23,7 +23,7 @@ def run(command, timeout=30):
 
 
 def byte_count(value):
-    match = re.fullmatch(r"\s*([0-9]+(?:\.[0-9]+)?)\s*([kmgt]?i?b)\s*", value, re.IGNORECASE)
+    match = re.fullmatch(r"\s*([0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?)\s*([kmgt]?i?b)\s*", value, re.IGNORECASE)
     if not match:
         raise ValueError(f"Dung lượng không đọc được: {value!r}")
     return int(float(match[1]) * UNITS[match[2].lower()])

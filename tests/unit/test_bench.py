@@ -88,10 +88,13 @@ class BenchHelpersTest(unittest.TestCase):
         ])
         self.assertTrue(stop_2)
 
-        logs = "2026-12-08 10:34:27,822 INFO greenhouse_sim.runner: stats {'sensor_events': 5979, 'pump_states': 18} published=5997 dropped=0\n"
+        logs = "bench-sim-1 | 2026-12-08 10:34:27,822 INFO greenhouse_sim.runner: stats {'sensor_events': 5979, 'pump_states': 18} published=5997 dropped=0\n"
         parsed = parse_simulator_stats(logs)
         self.assertEqual(parsed[0]["sensor_events"], 5979)
         self.assertEqual(parsed[0]["dropped"], 0)
+        self.assertIsNotNone(parsed[0]["epoch_s"])
+        from scripts.measure_resources import byte_count
+        self.assertEqual(byte_count(" 1e+03kB"), 1000000)
         self.assertEqual(parse_experiments("e4,e1"), ["E4", "E1"])
 
 

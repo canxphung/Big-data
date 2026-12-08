@@ -292,15 +292,19 @@ def should_stop_e1(steps: Sequence[Mapping[str, Any]]) -> Tuple[bool, Optional[s
     return False, None
 
 
+SIM_TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2},\d{3})")
+
+
 def parse_simulator_stats(logs: str) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for line in logs.splitlines():
         m = SIM_STATS_RE.search(line)
         if not m:
             continue
-        ts_str = " ".join(line.split()[:2]).replace(",", ".")
+        ts_match = SIM_TS_RE.search(line)
+        ts_str = ts_match.group(1).replace(",", ".") if ts_match else ""
         try:
-            ts = dt.datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=dt.timezone.utc)
+            ts = dt.datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=dt.timezone.utc) if ts_str else None
         except ValueError:
             ts = None
         try:
@@ -672,7 +676,13 @@ def run_e1(
             break
 
     max_confirm: Optional[Dict[str, Any]] = None
-    stable_steps = [s for s in completed if s.get("stable") and s.get("kafka_ingress_rate_s") is not None]
+    full_rate_stable = [
+        s for s in completed
+        if s.get("stable") and not s.get("generator_limited") and s.get("kafka_ingress_rate_s") is not None
+    ]
+    stable_steps = full_rate_stable or [
+        s for s in completed if s.get("stable") and s.get("kafka_ingress_rate_s") is not None
+    ]
     if stable_steps and max_s > measure_s:
         best = max(stable_steps, key=lambda item: float(item["kafka_ingress_rate_s"]))
         best_spec = next(
