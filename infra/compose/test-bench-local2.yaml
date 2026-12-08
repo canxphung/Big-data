@@ -1,0 +1,10 @@
+# Overlay cho kịch bản benchmark E3: ép spark_streaming chạy local[2] (mặc định là local[4]).
+services:
+  spark_streaming:
+    command:
+      - /opt/spark/bin/spark-submit
+      - --master
+      - local[2]
+      - --driver-memory
+      - 1536m
+      - /opt/app/streaming/stream_processor.py

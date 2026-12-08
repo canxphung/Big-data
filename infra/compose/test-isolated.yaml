@@ -22,3 +22,6 @@ services:
     ports: !override []
   spark_streaming:
     ports: !override []
+    environment:
+      TRIGGER_INTERVAL: ${TRIGGER_INTERVAL:-5 seconds}
+      MAX_OFFSETS_PER_TRIGGER: ${MAX_OFFSETS_PER_TRIGGER:-200000}
