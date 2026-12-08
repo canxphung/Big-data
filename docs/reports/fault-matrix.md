@@ -10,7 +10,36 @@
   - `make fault-matrix CASE=ALL RUN_ID=20261208-132600-fault` (chạy lần đầu: 9 PASS, F5/F6 FAIL)
   - `make fault-matrix CASE=F5,F6 RUN_ID=20261208-132600-fault` (sửa lỗi khoảng > 7 ngày trong harness F5 và ghi chi tiết timeout F6)
   - `make fault-matrix CASE=F5 RUN_ID=20261208-132600-fault` (chạy lại riêng F5 với telemetry đầy đủ)
-- **Tổng hợp JSON:** `artifacts/fault/20261208-132600-fault/matrix.json` — **9 PASS, 2 FAIL, 0 NOT_RUN**
+- **Tổng hợp JSON:** `artifacts/fault/20261208-132600-fault/matrix.json` — **9 PASS, 2 FAIL, 0 NOT_RUN** (lượt đầu,
+  trước khi sửa core)
+- **Sau khi sửa core:** F5 và F6 **PASS**, nên hiện tại là **11/11 PASS**. Xem mục "Chạy lại F5/F6 sau khi sửa core" bên
+  dưới.
+
+## Chạy lại F5/F6 sau khi sửa core (2026-12-08)
+
+| Case | Commit core | Run ID | Lúc lỗi | Sau khi bật lại | Kết quả |
+| --- | --- | --- | --- | --- | --- |
+| F5 | `cad92a4` | `20261208-204400-fault-fix` | `/readings` trả `503` | `/readings` về `200` sau `17,08 s` (lượt đầu: vẫn `503` quá `180 s`); pipeline hết backlog `32,64 s`; `verify_q2` 3.819/3.819, thiếu 0, trùng 0 | **PASS** |
+| F6 (lần 1) | `cad92a4` | `20261208-204400-fault-fix` | `/latest` và `/pipeline/metrics` vẫn treo quá `45 s` | Tự phục hồi `25,67 s` | **FAIL** |
+| F6 (lần 2) | `0f3f3de` | `20261208-205600-fault-fix2` | Cả hai trả `503` ngay (`Error -2 connecting to redis:6379`) | Tự phục hồi `14,67 s`, 0 key latest lùi | **PASS** |
+
+Các bản sửa:
+
+- `cad92a4`: `RedisClient` đặt `socket_connect_timeout`/`socket_timeout` 3 s (`REDIS_CONNECT_TIMEOUT_S`,
+  `REDIS_SOCKET_TIMEOUT_S`); các route Big Data đổi `RedisError` thành `503`; session Cassandra được tạo lại từ tên host
+  khi driver đánh dấu mọi host down, reconnection đều đặn 2 s, cooldown 5 s sau một lần kết nối lỗi; repository
+  prepare lại câu lệnh cho session mới.
+- `0f3f3de`: F6 lần 1 vẫn treo vì `/health` là `async def` nhưng gọi Redis đồng bộ. Khi Redis tắt, mỗi lần Docker
+  healthcheck (10 s) khóa event loop nhiều lần 4 s (mỗi lệnh Redis chờ resolve DNS tên `redis` thất bại), nên mọi
+  request khác treo theo. Đổi thành hàm thường để chạy trong threadpool.
+
+F5 đo ở `cad92a4`. Giữa `cad92a4` và `0f3f3de` chỉ có `services/core-operations/main.py` (`/health`) đổi
+(`git diff --stat cad92a4..0f3f3de -- services/core-operations`), không đụng đường Cassandra, nên kết quả F5 dùng
+được cho `0f3f3de`.
+
+**Việc tồn đọng (A04):** nhiều route legacy trong `src/api/routes/control_routes.py` và `sensor_routes.py` cũng là
+`async def` gọi I/O đồng bộ. Chúng không bị gọi định kỳ như `/health`, nhưng khi Redis hoặc dịch vụ ngoài chậm, mỗi
+request vào các route đó vẫn khóa event loop. Nên đổi thành hàm thường, trừ route nào thật sự `await`.
 
 ## Bảng kết quả F1–F11
 
@@ -28,9 +57,9 @@
 | F10 | Dừng simulator, gửi lệnh hạn 5 s, chờ quá hạn, bật lại | 1 / 1 `expired` / 0 / 0; `pump_on_transitions=0` | `17,15 s` — từ lúc `start simulator` tới khi nhận `expired` và xác nhận không bật `on` | **PASS** | Mosquitto giữ lệnh QoS 1 cho session bền (`clean_session=False`) của simulator; quá `expires_at` thiết bị từ chối thực thi và trả `expired`. | `artifacts/fault/20261208-132600-fault/F10.json` |
 | F11 | `make fault-downlink` (crash sau PUBACK trước commit Kafka) | 1 / 2 kết quả / 0 / 1 giao lại MQTT; exit code `70`, consumer lag `0` | `76,20 s` — chạy độc lập `scripts/fault_downlink.py --no-build` | **PASS** | At-least-once Kafka→MQTT; phát lại cùng `command_id`, thiết bị dedup bền cho kết quả giống nhau từng byte. | `artifacts/fault/20261208-135403-515f0975/report.json` |
 
-## Chi tiết lỗi nghiệp vụ phát hiện (không tự sửa code)
+## Chi tiết lỗi nghiệp vụ phát hiện ở lượt đầu (đã sửa, xem mục chạy lại ở trên)
 
-### 1. F5 — `/api/bigdata/readings` kẹt `503` sau khi Cassandra dừng 2 phút rồi khởi động lại
+### 1. F5 — `/api/bigdata/readings` kẹt `503` sau khi Cassandra dừng 2 phút rồi khởi động lại (đã sửa ở `cad92a4`)
 - **Hiện tượng đo được:**
   - Trước lỗi: `GET /api/bigdata/readings?gh=gh01&zone=z1&sensor_type=temperature&from=...&to=...&limit=5` trả `200`.
   - Lúc Cassandra tắt: trả `503` (`ConnectionShutdown('Connection to 172.20.0.6:9042 is defunct')`).
@@ -40,7 +69,7 @@
 - **Cách tái hiện:** `make fault-matrix CASE=F5` (hoặc trên stack cô lập gọi `/api/bigdata/readings` thành công 1 lần, `docker compose stop cassandra` 120 s, `docker compose start cassandra`, đợi healthy rồi gọi lại `/api/bigdata/readings`).
 - **Đề xuất cho A00 / A04:** Cấu hình `ConstantReconnectionPolicy(delay=2.0)` cho `Cluster`, đồng thời tại `DayPager` / `ServiceFactory` cho phép reset `cassandra_session` (gọi `cluster.shutdown()`, xóa cache session và `self._prepared = None`) khi gặp `NoHostAvailable` để request kế tiếp resolve lại DNS `CASSANDRA_HOST` và kết nối lại.
 
-### 2. F6 — `/latest` và `/pipeline/metrics` treo quá 45 s (và `/latest` trả `500`) khi Redis dừng
+### 2. F6 — `/latest` và `/pipeline/metrics` treo quá 45 s (và `/latest` trả `500`) khi Redis dừng (đã sửa ở `cad92a4` và `0f3f3de`)
 - **Hiện tượng đo được:**
   - Trong lúc Redis dừng 2 phút: gọi `GET /api/bigdata/zones/gh01/z1/latest` và `GET /api/bigdata/pipeline/metrics` với timeout `45 s` bị **timed out** (`HTTP 0` ở client). Ở lượt chẩn đoán khác (trong `steps/190`), `/latest` sau khi chờ socket lỗi trả **`500 Internal Server Error`** thay vì `503`, còn `/pipeline/metrics` vẫn treo quá `45 s`.
   - Sau khi `start redis`: hệ thống tự phục hồi hoàn toàn trong `27,64 s` không cần thao tác tay, 111/111 key `latest` không bị lùi `event_time`.
