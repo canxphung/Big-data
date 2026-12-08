@@ -403,6 +403,41 @@ class InjectionTest(unittest.TestCase):
     def test_optimized_data_manager_uses_the_single_data_manager(self):
         self.assertIs(OptimizedDataManager, DataManager)
 
+    def test_bigdata_snapshot_cache_lives_3_seconds_not_minutes(self):
+        """F09: ở Big Data snapshot chỉ cache 3 s (legacy 120 s); cache cũ hơn phải lấy lại từ collector."""
+        class BigDataConfig(FakeConfig):
+            def get(self, key, default=None):
+                return 'bigdata' if key == 'data_source' else default
+
+        class ExpiringRedis(FakeRedis):
+            def __init__(self):
+                super().__init__()
+                self.expires = []
+
+            def set(self, key, value, expire=None):
+                self.expires.append(expire)
+                return super().set(key, value, expire)
+
+        now = datetime.now(timezone.utc)
+        collector = MagicMock(stale_threshold=60)
+        collector.get_latest_reading_from_cache.return_value = TemperatureReading(value=31.0, raw_value='31.0',
+                                                                                  timestamp=now)
+        redis = ExpiringRedis()
+        manager = DataManager(collectors={SensorType.TEMPERATURE: collector}, redis_client=redis,
+                              config=BigDataConfig())
+
+        def cache_snapshot(age_s):  # ghi bằng chính hàm của core, reading có raw_value như collector tạo
+            at = now - timedelta(seconds=age_s)
+            manager._cache_snapshot(EnvironmentSnapshot(
+                timestamp=at, temperature=TemperatureReading(value=20.0, raw_value='20.0', timestamp=at)))
+
+        cache_snapshot(2)
+        self.assertEqual(manager.get_environment_snapshot().temperature.value, 20.0)  # còn trong 3 s: dùng cache
+        collector.get_latest_reading_from_cache.assert_not_called()
+        cache_snapshot(4)
+        self.assertEqual(manager.get_environment_snapshot().temperature.value, 31.0)  # quá 3 s: lấy lại
+        self.assertEqual(redis.expires, [3, 3, 3])  # mọi lần ghi cache đều hết hạn sau 3 s
+
     def test_catalog_reading_uses_unit_scope_and_non_overlapping_status(self):
         water = CatalogSensorReading(sensor_type=SensorType.WATER_LEVEL, value=10)
         co2 = CatalogSensorReading(sensor_type=SensorType.CO2, value=2600)
