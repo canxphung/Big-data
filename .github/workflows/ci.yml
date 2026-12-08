@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Remote canxphung/Big-data dùng nhánh mặc định master.
+    branches: [main, master]
   pull_request:
   workflow_dispatch:
 
@@ -156,7 +157,8 @@ jobs:
         with:
           python-version: '3.10'
           cache: pip
-      - run: python3 -m pip install -r services/core-operations/requirements.txt
+      # httpx chỉ cần cho fastapi.testclient trong tests/unit, không thuộc runtime của core.
+      - run: python3 -m pip install -r services/core-operations/requirements.txt httpx==0.27.2
       - run: make test-unit
 
   bigdata-unit:
