@@ -334,7 +334,7 @@ class DeviceControlService {
     if (coreStatus.pump) {
         if (!coreStatus.pump.state_synced) {
             score -= 30;
-            factors.push({ component: 'Bơm', status: 'warning', message: 'Trạng thái bơm không đồng bộ với Adafruit IO.' });
+            factors.push({ component: 'Bơm', status: 'warning', message: 'Trạng thái bơm chưa khớp với trạng thái thiết bị xác nhận.' });
         } else {
             factors.push({ component: 'Bơm', status: 'healthy', message: 'Đồng bộ.' });
         }
@@ -380,7 +380,7 @@ class DeviceControlService {
   generateSystemAlerts(coreStatus) { /* ... as before ... */ 
     const alerts = [];
     if (coreStatus.pump && !coreStatus.pump.state_synced) {
-      alerts.push({type: 'warning', component: 'Bơm', message: 'Trạng thái bơm không đồng bộ.', action: 'Kiểm tra kết nối Adafruit IO.'});
+      alerts.push({type: 'warning', component: 'Bơm', message: 'Trạng thái bơm không đồng bộ.', action: 'Kiểm tra thiết bị, MQTT bridge và Kafka (topic iot.actuator.state).'});
     }
     if (coreStatus.scheduler && !coreStatus.scheduler.active) {
       alerts.push({type: 'info', component: 'Lập lịch', message: 'Bộ lập lịch tưới đang tắt.', action: 'Bật nếu cần tưới tự động theo lịch.'});
