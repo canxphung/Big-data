@@ -259,8 +259,12 @@ async def liveness():
 
 @app.get("/health", tags=["system"])
 @app.get("/health/ready", tags=["system"])
-async def health_check():
+def health_check():
     """Readiness theo mode: Big Data kiểm tra Redis, legacy kiểm tra thêm Adafruit.
+
+    Hàm thường (không async): FastAPI chạy nó trong threadpool. Các lời gọi Redis bên dưới là đồng bộ; để trong
+    `async def` thì lúc Redis tắt mỗi lần healthcheck của Docker (10 s) khóa event loop nhiều giây và mọi request
+    khác treo theo (fault matrix F6).
 
     Trả 503 khi dependency bắt buộc lỗi; thiếu dữ liệu đo chỉ là cảnh báo ở Big Data
     (pipeline có thể chưa phát), nhưng bắt buộc có dữ liệu ở legacy như trước.

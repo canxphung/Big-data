@@ -160,7 +160,7 @@ class BigDataNoCredentialsTest(unittest.TestCase):
              patch.object(main, 'get_service_factory', return_value=factory), \
              patch.object(main, 'DataManager', return_value=data_manager), \
              patch.object(main, 'IrrigationManager', return_value=irrigation):
-            return asyncio.run(main.health_check())
+            return main.health_check()  # hàm thường: chạy trong threadpool của FastAPI
 
     def test_health_reports_redis_failure_and_skips_cloud(self):
         redis = MagicMock()

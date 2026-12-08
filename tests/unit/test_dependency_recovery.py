@@ -150,6 +150,16 @@ class RedisClientTimeoutTest(unittest.TestCase):
         self.assertEqual((kwargs["socket_connect_timeout"], kwargs["socket_timeout"]), (3.0, 2.5))
 
 
+class HealthDoesNotBlockEventLoopTest(unittest.TestCase):
+    def test_health_check_is_a_sync_handler(self):
+        """`/health` gọi Redis đồng bộ và bị Docker gọi mỗi 10 s: nếu là `async def` thì khóa event loop khi Redis tắt."""
+        import ast
+
+        tree = ast.parse((CORE_PATH / "main.py").read_text(encoding="utf-8"))
+        handler = next(n for n in tree.body if getattr(n, "name", None) == "health_check")
+        self.assertIsInstance(handler, ast.FunctionDef)
+
+
 class RedisDownRoutesTest(unittest.TestCase):
     def setUp(self):
         try:
