@@ -1,0 +1,176 @@
+# Báo cáo Benchmark E1–E5 & Năng lực tải (A07-06, A02-06)
+
+- **Script / Target tái hiện:** [`scripts/bench.py`](file:///home/canxphung/big-data/DA_CNPM_242/scripts/bench.py) · `make bench EXPERIMENT=E1|E2|E3|E4|ALL RUN_ID=...`
+- **Commit đo:**
+  - `E4` và thang đo `E1` 5 phút (`r100`–`r5000`): `f22925e`
+  - Lượt xác nhận `E1` 15 phút (`r2000`), `E2` (1/5/10 s) và `E3` (`local[2]` vs `local[4]`): `446ed56` (bổ sung xử lý định dạng khoa học `1e+03kB` từ `docker stats` và log timestamp simulator)
+  - `E5`: dùng lại kết quả `F3` trên commit `83446b2` (`af2cf08`)
+- **Evidence JSON / CSV:**
+  - `artifacts/bench/20261208-174000-bench/` (`E4.json`, `E4_queries.csv`, `E1_ladder.json`, `E1_steps.csv`, `E1_r5000_15m_failure.json`, `E2.json`, `E2_runs.csv`, `E3.json`, `E3_runs.csv`, `manifest.json`)
+  - `artifacts/bench/20261208-184600-e1-15m/` (`E1_r2000.json`, `manifest.json`)
+  - `artifacts/fault/20261208-132600-fault/F3.json` (`E5`)
+- **Chính sách cô lập & tài nguyên:** `E4` chạy chỉ đọc trên `da_cnpm_242`; sau `E4`, `da_cnpm_242` được dừng bằng `make down` (`2026-12-08T17:41:46+07:00` → `17:41:50+07:00`, giữ nguyên volume) để `E1`–`E3` chạy độc lập trên các project `greenhouse-bench-*` không khởi động `spark_batch`.
+
+---
+
+## Tóm tắt điều hành
+
+| Hạng mục | Kết quả đo được | Kết luận |
+| --- | --- | --- |
+| **Mức tải ổn định tối đa (`E1`)** | **`1.994,72 msg/s`** (`30×6×8`, xác nhận **15 phút** liên tục, `0` restart, `0` OOM, lag slope `0,0`, e2e `p50=4.720 ms` / `p95=6.929 ms`) | **Đạt ~2.000 msg/s** |
+| **Mục tiêu `5.000 msg/s` (`E1`)** | Dừng ở bậc `r5000` (`40×6×15`, danh nghĩa `4.980 msg/s`): Kafka chỉ nhận **`2.973,37 msg/s` (`59,71% < 90%`)**, `simulator` MQTT QoS-1 bão hòa CPU (`142,1%`), e2e tăng vọt `p50=82.417 ms` / `p95=94.330 ms`, `spark_streaming` restart 2 lần ở lượt 15 phút | **KHÔNG ĐẠT `5.000 msg/s`** |
+| **Độ trễ theo `TRIGGER_INTERVAL` (`E2`)** | `1 s`: `2.955 / 4.534 ms` (p50/p95 e2e); `5 s`: `4.528 / 7.081 ms`; `10 s`: `8.140 / 13.054 ms` | `5 s` cân bằng tốt CPU (`80,7%` vs `166,2%`) và độ trễ |
+| **Scale `local[2]` vs `local[4]` (`E3`, ~2.000 msg/s, 6 partition)** | Cả hai `lag slope = 0,0`, nhưng `local[4]` giảm `24–30%` thời gian batch Q2/Q4 (`q4_alerts` max `6.267 ms → 4.783 ms`, không vượt `5 s`) | `local[4]` giữ biên an toàn trigger `5 s`; 3 & 12 partition `NOT_RUN` |
+| **Lưu trữ & truy vấn (`E4`, ngày `2026-12-06`)** | Kafka `1.424.172` = Bronze `1.424.172` (`242,86 B/rec`) → Silver `1.419.207` (`57,63 B/rec`) = Cassandra `1.419.207` (`64,97 B/rec`); API p50 `17,34 → 15,84 ms` vs Spark SQL p50 `233,42 → 195,01 ms` | `0` thất thoát; API nhanh hơn Spark SQL ~`12–13×` ở cửa sổ 1 giờ |
+| **Phục hồi `SIGKILL spark_streaming` (`E5 / F3`)** | **`40,62 s`** phục hồi hết `2.023` offset tồn (`4.064/4.064`, `0` mất/trùng, `111/111` key Redis không lùi) | **PASS** |
+
+---
+
+## E1 — Năng lực thông lượng & giới hạn tải (100 → 5.000 msg/s)
+
+### 1.1. Kiểm tra trước bằng `--dry-run 62s`
+
+| Cặp (`GH × Zone × TimeScale`) | Số luồng | Danh nghĩa (msg/s) | Đo thực `--dry-run` (60 s) | `dropped` |
+| --- | ---: | ---: | ---: | ---: |
+| `3 × 6 × 4` (`r100`) | `165` | `99,6` | `5.979 sensor_events` (`99,65 msg/s`) | `0` |
+| `15 × 6 × 4` (`r500`) | `825` | `498,0` | `29.882 sensor_events` (`498,03 msg/s`) | `0` |
+| `30 × 6 × 4` (`r1000`) | `1.650` | `996,0` | `59.766 sensor_events` (`996,10 msg/s`) | `0` |
+| `30 × 6 × 8` (`r2000`) | `1.650` | `1.992,0` | `123.707` dòng stdout / 62 s (`≈ 1.995,3/s` gồm retained) | `0` |
+| `40 × 6 × 15` (`r5000`) | `2.200` | `4.980,0` | `298.846 sensor_events` (`4.980,77 msg/s`) | `0` |
+
+**Ảnh hưởng topology vượt catalog:** Các mức `3×6` → `40×6` tạo ID vượt `sensor_catalog` mặc định (`3×4`). Theo [transforms.py](file:///home/canxphung/big-data/DA_CNPM_242/bigdata/spark/common/transforms.py#L95-L120), `_validate` chỉ join `catalog` theo `sensor_type` (không chặn `greenhouse_id`/`zone_id`), nên toàn bộ bản ghi hợp lệ đều vào silver, Cassandra, Redis và Q4 alerts bình thường.
+
+### 1.2. Thang đo thật trên stack cô lập (warm-up `2 phút` + đo `5 phút`, xác nhận `15 phút`)
+
+| Bậc | Cấu hình | Danh nghĩa (msg/s) | Vào Kafka (msg/s) | Tỷ lệ phát | Spark `processing_rate` TB | Ingest p95 TB (ms) | E2E p50 / p95 TB (ms) | Max lag slope | `spark_streaming` CPU TB / RAM đỉnh | `spark_bronze` RAM đỉnh | Restart / OOM | Ổn định |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `E1_r100` (5m) | `3×6×4` | `99,6` | `98,69` | `99,09%` | `162,8` | `511,9` | `6.096,1` / `8.500,4` | `0,0` | `90,35%` / `99,77%` | `65,62%` | `0` / `0` | **CÓ** |
+| `E1_r500` (5m) | `15×6×4` | `498,0` | `499,05` | `100,21%` | `1.365,6` | `558,8` | `4.900,2` / `7.190,3` | `0,0` | `190,45%` / `96,60%` | `70,27%` | `0` / `0` | **CÓ** |
+| `E1_r1000` (5m) | `30×6×4` | `996,0` | `998,44` | `100,24%` | `2.982,5` | `630,5` | `4.260,6` / `6.509,8` | `0,0` | `220,95%` / `99,77%` | `75,67%` | `0` / `0` | **CÓ** |
+| `E1_r2000` (5m) | `30×6×8` | `1.992,0` | `1.990,76` | `99,94%` | `6.087,5` | `912,4` | `4.829,5` / `7.050,9` | `0,0` | `377,45%` / `99,77%` | `76,67%` | `0` / `0` | **CÓ** |
+| **`E1_r2000_15m`** (15m) | `30×6×8` | `1.992,0` | **`1.994,72`** | `100,14%` | `5.718,9` | `903,1` | **`4.720,3` / `6.928,6`** | `0,0` | `354,60%` / `99,93%` | **`83,40%`** | `0` / `0` | **CÓ** |
+| `E1_r5000` (5m) | `40×6×15` | `4.980,0` | `2.973,37` | **`59,71%`** (`< 90%`) | `6.708,4` | **`88.616,0`** | **`82.417,1` / `94.330,4`** | `0,0` (Q1 `-0,100`) | `476,42%` / `99,97%` | **`89,27%`** | `0` / `0` | **DỪNG (`generator_limited`)** |
+| `E1_r5000_15m` (15m) | `40×6×15` | `4.980,0` | — | — | — | — | — | — | `restart=2` (`spark_streaming`) | — | **`2`** / `0` | **THẤT BẠI** |
+
+> [!NOTE]
+> Ở lượt `E1_r5000_15m`, `spark_streaming` đã restart `2` lần trước khi `scripts/measure_resources.py` văng `ValueError` khi gặp chuỗi `' 1e+03kB'` của `docker stats` (đã vá tại commit `446ed56`); lượt xác nhận `15 phút` sạch được chạy lại riêng trên **`E1_r2000`** (`20261208-184600-e1-15m`) vì đây là bậc đạt `>= 90%` tải danh nghĩa cao nhất.
+
+```mermaid
+xychart-beta
+    title "E1: Lưu lượng vào Kafka so với mức danh nghĩa (msg/s)"
+    x-axis ["r100", "r500", "r1000", "r2000 (15m)", "r5000"]
+    y-axis "msg/s" 0 --> 5200
+    bar [99.6, 498.0, 996.0, 1992.0, 4980.0]
+    line [98.7, 499.1, 998.4, 1994.7, 2973.4]
+```
+
+```mermaid
+xychart-beta
+    title "E1: Độ trễ E2E trung bình p50 và p95 theo bậc tải (ms)"
+    x-axis ["r100", "r500", "r1000", "r2000 (15m)", "r5000"]
+    y-axis "Độ trễ (ms)" 0 --> 100000
+    bar [8500, 7190, 6510, 6929, 94330]
+    line [6096, 4900, 4261, 4720, 82417]
+```
+
+### 1.3. Phân tích nút cổ chai tại `r5000` (`4.980 msg/s` danh nghĩa)
+
+1. **Simulator đơn luồng qua MQTT QoS 1 bão hòa ở ~`2.930–2.973 msg/s` (`generator_limited = true`):**
+   - Trong `--dry-run`, Python chỉ ghi chuỗi ra stdout nên đạt `4.980,8 msg/s`. Khi phát thật qua `paho-mqtt` QoS 1, `simulator` đạt **`142,10%` CPU TB (max `151,88%`)**, tiêu tốn `103,8 s` tường thực tế để sinh `1` phút tick mô phỏng (`299.157 sensor_events / 304.480 published` từ `11:42:20.588` → `11:44:04.421`, tức ~`2.932 msg/s` thực, khớp với `2.973,37 msg/s` tới Kafka).
+   - Hệ quả phụ: khi 1 chu kỳ mô phỏng mất `> 1 s`, `event_time` chậm dần so với thời gian thực của pipeline, đẩy `ingest_p95` vọt lên `88.616 ms` và `e2e p95` lên `94.330 ms` (`103,7 s` ở cuối 5 phút).
+2. **`spark_streaming` cạn đệm RAM & chạm trần CPU:** ở `r5000`, `spark_streaming` dùng `476,4%` CPU TB (max `788,5%`) và `99,97%` của `mem_limit: 3g` (`3.220.151.730 / 3.221.225.472 B`), còn `spark_bronze` chạm `89,27%` (`1,44 / 1,61 GB`); kéo dài `15 phút` làm `spark_streaming` restart `2` lần.
+3. **Nút kế tiếp (`mqtt_bridge`, `cassandra`):** tại `r5000`, `mqtt_bridge` đơn tiến trình đạt `55,0%` CPU TB (max `96,87%` của 1 core Python) và `cassandra` tăng lên `47,9%` CPU TB (`210,9%` max, `108 MB` RW disk).
+4. **Kết luận mục tiêu `5.000 msg/s`:** Kiến trúc đơn tiến trình `simulator` + `spark_streaming` (`3g`) **không đạt `5.000 msg/s`**. Ngưỡng ổn định tin cậy đã kiểm chứng là **`1.994,72 msg/s`** (~`2.000 msg/s`).
+
+---
+
+## E2 — Phân tích độ trễ theo `TRIGGER_INTERVAL` (`1 s`, `5 s`, `10 s`)
+
+Đo ở chế độ demo (`3×4`, `SIM_SEED=42`, ~`16,7 msg/s`), warm-up `90 s` + đo `600 s` mỗi mức (`121` mẫu `/pipeline/metrics`, `600` vòng poll `1 s` `/api/bigdata/zones/gh01/z1/latest` → `5.980` quan sát cảm biến):
+
+| `TRIGGER_INTERVAL` | In / Sim (msg/s) | Ingest p95 TB / p95 (ms) | Pipeline E2E p50 / p95 TB (ms) | `/latest` `served_at - event_time` (duy nhất) `n` | `served - event` p50 / p95 / p99 (ms) | Client poll `age_s` p50 / p95 (ms) | `spark_streaming` CPU TB / RAM đỉnh |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`1 seconds`** | `16,77` / `16,70` | `28,97` / `36,0` | **`2.954,9`** / **`4.534,2`** | `857` | **`2.849` / `4.155` / `5.108`** | `7.258` / `48.102` | `166,24%` / `99,50%` |
+| **`5 seconds`** *(mặc định)* | `16,79` / `16,68` | `26,91` / `31,0` | **`4.528,0`** / **`7.080,5`** | `703` | **`4.050` / `7.063` / `7.116`** | `9.423` / `49.992` | `80,71%` / `98,97%` |
+| **`10 seconds`** | `16,77` / `16,69` | `28,58` / `34,0` | **`8.140,4`** / **`13.053,7`** | `468` | **`6.851` / `11.045` / `13.051`** | `13.371` / `54.089` | `50,23%` / `99,47%` |
+
+- **Đối chiếu Web UI & đồng hồ:**
+  - Trong mã nguồn UI ([ZonesDashboard.jsx](file:///home/canxphung/big-data/DA_CNPM_242/apps/web/src/pages/Zones/ZonesDashboard.jsx#L26), [ZoneDetail.jsx](file:///home/canxphung/big-data/DA_CNPM_242/apps/web/src/pages/Zones/ZoneDetail.jsx#L22), [PumpControl.jsx](file:///home/canxphung/big-data/DA_CNPM_242/apps/web/src/pages/Zones/PumpControl.jsx#L30)), khoảng poll là **`REFRESH_MS = 5000 ms` (`5 s`)** (`15000 ms` cho alerts). Tổng độ trễ cảm nhận ở UI xấp xỉ `e2e + U(0..5 s)` (`p95 ≈ 7,1 s + 5 s ≈ 12 s` ở trigger `5 s`), giữ tốt dưới `stale_after_s = 15 s` cho cảm biến nhanh; với trigger `10 s`, e2e p95 `13,05 s` sát ngưỡng stale `15 s`.
+  - **Lệch đồng hồ host/container:** đo `date +%s.%N` trên `simulator`, `spark_streaming`, `redis`, `data_processor` đều lệch `+58,5` đến `+80,4 ms` nằm trong RTT của `docker exec` (`145–190 ms`) — toàn bộ container dùng chung clock kernel Linux của host, không có drift giữa container.
+  - **E2E mở trình duyệt thật:** **`NOT_RUN`** (chỉ đo qua API `/latest` 1 s và đối chiếu hằng số poll trong React app).
+
+---
+
+## E3 — Khả năng mở rộng (Rút gọn: `local[2]` vs `local[4]` trên 6 Kafka partitions)
+
+Đo ở cùng tải **`30×6×8` (`≈ 1.992 msg/s` danh nghĩa, `SIM_SEED=42`)**, warm-up `2 phút` + đo `5 phút`:
+
+| `spark_streaming` master | Partition Kafka | Sim / Kafka in (msg/s) | Processing rate TB (msg/s) | E2E p50 / p95 TB (ms) | `q2_raw_cassandra` batch TB / max (ms) | `q4_alerts` batch TB / max (ms) | `q3_agg_1m` batch TB / max (ms) | CPU TB / Đỉnh | RAM đỉnh | Lag slope / Restart |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **`local[2]`** | `6` | `1.993,1` / `2.001,5` | `5.413,1` | `4.906,3` / `7.143,4` | `3.746,0` / **`5.461`** | `4.844,0` / **`6.267`** | `2.213,6` / `3.397` | `297,6%` / `435,9%` | `3,21 GB` (`99,77%`) | `0,0` / `0` |
+| **`local[4]`** *(mặc định)* | `6` | `1.992,9` / `1.992,0` | `5.298,1` | `5.218,8` / `7.447,1` | **`2.629,9`** / `3.239` | **`3.693,1`** / `4.783` | **`2.075,9`** / `3.018` | `380,0%` / `759,4%` | `3,22 GB` (`99,97%`) | `0,0` / `0` |
+
+- **Nhận xét:** Dù cả hai đều theo kịp (`lag slope = 0,0`) trong 5 phút, `local[2]` đã để `q2_raw_cassandra` (max `5.461 ms`) và `q4_alerts` (max `6.267 ms`) vượt `TRIGGER_INTERVAL = 5.000 ms`, làm trễ micro-batch kế tiếp. Chuyển lên `local[4]` giảm `29,8%` thời gian batch Q2 và `23,8%` Q4, giữ mọi query dưới `4,8 s` để có biên an toàn lâu dài.
+- **Kafka `3` và `12` partitions:** **`NOT_RUN`** (đề xuất **A01** nếu cần đối chiếu phân bố partition ở mức tải `>= 2.000 msg/s`).
+
+---
+
+## E4 — Lưu trữ, đối chiếu 4 tầng & độ trễ truy vấn (Chỉ đọc trên `da_cnpm_242`)
+
+### 4.1. Đối chiếu số bản ghi & dung lượng/bản ghi trên ngày UTC đã khép `2026-12-06`
+
+| Tầng lưu trữ | Đối tượng đo | Số bản ghi ngày `2026-12-06` | Giải thích chênh lệch | Dung lượng đo được | Byte / bản ghi |
+| --- | --- | ---: | --- | ---: | ---: |
+| **Kafka** | `iot.sensor.raw` (6 partitions) | **`1.424.172`** (`1.423.641` valid + `531` invalid) | Nguồn gốc ngày `2026-12-06` | `715.240.940 B` (5 ngày: `2.582.316` tin) | **`276,98 B`** |
+| **HDFS Bronze** | `/iot/bronze/sensor_readings/date=2026-12-06` | **`1.424.172`** (`1.423.641` valid + `531` invalid) | Khớp **`0` chênh lệch** với Kafka | `345.881.135 B` | **`242,86 B`** |
+| **HDFS Silver** | `/iot/silver/sensor_readings/date=2026-12-06` | **`1.419.207`** (`1.419.207` `message_id` duy nhất) | Bỏ `531` invalid + **`4.434` bản ghi trùng** hợp lệ bởi B0 (`1.423.641 - 4.434 = 1.419.207`) | `81.793.956 B` (3 file Snappy) | **`57,63 B`** |
+| **Cassandra** | `iot.sensor_readings` (`day=2026-12-06`) | **`1.419.207`** (`gh01=473.156`, `gh02=473.005`, `gh03=473.046`) | Khớp **`0` chênh lệch** với Silver | `167.277.102 B` live (5 ngày: `2.574.567` dòng, nén `0,3617`) | **`64,97 B`** |
+
+- **Chi tiết `531` bản ghi invalid ở Kafka/Bronze ngày `2026-12-06`:** `unit_mismatch=155`, `invalid_json=145`, `invalid_schema=138`, `out_of_range=89`, `future_event=1`, `invalid_utf8=1`, `naive_timestamp=1`, `unknown_sensor_type=1`.
+- **Ghi chú dung lượng volume `da_cnpm_242_kafka_data` (`6,06 GB`):** tổng kích thước toàn bộ topic hiện tại là `4.111.596.065 B`, trong đó phần lớn đến từ dữ liệu test backfill trước đó (`backfill.bf-30d.*`: `2,29 GB`; `backfill.bf-14d.*`: `1,07 GB`), còn `iot.sensor.raw` chiếm `715,24 MB`.
+
+### 4.2. Độ trễ truy vấn cùng bộ lọc (`gh01 / z1 / temperature`, 20 cửa sổ × 1 giờ trong `2026-12-06`)
+
+Toàn bộ `20/20` cửa sổ trả về đúng số dòng giống nhau giữa API và Spark (`row_count_match = true`, `720` dòng/giờ ở phần lớn cửa sổ; `20` lần Pass 1 đầu tiên rồi lặp lại `20` lần Pass 2 không restart service):
+
+| Engine | Khởi tạo JVM / Session | Lần 1 Cold (ms) | Pass 1 (20 cửa sổ) p50 / p95 / max (ms) | Pass 2 Warm (20 cửa sổ) p50 / p95 / max (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| **API `/api/bigdata/readings` (Cassandra)** | — | **`21,36`** | **`17,34` / `21,36` / `22,65`** | **`15,84` / `17,84` / `17,90`** |
+| **Spark SQL trên Silver (`local[2]`, 1g)** | `962,78 ms` | **`348,00`** | **`233,42` / `255,28` / `348,00`** | **`195,01` / `239,37` / `250,68`** |
+
+---
+
+## E5 — Phục hồi khi có sự cố (`SIGKILL spark_streaming`)
+
+Dùng lại trực tiếp phép đo **`F3`** trong [`docs/reports/fault-matrix.md`](file:///home/canxphung/big-data/DA_CNPM_242/docs/reports/fault-matrix.md) (`artifacts/fault/20261208-132600-fault/F3.json`):
+- `SIGKILL spark_streaming`, chờ `120 s` (`2.023` offset tồn), bật lại cùng checkpoint HDFS/local: phục hồi hết lag trong **`40,62 s`**, `verify_q2` khớp **`4.064 / 4.064`** (`0` thiếu, `0` trùng trên `9.042` mẫu đối chiếu), **`111 / 111`** key Redis `latest` không bị lùi `event_time`.
+
+---
+
+## Top điểm nghẽn & đề xuất cho A01 / A02 / A00 (không sửa code nghiệp vụ)
+
+1. **`simulator` đơn tiến trình MQTT QoS 1 (nút cổ chai A02 để lên `5.000 msg/s`):** bão hòa ở `2.930–2.973 msg/s` (`CPU 142%`). Đề xuất **A02** cho phép shard đa tiến trình/container simulator theo dải `greenhouse_id` hoặc dùng client C/Go (`libmosquitto`/Go Paho) khi benchmark `>= 3.000 msg/s`.
+2. **`spark_streaming` `mem_limit: 3g` (nút cổ chai A01):** chạm `96,6%–99,97%` của `3g` ngay từ mức `100` tới `2.973 msg/s` và restart 2 lần khi chạy `r5000` 15 phút. Đề xuất **A01/A00** nâng lên `4g` cho demo 3×4 và tối thiểu `6g–8g` cùng tách Q2/Q4 nếu scale trên `2.000 msg/s`.
+3. **`spark_bronze` `mem_limit: 1536m`:** đạt `76,67%` ở `r2000` (5m), **`83,40%` (`> 80%`) ở `r2000_15m`** và `89,27%` ở `r5000`. Đề xuất nâng lên `2g`.
+4. **`mqtt_bridge` đơn luồng (`96,9%` max CPU ở `2.973 msg/s`):** sẽ trở thành điểm nghẽn ngay sau simulator nếu simulator được mở rộng lên `5.000 msg/s`.
+
+---
+
+## Danh sách 108 volume test benchmark đã tạo & giữ lại (theo Q3)
+
+Tổng dung lượng 108 volume thuộc 12 project cô lập: **`~13,42 GB`** (`docker system df -v`). Tên đầy đủ từng volume là `<Prefix project>_<Hậu tố>`:
+
+| Prefix project (`12` project × `9` volume) | `cassandra_data` | `data_processor_logs` | `hdfs_datanode` | `hdfs_namenode` | `kafka_data` | `mosquitto_data` | `redis_data` | `simulator_data` | `spark_checkpoints` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `greenhouse-bench-20261208-174000-bench-e1-r100` | `67.21MB` | `130.7kB` | `8.47MB` | `1.049MB` | `173.6MB` | `8.091kB` | `4.98MB` | `164B` | `24.82MB` |
+| `greenhouse-bench-20261208-174000-bench-e1-r500` | `115.7MB` | `130.4kB` | `40.04MB` | `1.049MB` | `47.93MB` | `37.26kB` | `23.89MB` | `164B` | `122.6MB` |
+| `greenhouse-bench-20261208-174000-bench-e1-r1000` | `196.3MB` | `134.1kB` | `83.85MB` | `1.049MB` | `75.75MB` | `73.73kB` | `48.44MB` | `164B` | `242.2MB` |
+| `greenhouse-bench-20261208-174000-bench-e1-r2000` | `325MB` | `130.4kB` | `150.6MB` | `1.049MB` | `132.8MB` | `73.73kB` | `53.57MB` | `164B` | `484.6MB` |
+| `greenhouse-bench-20261208-184600-e1-15m-e1-r2000` | `636.5MB` | `376.9kB` | `366MB` | `1.049MB` | `273.6MB` | `73.73kB` | `61.19MB` | `164B` | `1.306GB` |
+| `greenhouse-bench-20261208-174000-bench-e1-r5000` | `462.5MB` | `133.9kB` | `250.3MB` | `1.049MB` | `582.2MB` | `98.04kB` | `5.955MB` | `164B` | `776.8MB` |
+| `greenhouse-bench-20261208-174000-bench-e1-r5000-15m` | `933.7MB` | `373.5kB` | `550.3MB` | `1.049MB` | `395.8MB` | `98.04kB` | `27.33MB` | `164B` | `1.72GB` |
+| `greenhouse-bench-20261208-174000-bench-e2-t1s` | `67.21MB` | `241.2kB` | `3.689MB` | `1.049MB` | `24.78MB` | `5.829kB` | `5.19MB` | `164B` | `6.516MB` |
+| `greenhouse-bench-20261208-174000-bench-e2-t5s` | `67.21MB` | `241.4kB` | `3.687MB` | `1.049MB` | `24.76MB` | `5.829kB` | `4.319MB` | `164B` | `8.51MB` |
+| `greenhouse-bench-20261208-174000-bench-e2-t10s` | `67.21MB` | `241.2kB` | `3.625MB` | `1.049MB` | `24.78MB` | `5.829kB` | `2.996MB` | `164B` | `5.398MB` |
+| `greenhouse-bench-20261208-174000-bench-e3-local2` | `327.7MB` | `133.9kB` | `152.5MB` | `1.049MB` | `133.9MB` | `73.73kB` | `54.38MB` | `164B` | `497.1MB` |
+| `greenhouse-bench-20261208-174000-bench-e3-local4` | `325.2MB` | `130.4kB` | `155.6MB` | `1.049MB` | `133.4MB` | `73.73kB` | `53.57MB` | `164B` | `481.3MB` |
