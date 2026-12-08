@@ -15,7 +15,11 @@ Web: http://localhost:5173; gateway: http://localhost:8000; core: http://localho
 `PIPELINE=1` bật simulator → MQTT → Kafka → Spark → HDFS/Cassandra/Redis và batch scheduler.
 Nếu chỉ phát triển pipeline, dùng `make up MODE=pipeline`; nếu chỉ cần stack web/API, bỏ `PIPELINE=1`.
 Nếu cổng đã được dùng, đổi `WEB_PUBLISH_PORT`, `GATEWAY_PUBLISH_PORT`, `CORE_PUBLISH_PORT`
-trong `.env`; web Docker gọi API qua cùng origin.
+trong `.env`; web Docker gọi API qua cùng origin. Vì `compose.yaml` đặt cố định `name: da_cnpm_242`,
+nếu chạy thêm bản checkout khác trên cùng máy (cần bộ volume riêng), đặt `COMPOSE_PROJECT_NAME=<tên_khác>`
+trước khi chạy `make up`/`make doctor`/`make down` để không dùng chung volume `mongodb_data` với mật khẩu cũ.
+Để mở khóa nút điều khiển bơm trên `/bigdata` hoặc API ghi qua gateway, tạo tài khoản admin sau khi `up`
+bằng `docker compose --profile bigdata exec -e ADMIN_EMAIL=… -e ADMIN_PASSWORD=… user_auth_service npm run create-admin` (xem [runbook local](docs/runbooks/local-development.md)).
 
 ```bash
 make smoke                   # project/volume test riêng: đăng nhập/API và Redis recovery
