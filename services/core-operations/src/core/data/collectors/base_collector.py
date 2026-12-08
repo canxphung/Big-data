@@ -37,7 +37,7 @@ class BaseCollector(Generic[T], ABC):
         
         Args:
             sensor_type: Loại cảm biến
-            sensor_source: SensorSource inject; mặc định lấy từ ServiceFactory theo DATA_SOURCE
+            sensor_source: SensorSource inject; mặc định lấy từ ServiceFactory
             document_store: DocumentStore inject
             redis_client: RedisClient inject (cache)
             config: ConfigLoader inject

@@ -9,7 +9,7 @@ def main():
     missing_dirs = [path for path in ("src/api", "src/core", "src/adapters", "src/infrastructure", "config")
                     if not (ROOT / path).is_dir()]
     assert not missing_dirs, f"Thiếu thư mục: {missing_dirs}"
-    packages = ("fastapi", "uvicorn", "dotenv", "redis", "firebase_admin", "pydantic")
+    packages = ("fastapi", "uvicorn", "dotenv", "redis", "pydantic")
     missing = [package for package in packages if importlib.util.find_spec(package) is None]
     assert not missing, f"Thiếu dependency: {missing}"
 

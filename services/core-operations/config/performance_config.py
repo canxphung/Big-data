@@ -10,13 +10,6 @@ PERFORMANCE_CONFIG = {
         "background_refresh": True
     },
     
-    # Rate limiting cho Adafruit
-    "adafruit_rate_limit": {
-        "min_interval_seconds": 30,
-        "max_retries": 2,
-        "timeout_seconds": 5
-    },
-    
     # Thresholds
     "data_freshness": {
         "fresh": 300,      # 5 phút

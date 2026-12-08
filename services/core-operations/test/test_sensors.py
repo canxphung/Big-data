@@ -1,23 +1,10 @@
-"""Sensor integration tests; mặc định skip để không đụng cloud/stack thật."""
+"""Sensor integration tests trên stack thật (Redis có dữ liệu Spark); mặc định skip."""
 import os
 import unittest
 
 
 @unittest.skipUnless(os.getenv("RUN_LIVE_TESTS") == "1", "Live sensor test cần RUN_LIVE_TESTS=1")
 class LiveSensorTest(unittest.TestCase):
-    def test_adafruit_sensor_data(self):
-        from src.adapters.cloud.adafruit import AdafruitIOClient
-        from src.infrastructure import ServiceFactory
-        credentials = ServiceFactory().get_config_loader().get_adafruit_credentials()
-        self.assertTrue(credentials["username"] and credentials["key"], "Thiếu Adafruit credentials")
-        client = AdafruitIOClient(credentials["username"], credentials["key"])
-        feeds = client.client.feeds()
-        self.assertTrue(feeds, "Không có feed Adafruit")
-        for feed in feeds:
-            with self.subTest(feed=feed.key):
-                data = client.get_last_data(feed.key)
-                self.assertTrue(data is None or "value" in data)
-
     def test_data_collectors(self):
         from src.core.data.collectors import (
             HumidityCollector,

@@ -67,7 +67,7 @@ class CassandraSessionRecoveryTest(unittest.TestCase):
         self.factory._cassandra_retry_at = 0.0
         FakeCluster.instances, FakeCluster.fail = [], False
         patches = [patch.dict(sys.modules, fake_driver_modules()),
-                   patch.dict(os.environ, {"DATA_SOURCE": "bigdata", "CASSANDRA_HOST": "cassandra",
+                   patch.dict(os.environ, {"CASSANDRA_HOST": "cassandra",
                                            "CASSANDRA_RETRY_COOLDOWN_S": "60"})]
         for p in patches:
             p.start()

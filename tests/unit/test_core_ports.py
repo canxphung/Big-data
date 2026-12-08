@@ -1,8 +1,7 @@
 """A04-02: ports (SensorSource/ActuatorGateway/DocumentStore/TimeSeriesRepository) và inject.
 
-Chạy offline: không Redis/Firebase/Adafruit thật. Mỗi test đặt lại singleton.
+Chạy offline: không Redis/Kafka/Cassandra thật. Mỗi test đặt lại singleton.
 """
-import importlib.util
 import pathlib
 import sys
 import unittest
@@ -31,7 +30,6 @@ from src.core.ports import (
     SensorSource,
     TimeSeriesRepository,
 )
-from src.infrastructure.database.firebase_client import FirebaseClient
 from src.infrastructure.database.redis_document_store import RedisDocumentStore
 
 
@@ -150,16 +148,6 @@ class PortConformanceTest(unittest.TestCase):
         self.assertTrue(issubclass(BigDataAdafruitAdapter, ActuatorGateway))
         self.assertTrue(issubclass(RedisDocumentStore, DocumentStore))
         self.assertTrue(issubclass(RedisLatestRepository, TimeSeriesRepository))
-
-    def test_legacy_firebase_implements_document_store(self):
-        self.assertTrue(issubclass(FirebaseClient, DocumentStore))
-
-    @unittest.skipUnless(importlib.util.find_spec('Adafruit_IO') and importlib.util.find_spec('paho'),
-                         'Adafruit_IO/paho chưa cài; legacy client chưa được kiểm tra ở môi trường này')
-    def test_legacy_adafruit_client_implements_ports(self):
-        from src.adapters.cloud.adafruit.client import AdafruitIOClient
-        self.assertTrue(issubclass(AdafruitIOClient, SensorSource))
-        self.assertTrue(issubclass(AdafruitIOClient, ActuatorGateway))
 
 
 class RedisLatestRepositoryTest(unittest.TestCase):
@@ -404,11 +392,7 @@ class InjectionTest(unittest.TestCase):
         self.assertIs(OptimizedDataManager, DataManager)
 
     def test_bigdata_snapshot_cache_lives_3_seconds_not_minutes(self):
-        """F09: ở Big Data snapshot chỉ cache 3 s (legacy 120 s); cache cũ hơn phải lấy lại từ collector."""
-        class BigDataConfig(FakeConfig):
-            def get(self, key, default=None):
-                return 'bigdata' if key == 'data_source' else default
-
+        """F09: snapshot chỉ cache 3 s; cache cũ hơn phải lấy lại từ collector."""
         class ExpiringRedis(FakeRedis):
             def __init__(self):
                 super().__init__()
@@ -424,7 +408,7 @@ class InjectionTest(unittest.TestCase):
                                                                                   timestamp=now)
         redis = ExpiringRedis()
         manager = DataManager(collectors={SensorType.TEMPERATURE: collector}, redis_client=redis,
-                              config=BigDataConfig())
+                              config=FakeConfig())
 
         def cache_snapshot(age_s):  # ghi bằng chính hàm của core, reading có raw_value như collector tạo
             at = now - timedelta(seconds=age_s)
@@ -478,26 +462,16 @@ class InjectionTest(unittest.TestCase):
             self.assertEqual(store.sensor_rows, [], value)
             self.assertEqual(redis.values, {}, value)
 
-    def test_data_manager_uses_ten_bigdata_slots_and_four_legacy_feeds(self):
+    def test_data_manager_uses_ten_sensor_slots(self):
         factory = MagicMock()
         factory.get_config_loader.return_value = FakeConfig()
         factory.create_sensor_source.return_value = MagicMock()
         factory.create_redis_client.return_value = FakeRedis()
         factory.create_document_store.return_value = MemoryDocumentStore()
-        with patch('src.infrastructure.get_service_factory', return_value=factory), \
-             patch.dict('os.environ', {'DATA_SOURCE': 'bigdata'}):
+        with patch('src.infrastructure.get_service_factory', return_value=factory):
             manager = DataManager(redis_client=FakeRedis(), config=FakeConfig())
         self.assertEqual(set(manager.collectors), set(SensorType))
         self.assertEqual(len(manager.get_environment_snapshot(collect_if_needed=False).dict()), 11)
-
-        DataManager._instance = None
-        with patch('src.infrastructure.get_service_factory', return_value=factory), \
-             patch.dict('os.environ', {'DATA_SOURCE': 'adafruit'}):
-            manager = DataManager(redis_client=FakeRedis(), config=FakeConfig())
-        self.assertEqual(len(manager.collectors), 4)
-        snapshot = manager.get_environment_snapshot(collect_if_needed=False)
-        self.assertIsNone(snapshot.water_level)
-        self.assertIsNone(snapshot.co2)
 
 
 if __name__ == '__main__':

@@ -1,9 +1,1 @@
-"""Adafruit client, loaded only in legacy mode."""
-__all__ = ["AdafruitIOClient"]
-
-
-def __getattr__(name):
-    if name == "AdafruitIOClient":
-        from .client import AdafruitIOClient
-        return AdafruitIOClient
-    raise AttributeError(name)
+"""Adapter thiết bị Big Data (thư mục giữ tên cũ tới commit đổi tên)."""

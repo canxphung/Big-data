@@ -46,7 +46,7 @@ class HumidityCollector(BaseCollector[HumidityReading]):
                 feed_id=raw_data.get('id'),
                 metadata={
                     "feed_key": self.feed_key,
-                    "source": raw_data.get("source") or "adafruit_io",
+                    "source": raw_data.get("source"),
                     "sensor_model": "DHT20"
                 }
             )

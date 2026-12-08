@@ -31,32 +31,16 @@ class BigDataAdafruitAdapter:
         self.repository = repository
         self.greenhouse_id = greenhouse_id or os.getenv("PRIMARY_GREENHOUSE_ID", "gh01")
         self.zone_id = zone_id or os.getenv("PRIMARY_ZONE_ID", "z1")
-        self.mqtt_connected = False
-        self.mqtt_running = False
-        self.message_handlers: Dict[str, Callable] = {}
         self._command_service_provider = command_service_provider
         self.last_error: Optional[str] = None  # lý do lệnh gần nhất bị từ chối, cho bộ điều khiển hiển thị
         # Bộ điều khiển bơm cũ không truyền thời lượng; thiết bị tự tắt sau ngần này giây.
         self.default_duration_s = int(os.getenv("PUMP_DEFAULT_DURATION_S", "300"))
-
-    def start_mqtt(self):
-        # There is no subscription in this adapter.
-        logger.info("Big Data adapter uses Redis polling; MQTT is not connected")
-
-    def stop_mqtt(self):
-        self.mqtt_running = False
-
-    def initialize_feeds(self, feed_configs=None):
-        logger.info("Big Data source: không tạo feed cloud")
 
     def check_connection(self) -> bool:
         try:
             return bool(self.repository.ping())
         except Exception:
             return False
-
-    def register_feed_handler(self, feed_key, handler, *args, **kwargs):
-        self.message_handlers[feed_key] = handler
 
     @classmethod
     def _feed_to_sensor_type(cls, feed_key: str) -> str:

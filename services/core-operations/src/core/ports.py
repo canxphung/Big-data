@@ -1,8 +1,7 @@
 """Interface (ports) giữa nghiệp vụ core và hạ tầng dữ liệu.
 
-Nghiệp vụ tưới/thu thập chỉ phụ thuộc vào các Protocol này. Legacy (Adafruit IO +
-Firebase) và Big Data (Redis/Cassandra/Kafka) cùng cài đặt chúng; factory chọn
-cài đặt theo ``DATA_SOURCE`` nên mã nghiệp vụ không rẽ nhánh theo mode.
+Nghiệp vụ tưới/thu thập chỉ phụ thuộc vào các Protocol này; cài đặt Big Data
+(Redis/Cassandra/Kafka) do factory tạo, test inject bản giả.
 
 Tên phương thức giữ nguyên với các client đang chạy để không phải viết lại
 collector/bơm; ``runtime_checkable`` cho phép test xác nhận adapter đủ phương thức.
@@ -20,7 +19,7 @@ class DependencyUnavailable(RuntimeError):
 
 @runtime_checkable
 class SensorSource(Protocol):
-    """Nguồn đọc cảm biến theo ``feed_key`` (legacy) hoặc scope đã map (Big Data).
+    """Nguồn đọc cảm biến theo ``feed_key`` (tên feed được map sang loại cảm biến).
 
     ``get_last_data`` trả dict ``{"id", "value", "created_at", ...}`` (``value`` là chuỗi,
     ``created_at`` là ISO-8601) hoặc ``None`` khi chưa có dữ liệu hợp lệ. Không bao giờ
@@ -30,10 +29,6 @@ class SensorSource(Protocol):
     def get_last_data(self, feed_key: str, *args: Any, **kwargs: Any) -> Optional[Any]: ...
 
     def get_data(self, feed_key: str, limit: int = 1, *args: Any, **kwargs: Any) -> List[Any]: ...
-
-    def initialize_feeds(self, feed_configs: Any) -> Any:
-        """Chuẩn bị nguồn khi khởi động (legacy tạo feed; Big Data không làm gì)."""
-        ...
 
     def check_connection(self) -> bool:
         """Nguồn dữ liệu có sẵn sàng không (dùng cho readiness)."""

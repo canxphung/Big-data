@@ -34,7 +34,7 @@ class IrrigationScheduler:
     def __init__(self, document_store=None, redis_client=None, pump_controller=None, config=None):
         """Khởi tạo IrrigationScheduler.
 
-        Các dependency được inject; thiếu thì lấy từ ServiceFactory theo DATA_SOURCE.
+        Các dependency được inject; thiếu thì lấy từ ServiceFactory.
         ``document_store`` là nguồn sự thật của lịch (bền); Redis chỉ là bản sao đọc nhanh.
         """
         if self._initialized:

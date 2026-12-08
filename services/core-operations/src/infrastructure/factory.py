@@ -7,7 +7,7 @@ import threading
 import time
 from typing import Any, Dict
 from .config.config_loader import ConfigLoader
-from .database import RedisClient, FirebaseClient
+from .database import RedisClient
 from .database.redis_document_store import RedisDocumentStore
 from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.actuator_feedback import ActuatorFeedback, FeedbackRunner
@@ -24,7 +24,7 @@ from src.core.ports import (
     SensorSource,
     TimeSeriesRepository,
 )
-from .database.connections import get_redis_client, get_firebase_db_reference
+from .database.connections import get_redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -86,11 +86,6 @@ class ServiceFactory:
             logger.info("Created Redis client")
         return self.services['redis_client']
         
-    @property
-    def data_source(self) -> str:
-        """``adafruit`` (legacy, mặc định) hoặc ``bigdata``; đọc env mỗi lần để test đổi được."""
-        return os.getenv("DATA_SOURCE", "adafruit").lower()
-
     def override(self, name: str, instance) -> None:
         """Inject dependency thay cho cài đặt mặc định (dùng trong test hoặc composition root).
 
@@ -102,34 +97,19 @@ class ServiceFactory:
     # --- Ports -----------------------------------------------------------------
 
     def create_document_store(self, base_path: str = "") -> DocumentStore:
-        """DocumentStore: RedisDocumentStore (bigdata) hoặc FirebaseClient (legacy, cần credentials)."""
+        """DocumentStore trên Redis (config, lịch tưới, lịch sử sự kiện)."""
         base_path = base_path or ""
         service_key = f"document_store:{base_path}"
         if service_key not in self.services:
-            if self.data_source == "bigdata":
-                self.services[service_key] = RedisDocumentStore(base_path)
-                logger.info(f"Using RedisDocumentStore for '{base_path}' (DATA_SOURCE=bigdata)")
-            else:
-                # Legacy thiếu cấu hình phải báo lỗi, không âm thầm đổi kho dữ liệu.
-                _ = get_firebase_db_reference("")
-                self.services[service_key] = FirebaseClient(base_path)
-                logger.info(f"Created Firebase client with base path: '{base_path}'")
+            self.services[service_key] = RedisDocumentStore(base_path)
+            logger.info(f"Using RedisDocumentStore for '{base_path}'")
         return self.services[service_key]
 
     def _device_client(self):
         """Một client phục vụ cả SensorSource lẫn ActuatorGateway."""
         if 'device_client' not in self.services:
-            if self.data_source == "bigdata":
-                self.services['device_client'] = BigDataAdafruitAdapter()
-                logger.info("Using BigDataAdafruitAdapter (DATA_SOURCE=bigdata)")
-            else:
-                from src.adapters.cloud.adafruit import AdafruitIOClient
-                credentials = self.config_loader.get_adafruit_credentials()
-                self.services['device_client'] = AdafruitIOClient(
-                    username=credentials['username'],
-                    key=credentials['key']
-                )
-                logger.info("Created Adafruit IO client")
+            self.services['device_client'] = BigDataAdafruitAdapter()
+            logger.info("Using BigDataAdafruitAdapter")
         return self.services['device_client']
 
     def create_sensor_source(self) -> SensorSource:
@@ -145,13 +125,13 @@ class ServiceFactory:
         return os.getenv("KAFKA_BOOTSTRAP_SERVERS", "")
 
     def _require_pipeline(self) -> None:
-        if self.data_source != "bigdata" or not self.kafka_bootstrap:
-            raise DependencyUnavailable("Điều khiển bơm qua pipeline cần DATA_SOURCE=bigdata và KAFKA_BOOTSTRAP_SERVERS")
+        if not self.kafka_bootstrap:
+            raise DependencyUnavailable("Điều khiển bơm qua pipeline cần KAFKA_BOOTSTRAP_SERVERS")
 
     def create_pump_command_service(self) -> PumpCommandService:
         if 'pump_command_service' not in self.services:
             self._require_pipeline()
-            from confluent_kafka import Producer  # import muộn: legacy/test không cần thư viện này
+            from confluent_kafka import Producer  # import muộn: test không cần thư viện này
 
             timeout = float(os.getenv("PUMP_COMMAND_DELIVERY_TIMEOUT_S", "5"))
             self.services['pump_command_service'] = PumpCommandService(
@@ -221,12 +201,12 @@ class ServiceFactory:
                 except Exception:  # noqa: BLE001
                     pass
             host = os.getenv("CASSANDRA_HOST", "")
-            if self.data_source != "bigdata" or not host:
-                raise DependencyUnavailable("Lịch sử cần DATA_SOURCE=bigdata và CASSANDRA_HOST")
+            if not host:
+                raise DependencyUnavailable("Lịch sử cần CASSANDRA_HOST")
             now = time.monotonic()
             if now < self._cassandra_retry_at:
                 raise DependencyUnavailable(f"Cassandra {host} chưa kết nối lại được, thử lại sau")
-            from cassandra.cluster import Cluster  # import muộn: legacy/test không cần driver này
+            from cassandra.cluster import Cluster  # import muộn: test không cần driver này
             from cassandra.policies import ConstantReconnectionPolicy, RoundRobinPolicy
             from cassandra.query import dict_factory
 
@@ -287,8 +267,6 @@ class ServiceFactory:
 
     def create_time_series_repository(self) -> TimeSeriesRepository:
         if 'time_series_repository' not in self.services:
-            if self.data_source != "bigdata":
-                raise DependencyUnavailable("TimeSeriesRepository chỉ có ở DATA_SOURCE=bigdata")
             readings = CassandraReadingsRepository(
                 self.create_cassandra_session,
                 greenhouse_scope_sensors=[s['sensor_type'] for s in SENSOR_CATALOG['sensors']
@@ -300,30 +278,9 @@ class ServiceFactory:
                 lambda: self.create_redis_client().redis, readings=readings)
         return self.services['time_series_repository']
 
-    # --- Tên cũ (deprecated): giữ cho caller chưa chuyển sang ports ----------------
-
-    def create_firebase_client(self, base_path: str = "") -> DocumentStore:
-        return self.create_document_store(base_path)
-
-    def create_adafruit_client(self):
-        return self._device_client()
-
-    def initialize_data_plane(self) -> None:
-        """Chuẩn bị nguồn dữ liệu khi khởi động. Cài đặt tự quyết định làm gì (legacy tạo feed,
-        Big Data bỏ qua) nên lifecycle không rẽ nhánh theo mode."""
-        config = self.get_config_loader()
-        feed_keys = [
-            config.get('adafruit.sensor_feeds.light'),
-            config.get('adafruit.sensor_feeds.temperature'),
-            config.get('adafruit.sensor_feeds.humidity'),
-            config.get('adafruit.sensor_feeds.soil_moisture'),
-            config.get('adafruit.actuator_feeds.water_pump'),
-        ]
-        self.create_sensor_source().initialize_feeds([key for key in feed_keys if key])
-
     def check_dependencies(self) -> Dict[str, Any]:
-        """Readiness theo mode. Big Data chỉ yêu cầu Redis và không chạm Adafruit;
-        legacy yêu cầu thêm Adafruit. Không đổi lỗi thành dữ liệu giả."""
+        """Readiness: chỉ Redis là bắt buộc (Kafka/Cassandra vắng thì API tương ứng trả 503).
+        Không đổi lỗi thành dữ liệu giả."""
         connections: Dict[str, str] = {}
         try:
             connections["redis"] = "ok" if self.create_redis_client().redis.ping() else "error"
@@ -331,16 +288,8 @@ class ServiceFactory:
             connections["redis"] = "error"
 
         required = ["redis"]
-        if self.data_source == "bigdata":
-            connections["adafruit"] = "skipped"
-        else:
-            required.append("adafruit")
-            try:
-                connections["adafruit"] = "ok" if self.create_sensor_source().check_connection() else "error"
-            except Exception:
-                connections["adafruit"] = "error"
         return {
-            "data_source": self.data_source,
+            "data_source": "bigdata",
             "connections": connections,
             "required": required,
             "ready": all(connections[name] == "ok" for name in required),

@@ -52,10 +52,6 @@ async def lifespan(app: FastAPI):
     factory = get_service_factory()
     factory.init_all_services()
     
-    # Chuẩn bị nguồn dữ liệu: legacy tạo feed Adafruit, Big Data không chạm cloud.
-    # Cài đặt do factory chọn theo DATA_SOURCE nên lifecycle không rẽ nhánh theo mode.
-    factory.initialize_data_plane()
-    
     # QUAN TRỌNG: Đăng ký routes sau khi các kết nối đã được khởi tạo
     register_routes(app)
 
@@ -72,7 +68,6 @@ async def lifespan(app: FastAPI):
     # Log performance config
     logger.info("Performance optimizations enabled:")
     logger.info("- Cache-first strategy: ENABLED")
-    logger.info("- Rate limiting: 30s minimum between Adafruit calls")
     logger.info("- Stale-while-revalidate: ENABLED")
     
     # yield
@@ -138,13 +133,13 @@ app = FastAPI(
     
     ## Lưu trữ dữ liệu
     
-    * Redis (cache và dữ liệu tạm thời)
-    * Firebase (lưu trữ dài hạn)
+    * Redis: giá trị mới nhất do Spark ghi, config, lịch tưới, trạng thái lệnh
+    * Cassandra: lịch sử đo, aggregate 1 phút, cảnh báo, thống kê ngày
     
     ## Tích hợp
     
-    * Dữ liệu từ cảm biến được lấy từ Adafruit IO
-    * Điều khiển máy bơm qua Adafruit IO
+    * Dữ liệu cảm biến: simulator/thiết bị → MQTT → Kafka → Spark → Redis/Cassandra
+    * Điều khiển máy bơm: lệnh qua Kafka → bridge → MQTT, thiết bị xác nhận trạng thái
     """,
     version=VERSION,
     contact={
@@ -260,14 +255,13 @@ async def liveness():
 @app.get("/health", tags=["system"])
 @app.get("/health/ready", tags=["system"])
 def health_check():
-    """Readiness theo mode: Big Data kiểm tra Redis, legacy kiểm tra thêm Adafruit.
+    """Readiness: kiểm tra Redis.
 
     Hàm thường (không async): FastAPI chạy nó trong threadpool. Các lời gọi Redis bên dưới là đồng bộ; để trong
     `async def` thì lúc Redis tắt mỗi lần healthcheck của Docker (10 s) khóa event loop nhiều giây và mọi request
     khác treo theo (fault matrix F6).
 
-    Trả 503 khi dependency bắt buộc lỗi; thiếu dữ liệu đo chỉ là cảnh báo ở Big Data
-    (pipeline có thể chưa phát), nhưng bắt buộc có dữ liệu ở legacy như trước.
+    Trả 503 khi dependency bắt buộc lỗi; thiếu dữ liệu đo chỉ là cảnh báo (pipeline có thể chưa phát).
     """
     try:
         factory = get_service_factory()
@@ -299,8 +293,7 @@ def health_check():
             },
         }
 
-        needs_readings = data_source != "bigdata" and not latest_readings
-        if not dependencies["ready"] or needs_readings:
+        if not dependencies["ready"]:
             health_status["status"] = "unhealthy"
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -27,7 +27,6 @@ class PerformanceMonitor:
         self.metrics = {
             "cache_hits": 0,
             "cache_misses": 0,
-            "adafruit_calls": 0,
             "slow_operations": 0,
             "total_requests": 0,
             "errors": 0
@@ -41,9 +40,6 @@ class PerformanceMonitor:
     
     def record_cache_miss(self):
         self.metrics["cache_misses"] += 1
-    
-    def record_adafruit_call(self):
-        self.metrics["adafruit_calls"] += 1
     
     def record_operation(self, operation_name: str, duration: float):
         """Record operation time."""

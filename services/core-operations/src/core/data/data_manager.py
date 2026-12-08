@@ -3,7 +3,6 @@ Quản lý thu thập dữ liệu từ tất cả các cảm biến.
 """
 import json
 import logging
-import os
 import time
 import threading
 from typing import Dict, Any, Optional
@@ -50,21 +49,20 @@ class DataManager:
         factory = get_service_factory()
         self.config = config or factory.get_config_loader()
         self.redis_client = redis_client or factory.create_redis_client()
-        data_source = str(self.config.get('data_source', os.getenv('DATA_SOURCE', 'adafruit'))).lower()
 
         if collectors is None:
-            legacy_collectors = {
+            # Bốn cảm biến có collector riêng (ngưỡng/model riêng); sáu cảm biến còn lại dùng collector theo catalog.
+            typed_collectors = {
                 SensorType.LIGHT: LightCollector,
                 SensorType.TEMPERATURE: TemperatureCollector,
                 SensorType.HUMIDITY: HumidityCollector,
                 SensorType.SOIL_MOISTURE: SoilMoistureCollector,
             }
-            selected_types = list(SensorType) if data_source == 'bigdata' else list(legacy_collectors)
             self.collectors = {
-                sensor_type: legacy_collectors.get(sensor_type, CatalogCollector)(
-                    **({'sensor_type': sensor_type} if sensor_type not in legacy_collectors else {})
+                sensor_type: typed_collectors.get(sensor_type, CatalogCollector)(
+                    **({'sensor_type': sensor_type} if sensor_type not in typed_collectors else {})
                 )
-                for sensor_type in selected_types
+                for sensor_type in SensorType
             }
         else:
             self.collectors = collectors
@@ -78,8 +76,8 @@ class DataManager:
         self.collection_interval = 60
 
         self._snapshot_cache_key = "environment:snapshot:latest"
-        default_ttl = 3 if data_source == 'bigdata' else 120
-        self._snapshot_cache_ttl = int(self.config.get('data.snapshot_cache_ttl', default_ttl))
+        # Dữ liệu mới nhất ở Redis đã do Spark cập nhật mỗi vài giây: cache lâu hơn sẽ phá mục tiêu độ trễ (F09).
+        self._snapshot_cache_ttl = int(self.config.get('data.snapshot_cache_ttl', 3))
         
         self._initialized = True
         logger.info(f"DataManager initialized (max_data_age: {self.max_data_age}s)")

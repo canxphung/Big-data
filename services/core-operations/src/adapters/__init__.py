@@ -1,5 +1,5 @@
-"""Adapters, imported lazily so local mode does not load cloud clients."""
-__all__ = ["AdafruitIOClient", "WaterPumpController"]
+"""Adapters, imported lazily so importing the package does not load device adapters."""
+__all__ = ["WaterPumpController"]
 
 
 def __getattr__(name):

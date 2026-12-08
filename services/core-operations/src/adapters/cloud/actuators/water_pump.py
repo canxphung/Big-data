@@ -37,7 +37,7 @@ class WaterPumpController:
         """Khởi tạo WaterPumpController.
 
         ``actuator`` là ActuatorGateway, ``document_store`` là DocumentStore; thiếu thì
-        lấy từ ServiceFactory theo DATA_SOURCE.
+        lấy từ ServiceFactory.
         """
         if self._initialized:
             return
@@ -456,14 +456,14 @@ class WaterPumpController:
             if key in status and status[key]:
                 status[key] = status[key].isoformat()
                 
-        # Thêm thông tin từ Adafruit nếu có thể
+        # Trạng thái do thiết bị xác nhận (Redis, ghi từ iot.actuator.state)
         try:
-            adafruit_state = self.actuator.get_actuator_state(self.feed_key)
-            status["adafruit_state"] = adafruit_state
-            status["state_synced"] = (adafruit_state == status["is_on"]) # status["is_on"] is already the synced state
+            device_state = self.actuator.get_actuator_state(self.feed_key)
+            status["device_state"] = device_state
+            status["state_synced"] = (device_state == status["is_on"]) # status["is_on"] is already the synced state
         except Exception:
-            status["adafruit_state"] = None
-            status["state_synced"] = False # If Adafruit can't be reached, we can't confirm sync
+            status["device_state"] = None
+            status["state_synced"] = False # Không đọc được trạng thái thiết bị thì không xác nhận được đồng bộ
             
         return status
     

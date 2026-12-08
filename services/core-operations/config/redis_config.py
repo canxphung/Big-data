@@ -61,7 +61,6 @@ def get_optimized_ttl(data_type: str, default: int = None) -> int:
 MONITORING_KEYS = {
     "cache_stats": "monitoring:cache_stats",
     "performance_metrics": "monitoring:performance",
-    "adafruit_calls": "monitoring:adafruit_calls"
 }
 # Redis pool configuration
 # REDIS_POOL_CONFIG = {

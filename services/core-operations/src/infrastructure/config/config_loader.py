@@ -56,15 +56,6 @@ class ConfigLoader:
                 'key_prefixes': KEY_PREFIXES
             }
             
-        # Tải cấu hình Firebase
-        firebase_config_path = os.path.join(config_dir, 'firebase_config.py')
-        if os.path.exists(firebase_config_path):
-            from config.firebase_config import DATABASE_STRUCTURE, SECURITY_RULES
-            self.config['firebase'] = {
-                'database_structure': DATABASE_STRUCTURE,
-                'security_rules': SECURITY_RULES
-            }
-            
         # Tải cấu hình Intervals
         intervals_config_path = os.path.join(config_dir, 'intervals_config.py')
         if os.path.exists(intervals_config_path):
@@ -104,18 +95,6 @@ class ConfigLoader:
                 
         return current
         
-    def get_adafruit_credentials(self) -> Dict[str, str]:
-        """
-        Lấy thông tin đăng nhập Adafruit IO.
-        
-        Returns:
-            Dict chứa username và key
-        """
-        return {
-            'username': os.getenv('ADAFRUIT_IO_USERNAME', ''),
-            'key': os.getenv('ADAFRUIT_IO_KEY', '')
-        }
-        
     def get_redis_connection_params(self) -> Dict[str, Any]:
         """
         Lấy thông số kết nối Redis.
@@ -129,24 +108,6 @@ class ConfigLoader:
             'db': int(os.getenv('REDIS_DB', 0)),
             'password': os.getenv('REDIS_PASSWORD', None)
         }
-        
-    def get_firebase_credentials_path(self) -> str:
-        """
-        Lấy đường dẫn đến tệp thông tin đăng nhập Firebase.
-        
-        Returns:
-            Đường dẫn đến tệp credentials
-        """
-        return os.getenv('FIREBASE_CREDENTIALS_PATH', './config/firebase-credentials.json')
-        
-    def get_firebase_database_url(self) -> str:
-        """
-        Lấy URL của Firebase Realtime Database.
-        
-        Returns:
-            URL của database
-        """
-        return os.getenv('FIREBASE_DATABASE_URL', '')
         
     def get_sensor_feed_key(self, sensor_type: str) -> Optional[str]:
         """

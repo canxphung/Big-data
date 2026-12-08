@@ -24,7 +24,6 @@ TASK_INTERVALS = {
     
     # Intervals mới cho optimization
     "cache_refresh": 300,     # Refresh cache mỗi 5 phút
-    "batch_sync": 600,        # Batch sync với Adafruit mỗi 10 phút
 }
 
 # Intervals động theo thời gian trong ngày
@@ -67,7 +66,7 @@ INTERVAL_DESCRIPTIONS = {
     "sensor_data": "Thu thập dữ liệu từ các cảm biến (nhiệt độ, độ ẩm, ánh sáng, độ ẩm đất)",
     "schedule_check": "Kiểm tra và thực hiện lịch tưới đã đặt",
     "auto_decision": "Phân tích môi trường và ra quyết định tưới tự động",
-    "pump_sync": "Đồng bộ trạng thái máy bơm với Adafruit IO",
+    "pump_sync": "Đồng bộ trạng thái máy bơm với thiết bị",
     "data_cleanup": "Dọn dẹp dữ liệu cũ trong cache",
     "stats_calculation": "Tính toán thống kê sử dụng nước và hiệu suất"
 }
