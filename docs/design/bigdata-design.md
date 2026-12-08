@@ -40,7 +40,7 @@ Hạn chế so với yêu cầu môn Big Data:
 | Lưu trữ | 100% bản ghi thô trên HDFS (Parquet); truy vấn time-series qua Cassandra |
 | Phân tích | Thống kê ngày, tương quan, phát hiện bất thường, dự báo độ ẩm đất 30 phút tới |
 | Triển khai | Đổi self-host ↔ cloud chỉ bằng file cấu hình |
-| Tương thích | Web app cũ chạy được ở cả `DATA_SOURCE=adafruit` (mặc định) và `DATA_SOURCE=bigdata` |
+| Tương thích | Web app cũ giữ nguyên giao diện/API; core chỉ còn đường Big Data (chế độ `DATA_SOURCE=adafruit` đã xóa hẳn theo quyết định Q5=C ngày 2026-12-09) |
 
 ### Phạm vi
 
@@ -196,7 +196,7 @@ Giá trị khởi điểm: k\_ET ≈ 1,5 %/giờ, r\_pump ≈ 1,5 %/phút (tư�
 ### Khi có thiết bị thật
 
 - ESP32 hoặc Yolo:Bit dùng cùng firmware với Wokwi, đổi địa chỉ broker.
-- Nếu thiết bị vẫn gửi lên Adafruit IO, dùng `ingestion/adafruit_kafka_bridge.py`: subscribe MQTT Adafruit `{username}/feeds/{feed_key}` và chuyển sang schema chuẩn vào Kafka.
+- Thiết bị thật publish MQTT theo topic và schema chuẩn ở mục 5. Không còn đường nhận dữ liệu từ Adafruit IO.
 
 ## 5. Thu nhận dữ liệu
 
@@ -471,19 +471,19 @@ trong service `spark_batch`.
 
 ## 9. Tích hợp với hệ thống hiện tại
 
-Web app cũ giữ nguyên giao diện và API. `data_processor` có thêm chế độ `DATA_SOURCE=bigdata`: Adafruit IO và Firebase được thay bằng adapter có cùng interface, đọc Redis/Cassandra và gửi lệnh qua Kafka. Nhờ vậy các lớp nghiệp vụ `DataManager`, `IrrigationManager` và `Scheduler` gần như không phải sửa.
+Web app cũ giữ nguyên giao diện và API. `data_processor` ban đầu có hai chế độ (`DATA_SOURCE=adafruit` mặc định và `DATA_SOURCE=bigdata`). Theo quyết định Q5=C (2026-12-09), chế độ Adafruit IO/Firebase đã bị xóa hẳn: core chỉ đọc Redis/Cassandra và gửi lệnh qua Kafka. Các lớp nghiệp vụ `DataManager`, `IrrigationManager` và `Scheduler` dùng port (`SensorSource`, `ActuatorGateway`, `DocumentStore`, `TimeSeriesRepository`) nên gần như không phải sửa.
 
-### `data_processor`: hai chế độ nguồn dữ liệu
+### `data_processor`: nguồn dữ liệu Big Data
 
-| Chức năng | `adafruit` (mặc định, như cũ) | `bigdata` | File thay đổi |
-| --- | --- | --- | --- |
-| Đọc cảm biến | `AdafruitIOClient` gọi HTTP | `BigDataAdafruitAdapter` dùng `RedisLatestRepository` đọc `gh:{gh}:z:{zone}:latest:{sensor_type}` cho zone chính (`PRIMARY_GREENHOUSE_ID`, `PRIMARY_ZONE_ID`), trả về cùng dạng dict như Adafruit | `src/adapters/bigdata/redis_latest_repository.py`, `src/adapters/cloud/adafruit/bigdata_adapter.py`, `src/infrastructure/factory.py` |
-| Điều khiển bơm | Publish feed Adafruit | Publish Kafka `iot.actuator.commands`; trạng thái đọc từ Redis `iot:actuator:*` | Cùng adapter trên |
-| Config, lịch tưới, lịch sử quyết định | `FirebaseClient` | `RedisDocumentStore`, cùng interface `set/get/update/push/delete` | `src/infrastructure/database/redis_document_store.py` (mới) |
-| Lưu cảm biến dài hạn | Firebase `sensor_data` | Bỏ qua, vì Spark đã lưu HDFS + Cassandra | `base_collector.py` |
-| Sự kiện tưới | Firebase `irrigation_events` | Kafka `iot.irrigation.events` + Redis list | `redis_document_store.py` |
-| Độ mới cache | Dùng cache tới 300 s | 15 s (nguồn là Redis cục bộ, đọc rẻ) | `base_collector.py` |
-| Khởi động | Khởi tạo Firebase, tạo feed Adafruit | Bỏ qua cả hai; không cần credentials | `main.py`, `connections.py` |
+| Chức năng | Cách làm | File |
+| --- | --- | --- |
+| Đọc cảm biến | `BigDataDeviceAdapter` dùng `RedisLatestRepository` đọc `gh:{gh}:z:{zone}:latest:{sensor_type}` cho zone chính (`PRIMARY_GREENHOUSE_ID`, `PRIMARY_ZONE_ID`), trả dict `{id, value, created_at, source, ...}` cho collector | `src/adapters/bigdata/redis_latest_repository.py`, `src/adapters/bigdata/device_adapter.py`, `src/infrastructure/factory.py` |
+| Điều khiển bơm | Publish Kafka `iot.actuator.commands`; trạng thái đọc từ Redis `iot:actuator:*` do thiết bị xác nhận | Cùng adapter trên, `src/adapters/bigdata/pump_commands.py` |
+| Config, lịch tưới, lịch sử quyết định | `RedisDocumentStore` (`set/get/update/push/delete`) | `src/infrastructure/database/redis_document_store.py` |
+| Lưu cảm biến dài hạn | Core không ghi; Spark đã lưu HDFS + Cassandra | `base_collector.py` |
+| Sự kiện tưới | Kafka `iot.irrigation.events` + Redis list | `redis_document_store.py` |
+| Độ mới snapshot | `environment:snapshot:latest` sống 3 s (F09) | `src/core/data/data_manager.py` |
+| Khởi động | Chỉ Redis bắt buộc; thiếu Kafka/Cassandra thì API tương ứng trả 503; không đọc credential cloud nào | `main.py`, `connections.py` |
 
 ### `data_processor`: thêm 6 cảm biến
 
@@ -491,7 +491,7 @@ Web app cũ giữ nguyên giao diện và API. `data_processor` có thêm chế 
 - **Sửa lỗi có sẵn:** validator hiện kiểm tra `value > 35` (WARNING) trước `value > 40` (CRITICAL), nên nhiệt độ 45 °C chỉ ra WARNING. Humidity > 90 và soil\_moisture > 90 bị cùng lỗi.
 - **`EnvironmentSnapshot`:** thêm 6 trường; `get_overall_status` duyệt đủ 10 cảm biến.
 - **Collectors:** một `CatalogCollector` tham số hóa dùng cho cả 6 cảm biến mới, thay vì 6 file gần giống hệt nhau.
-- **`config/adafruit_config.py`:** thêm feed key cho 6 cảm biến, để chế độ adafruit cũng dùng được khi có thiết bị thật.
+- **`config/device_feeds.py`** (trước là `adafruit_config.py`): feed key của 4 cảm biến gốc và bơm; `BigDataDeviceAdapter` có bảng tên cho đủ 10 cảm biến.
 - **`EnvironmentAnalyzer`:** thêm một analyzer theo ngưỡng chung cho cảm biến mới.
 
 ### API mới `/api/bigdata/*`
@@ -675,7 +675,7 @@ Toàn bộ phần Big Data nằm trong thư mục mới `bigdata/` và khởi đ
 | `bigdata/secrets/` | Bundle Astra, chứng chỉ TLS (gitignored) |
 | `bigdata/sensor_catalog.json` | Nguồn chuẩn cho 10 cảm biến: đơn vị, khoảng hợp lệ, ngưỡng, chu kỳ |
 | `bigdata/simulator/` | Thiết bị ảo, mô hình vật lý, chèn lỗi, backfill, cấu hình quy mô |
-| `bigdata/ingestion/` | Bridge MQTT ↔ Kafka, replay dataset, bridge Adafruit |
+| `bigdata/ingestion/` | Bridge MQTT ↔ Kafka, replay dataset |
 | `bigdata/firmware/wokwi-esp32/` | Sketch Arduino cho Wokwi |
 | `bigdata/spark/` | Dockerfile (Spark 3.5 + pandas, pyarrow, connector), thư mục `common`, `streaming`, `batch`, `ml` |
 | `bigdata/cassandra/schema.cql` | Keyspace và 5 bảng ở mục 7 |
@@ -698,7 +698,7 @@ Toàn bộ phần Big Data nằm trong thư mục mới `bigdata/` và khởi đ
 | bridge | mqtt-bridge | Uplink và downlink |
 | stream | stream-processor, batch-scheduler | `spark-submit` job streaming; cron cho batch |
 | simulator | simulator | Profile quy mô chọn bằng `SIM_PROFILE` |
-| app | data\_processor | Chạy với `DATA_SOURCE=bigdata` |
+| app | data\_processor | Chỉ còn đường Big Data (Redis; Kafka/Cassandra khi bật pipeline) |
 
 Luồng chạy local mặc định: `cd bigdata && docker compose --env-file env/local.env up -d`. Frontend và các service còn lại vẫn chạy theo hướng dẫn cũ.
 
@@ -780,7 +780,7 @@ Rủi ro lớn nhất là RAM laptop và việc Spark cần internet để tải
 | Partition Cassandra phình khi tăng tần suất | Đọc chậm, compaction nặng | Đã partition theo ngày; vượt 100 MB thì thêm bucket theo giờ |
 | Lệch đồng hồ giữa các thiết bị | Bản ghi rơi sai cửa sổ | `event_time` theo UTC; bridge ghi `ingest_time`; loại bản ghi ở tương lai quá 1 phút |
 | Free tier cloud hết hạn hoặc phát sinh phí | Gián đoạn demo, mất tiền | Profile local luôn chạy được; cảnh báo ngân sách; tắt tài nguyên sau demo |
-| Chế độ adafruit cũ không kiểm thử được (máy không có credentials Adafruit/Firebase) | Lỗi hồi quy không phát hiện | Không đổi code path cũ; unit test với client giả (mock) |
+| Chế độ adafruit cũ không kiểm thử được (máy không có credentials Adafruit/Firebase) | Lỗi hồi quy không phát hiện | Đã đóng: chế độ cũ bị xóa hẳn (Q5=C, 2026-12-09); test chặn core nạp lại SDK cloud |
 | Trùng cổng 8080 giữa Spark UI và AI Service | Service không khởi động | Spark master UI đổi sang 8090 (phụ lục) |
 | Ngưỡng ánh sáng báo động ban đêm | Spam cảnh báo | Chỉ xét ngưỡng ánh sáng 07:00–17:00; cảnh báo chỉ phát khi đổi trạng thái |
 
@@ -806,7 +806,6 @@ Rủi ro lớn nhất là RAM laptop và việc Spark cần internet để tải
 | `CASSANDRA_SECURE_BUNDLE` | — | `/secrets/secure-connect-iot.zip` | Như trên |
 | `CASSANDRA_KEYSPACE` | `iot` | `iot` | Như trên |
 | `REDIS_URL` | `redis://redis:6379/0` | `rediss://default:<pw>@<host>:<port>` | Spark, data\_processor |
-| `DATA_SOURCE` | `bigdata` | `bigdata` | data\_processor (mặc định `adafruit`) |
 | `PRIMARY_GREENHOUSE` / `PRIMARY_ZONE` | `gh01` / `z1` | `gh01` / `z1` | data\_processor |
 | `SIM_PROFILE` / `SIM_TIME_SCALE` | `demo` / `1` | `load` / `1` | simulator |
 | `VITE_API_BASE_URL` | `http://localhost:3000/api/v1` | URL gateway trên cloud | Frontend |

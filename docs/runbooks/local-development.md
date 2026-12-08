@@ -48,10 +48,6 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
 ## Các chế độ
 
 - `make up MODE=bigdata`: stack nền dùng Redis, không cần cloud.
-- `make up MODE=legacy`: thêm overlay legacy, core dùng Firebase/Adafruit thật.
-  Thêm các biến trong `deploy/env/legacy.env.example` vào env root; credentials
-  JSON phải có sẵn tại đường dẫn tuyệt đối. Chỉ mount file read-only, không copy
-  vào image, không tự tạo thư mục nếu sai đường dẫn. Chưa nghiệm thu live cloud.
 - `make up MODE=bigdata PIPELINE=1 DEV_SMALL=1`: toàn app nhưng simulator chỉ 1 nhà kính × 1 zone;
   các số đo của cấu hình này không thay cho full demo 3 × 4.
 - `SIM_GREENHOUSES= SIM_ZONES_PER_GREENHOUSE= SIM_TIME_SCALE= SIM_PROFILE=medium make up MODE=pipeline`:
@@ -187,7 +183,6 @@ docker compose --profile bigdata logs -f --tail=100
 docker compose --profile '*' down
 ```
 
-Legacy dùng thêm `-f compose.yaml -f infra/compose/legacy.yaml --profile legacy`;
 AI dùng `--profile bigdata --profile ai`. Nếu môi trường thiếu plugin buildx,
 cài plugin hoặc dùng `DOCKER_BUILDKIT=0 COMPOSE_BAKE=false make up` với builder
 legacy còn được Docker Engine hỗ trợ.

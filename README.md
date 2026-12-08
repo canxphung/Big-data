@@ -11,7 +11,7 @@ make up MODE=bigdata PIPELINE=1
 ```
 
 Web: http://localhost:5173; gateway: http://localhost:8000; core: http://localhost:8001.
-`MODE=bigdata` chạy web/gateway/auth/core/MongoDB/Redis, không cần Firebase, Adafruit hoặc AI.
+`MODE=bigdata` chạy web/gateway/auth/core/MongoDB/Redis, không cần AI hay credential cloud nào.
 `PIPELINE=1` bật simulator → MQTT → Kafka → Spark → HDFS/Cassandra/Redis và batch scheduler.
 Nếu chỉ phát triển pipeline, dùng `make up MODE=pipeline`; nếu chỉ cần stack web/API, bỏ `PIPELINE=1`.
 Nếu cổng đã được dùng, đổi `WEB_PUBLISH_PORT`, `GATEWAY_PUBLISH_PORT`, `CORE_PUBLISH_PORT`
@@ -95,7 +95,7 @@ python3 scripts/fault_downlink.py    # build image hiện tại; thêm --no-buil
 # Evidence: artifacts/fault/<run-id>/report.json; không xóa volume.
 ```
 
-Lệnh tương đương khi thiếu Make, cấu hình legacy/AI và danh sách địa chỉ service được ghi ở
+Lệnh tương đương khi thiếu Make, cấu hình AI và danh sách địa chỉ service được ghi ở
 [runbook local](docs/runbooks/local-development.md). Chi tiết transform và cấu hình Spark nằm ở
 [bigdata/spark/README.md](bigdata/spark/README.md).
 
@@ -117,7 +117,6 @@ Mỗi thành phần được triển khai bằng một ngôn ngữ lập trình 
 - Go 1.21+
 - MongoDB
 - Redis
-- Firebase Realtime Database và Adafruit chỉ cần cho chế độ legacy
 
 ## Kiến trúc hệ thống Web
 
@@ -270,4 +269,4 @@ npm run dev
 | Frontend UI             | React + Vite | `npm run dev`                        |
 
 > Khi chạy từng service ngoài Docker, dùng file `.env.example` tương ứng.
-> Firebase/Adafruit chỉ cần với `DATA_SOURCE=adafruit`; Big Data dùng Redis.
+> Core chỉ có đường Big Data: Redis bắt buộc, Kafka/Cassandra khi bật pipeline. Chế độ Adafruit IO/Firebase cũ đã bị xóa.

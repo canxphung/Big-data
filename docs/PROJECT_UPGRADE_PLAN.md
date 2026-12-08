@@ -58,7 +58,7 @@ P0 là việc chặn tích hợp; P1 là việc phải xử lý trong bản loca
 | --- | --- | --- |
 | R0 — Repo và hợp đồng | Sửa ignore, baseline Git sạch, đổi cấu trúc, thống nhất cấu hình/ports/schema, xử lý lỗi P0 liên quan auth/cache | Có build/check cơ bản tái lập được; hợp đồng v1 đã chốt; các agent có thể tách nhánh |
 | R1 — Luồng dữ liệu đầu tiên | Simulator → MQTT → bridge → Kafka → Spark → bronze/Cassandra/Redis | Truy vết được một tập `message_id` cố định qua các tầng; restart cơ bản được kiểm tra |
-| R2 — Ứng dụng local hoàn chỉnh | 10 cảm biến, 12 zone, API, dashboard, alerts và vòng điều khiển bơm; legacy regression | Chạy từ checkout sạch; lệnh có ACK; E2E qua gateway; không cần cloud credentials |
+| R2 — Ứng dụng local hoàn chỉnh | 10 cảm biến, 12 zone, API, dashboard, alerts và vòng điều khiển bơm (legacy regression đã bỏ theo Q5=C, 2026-12-09) | Chạy từ checkout sạch; lệnh có ACK; E2E qua gateway; không cần cloud credentials |
 | R3 — Phân tích và bằng chứng | B0–B3, backfill, quan sát pipeline, fault tests, E1–E5, tài liệu báo cáo/demo | Có artifact dữ liệu/metrics; baseline ML; số liệu thật kèm cấu hình máy |
 | R4 — Hybrid/cloud | Profile cấu hình, connectivity checker, một đường chạy cloud cụ thể và demo Wokwi khi được chọn | Chạy thật, có log/bằng chứng và hướng dẫn thu hồi tài nguyên |
 
@@ -91,7 +91,7 @@ Tên sản phẩm dùng trong tài liệu: **Greenhouse IoT & Big Data**. Có th
 ├── services/
 │   ├── api-gateway/                 # Go
 │   ├── auth/                        # Node.js + MongoDB
-│   ├── core-operations/             # FastAPI; legacy + bigdata
+│   ├── core-operations/             # FastAPI; Big Data
 │   └── ai/                          # AI hiện tại; bật tùy nhu cầu
 ├── bigdata/
 │   ├── simulator/                   # realtime, fault injection, backfill
@@ -108,7 +108,7 @@ Tên sản phẩm dùng trong tài liệu: **Greenhouse IoT & Big Data**. Có th
 │       ├── fixtures/                # valid, invalid, late, duplicate, scope
 │       └── generated/               # JSON/JS/Python sinh từ nguồn chuẩn
 ├── infra/
-│   ├── compose/                     # overlay dev, legacy, hybrid/cloud
+│   ├── compose/                     # overlay dev, server, hybrid/cloud
 │   ├── mosquitto/
 │   ├── hadoop/
 │   └── spark/                       # image + connector manifest
@@ -160,7 +160,7 @@ Những điểm dưới đây cụ thể hóa hoặc điều chỉnh bản thi�
 ### 5.1. Biên dịch vụ, cấu hình và ports
 
 - `core-operations` sở hữu nghiệp vụ tưới, cấu hình, lịch, API cảm biến và API Big Data; Spark không trực tiếp bật bơm.
-- `DATA_SOURCE=adafruit|bigdata`: giữ mặc định code là `adafruit` để tương thích; entrypoint local mới cấu hình rõ `bigdata`. Mode Big Data không khởi tạo hoặc yêu cầu credentials của Adafruit/Firebase.
+- Chỉ còn đường Big Data. Chế độ `DATA_SOURCE=adafruit` (Adafruit IO/Firebase) đã bị xóa hẳn theo quyết định Q5=C ngày 2026-12-09: core không đọc `DATA_SOURCE`, không nạp SDK cloud, Compose không còn profile `legacy`. Trước đó mặc định code là `adafruit` để tương thích.
 - Một Compose project/network; không chạy hai Redis hoặc hai core trùng nhau như khi ghép hai Compose độc lập. AI/PostgreSQL thuộc profile tùy chọn; web, gateway và auth có đường chạy đầy đủ cho demo đăng nhập.
 - Chọn một bộ versions đã kiểm thử tương thích giữa Python, Java, Spark/Scala, Kafka connector, Cassandra connector và Hadoop connector. Các version trong thiết kế gốc là đầu vào để thử, chưa phải bảo đảm tương thích; khóa image/dependencies sau khi build và smoke thật.
 - Cấu hình endpoint qua env. Không đổi API công khai `/api/v1/core-operations/*` chỉ vì đổi tên thư mục. Các alias cũ chỉ giữ nếu có caller và test.
@@ -480,7 +480,7 @@ Nếu W2 còn frontend chưa xong thì tiếp tục A05 trước khi tái sử d
 | G0b — App nền | Build/check đã chọn chạy được; auth bypass/JWT/cache/ngưỡng có regression test; lỗi nền còn lại có ID/owner | R0 |
 | G1 — Ingestion/storage | MQTT→Kafka fixture, session recovery, init HDFS/CQL/Redis, persistence/connection smoke | Đầu vào streaming |
 | G2 — Pipeline bền | Bronze full provenance, Cassandra logical uniqueness, monotonic latest, watermark/restart tests | R1 |
-| G3 — App local | Gateway/auth/API/web, 12 zone/111 streams, 10 card đúng scope, command ACK, legacy regression | R2 |
+| G3 — App local | Gateway/auth/API/web, 12 zone/111 streams, 10 card đúng scope, command ACK (legacy regression đã bỏ theo Q5=C) | R2 |
 | G4 — Big Data local | Batch/ML artifacts, data quality evaluation, E1–E5, CI và demo từ checkout sạch | R3 |
 | G5 — Cloud đã thử | Endpoint/profile cụ thể, fixtures chạy thật qua cloud, connectivity/teardown evidence | R4 / P7 đầy đủ |
 
@@ -496,7 +496,7 @@ Mỗi gate ghi `PASS`, `FAIL` hoặc `NOT_RUN`, commit, lệnh chạy, môi trư
 | Delivery | Crash trước/sau ACK, Kafka mất kết nối, bridge restart, full queue và client session | A02 + A07 |
 | Streaming | Parse/invalid/duplicate/late/future, watermark, same timestamp khác ID, latest không lùi, raw bronze đủ | A03 |
 | Alert | Invalid out_of_range, chuyển mức/phục hồi, silent không có dòng mới, stuck, pump fault theo state | A03 + A07 |
-| Core | Mode Big Data không chạm Firebase/Adafruit, legacy fake clients, cache freshness, pagination/range, config/schedule persistence | A04 |
+| Core | Core không nạp SDK Firebase/Adafruit, cache freshness, pagination/range, config/schedule persistence | A04 |
 | Web | Đổi zone, hủy polling, null/stale/error, water_level chung, command pending/ACK, permission | A05 + A07 |
 | Batch | Rerun một ngày, late correction, global dedup, completeness, missing time bins, scope join | A06 |
 | ML | Chronological split, purge biên, fit chỉ trên train, baseline, metrics tái lập | A06 |
@@ -606,7 +606,8 @@ Coordinator nhận prompt: giữ thứ tự gate, theo dõi hợp đồng/owners
 | Dữ liệu cũ Firebase/PostgreSQL/MongoDB | Giữ volume/data, không migrate/xóa tự động | Người dùng cần chuyển dữ liệu thật thì lập mapping/backup và kế hoạch riêng |
 | ML không thắng baseline | Giữ persistence, báo số thật, tiếp tục task đánh giá | Có dữ liệu/feature tốt hơn đã được kiểm chứng |
 | Cloud chưa có tài nguyên | Làm config/checker/test offline, giữ cloud NOT_RUN | Có endpoint/credentials và phạm vi chi phí cụ thể |
-| Thiết bị thật chưa có | Simulator là nguồn chính, đánh dấu source rõ | Có hardware dùng cùng contract; Adafruit bridge là adapter riêng |
+| Thiết bị thật chưa có | Simulator là nguồn chính, đánh dấu source rõ | Có hardware thì publish MQTT theo cùng contract; không còn đường Adafruit IO |
+| Chế độ legacy Adafruit IO/Firebase | **Đã chốt Q5=C (2026-12-09): xóa hẳn** khỏi core, AI, Compose, scripts và docs. Phần legacy trong A01-02, A04-02/04/07, mục 9 (G3) và R2 không còn hiệu lực | Chỉ mở lại bằng quyết định mới của chủ repo kèm task riêng |
 
 Việc nên bắt đầu khi triển khai là **A00-01 → A00-02 → A00-03**, rồi mở ba nhánh **A01, A02, A04**. Cách này tạo được nền repo và hợp đồng trước, đồng thời sớm có hạ tầng, nguồn dữ liệu và API để các agent sau nối vào.
 

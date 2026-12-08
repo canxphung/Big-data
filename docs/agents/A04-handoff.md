@@ -1,5 +1,7 @@
 # A04 — Bàn giao
 
+> Cập nhật 2026-12-09: chế độ legacy Adafruit IO/Firebase đã bị xóa hẳn (quyết định Q5=C). `BigDataAdafruitAdapter` nay là `BigDataDeviceAdapter` (`src/adapters/bigdata/device_adapter.py`); các mục legacy bên dưới chỉ còn giá trị lịch sử.
+
 - Base commit: `b4e1365`; thay đổi hiện nằm trong workspace, **chưa commit**.
 - Task: A04-02 `DONE`; A04-03 `DONE`; A04-04 `DONE`; A04-05 `IN_PROGRESS`. Chưa đạt nghiệm thu G3.
 
