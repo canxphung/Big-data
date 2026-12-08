@@ -179,6 +179,34 @@ class ForecastSparkTest(unittest.TestCase):
               for s in ("train", "validation", "test")}
         self.assertEqual(ok, {"train": 270, "validation": 270, "test": 270})
 
+    def test_fresh_lake_is_insufficient_data_not_an_error(self):
+        """Lake mới (A06-06): silver chưa có file, hoặc chỉ có ngày ngoài cửa sổ → insufficient_data, không lỗi
+        UNABLE_TO_INFER_SCHEMA/PATH_NOT_FOUND, và không để lại gold/features_5m rỗng."""
+        from pyspark.sql import functions as F
+
+        from batch.train_soil_moisture import B3Config, train
+        from common import lake
+
+        cfg = B3Config(lookback_s=3600, min_days_with_data=3)
+        tmp = tempfile.mkdtemp()
+        try:
+            uri = f"file://{tmp}/iot"
+            silver = pathlib.Path(tmp, "iot", "silver", "sensor_readings")
+            silver.mkdir(parents=True)          # như init-lake.sh + một lần ghi rỗng: thư mục có, không có parquet
+            (silver / "_SUCCESS").touch()
+            empty = train(self.spark, CATALOG, uri, DAYS, cfg, "1.5.0")
+            self.assertEqual((empty["status"], empty["days_with_data"], empty["required"]),
+                             ("insufficient_data", [], 3))
+
+            later = [r[:6] + (r[6] + timedelta(days=10), r[7]) for r in per_bin_silver(12)]
+            (self.frame(later).withColumn("date", F.to_date("event_time"))
+             .write.mode("overwrite").partitionBy("date", "greenhouse_id").parquet(f"{uri}/silver/sensor_readings"))
+            outside = train(self.spark, CATALOG, uri, DAYS, cfg, "1.5.0")
+            self.assertEqual((outside["status"], outside["days_with_data"]), ("insufficient_data", []))
+            self.assertFalse(lake.has_files(self.spark, lake.gold_path(uri, "features_5m")))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_train_writes_models_predictions_and_is_repeatable(self):
         from pyspark.ml import PipelineModel
         from pyspark.sql import functions as F

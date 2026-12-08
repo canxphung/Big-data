@@ -347,10 +347,15 @@ def write_features(spark, features, path: str, days: Sequence[date]) -> List[dat
 
     from common import lake
 
-    features.repartition("day").write.mode("overwrite").option("partitionOverwriteMode", "dynamic") \
-        .partitionBy("day").parquet(path)
-    present = sorted(r["day"] for r in spark.read.parquet(path).filter(F.col("day").isin(list(days)))
-                     .select("day").distinct().collect())
+    features = features.filter(F.col("day").isin(list(days))).persist()
+    try:
+        present = sorted(r["day"] for r in features.select("day").distinct().collect())
+        # Không có bin nào (lake mới): ghi DataFrame rỗng chỉ tạo `_SUCCESS`, đọc lại sẽ lỗi UNABLE_TO_INFER_SCHEMA.
+        if present:
+            features.repartition("day").write.mode("overwrite").option("partitionOverwriteMode", "dynamic") \
+                .partitionBy("day").parquet(path)
+    finally:
+        features.unpersist()
     for day in set(days) - set(present):
         lake.delete(spark, f"{path}/day={day.isoformat()}", recursive=True)
     return present
@@ -381,6 +386,10 @@ def train(spark, catalog: dict, uri: str, days: Sequence[date], cfg: B3Config, l
     # 1. gold/features_5m.
     t = time.monotonic()
     start, end = day_window(days[0], tz)[0], day_window(days[-1], tz)[1]
+    if not lake.has_files(spark, lake.silver_path(uri)):
+        # Lake mới chưa có silver (B1 chưa chạy ngày nào): chưa đủ dữ liệu, không phải lỗi.
+        return {"status": "insufficient_data", "days": [d.isoformat() for d in days], "days_with_data": [],
+                "required": cfg.min_days_with_data}
     stats = bin_stats(read_silver(spark, lake.silver_path(uri), start, end), catalog).persist()
     try:
         silver_by_sensor = {r["sensor_type"]: int(r["rows"]) for r in

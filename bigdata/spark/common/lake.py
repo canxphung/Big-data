@@ -118,6 +118,20 @@ def list_files(spark, root: str, suffix: str = ".parquet") -> Dict[str, int]:
     return files
 
 
+def has_files(spark, root: str, suffix: str = ".parquet") -> bool:
+    """Có ít nhất một file đuôi `suffix` dưới `root` (dừng ở file đầu tiên). Thư mục rỗng hoặc chỉ có `_SUCCESS`
+    (lake mới, ghi DataFrame rỗng) thì False: `spark.read.parquet` trên đó lỗi UNABLE_TO_INFER_SCHEMA."""
+    p, fs = _fs(spark, root)
+    if not fs.exists(p):
+        return False
+    it = fs.listFiles(p, True)
+    while it.hasNext():
+        name = it.next().getPath().toString()
+        if "/_spark_metadata/" not in name and name.endswith(suffix):
+            return True
+    return False
+
+
 def delete(spark, path: str, recursive: bool = False) -> bool:
     p, fs = _fs(spark, path)
     return bool(fs.delete(p, recursive))
