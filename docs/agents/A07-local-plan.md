@@ -306,4 +306,15 @@ Cập nhật đúng các dòng task trong task board bằng những số liệu 
 
 ## Đã chốt
 
-(Chủ repo điền: Q1 = …, Q2 = …, Q3 = …)
+Chủ repo chốt ngày 2026-12-08:
+
+- **Q1 = cho phép.**
+  - Được dừng stack chính `da_cnpm_242` bằng `make down` (giữ volume) khi cần chạy stack test, không phải hỏi lại
+    từng lần.
+  - Vẫn phải ghi giờ dừng/chạy lại vào báo cáo.
+  - Xong thì chạy lại `make up MODE=bigdata PIPELINE=1` và kiểm như quy tắc 4.
+- **Q2 = được tạo.**
+  - Harness được tạo tài khoản test trong project cô lập và bản checkout sạch.
+  - Mật khẩu sinh ngẫu nhiên, không in ra và không ghi vào repo, log, report hay ảnh chụp.
+  - Vẫn **không** tạo tài khoản trên stack chính `da_cnpm_242`.
+- **Q3 = giữ volume.** Không xóa volume của project test; liệt kê tên và dung lượng trong báo cáo, chủ repo tự dọn.
