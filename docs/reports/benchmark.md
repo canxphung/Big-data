@@ -1,6 +1,6 @@
 # Báo cáo Benchmark E1–E5 & Năng lực tải (A07-06, A02-06)
 
-- **Script / Target tái hiện:** [`scripts/bench.py`](file:///home/canxphung/big-data/DA_CNPM_242/scripts/bench.py) · `make bench EXPERIMENT=E1|E2|E3|E4|ALL RUN_ID=...`
+- **Script / Target tái hiện:** [`scripts/bench.py`](../../scripts/bench.py) · `make bench EXPERIMENT=E1|E2|E3|E4|ALL RUN_ID=...`
 - **Commit đo:**
   - `E4` và thang đo `E1` 5 phút (`r100`–`r5000`): `f22925e`
   - Lượt xác nhận `E1` 15 phút (`r2000`), `E2` (1/5/10 s) và `E3` (`local[2]` vs `local[4]`): `446ed56` (bổ sung xử lý định dạng khoa học `1e+03kB` từ `docker stats` và log timestamp simulator)
@@ -38,7 +38,7 @@
 | `30 × 6 × 8` (`r2000`) | `1.650` | `1.992,0` | `123.707` dòng stdout / 62 s (`≈ 1.995,3/s` gồm retained) | `0` |
 | `40 × 6 × 15` (`r5000`) | `2.200` | `4.980,0` | `298.846 sensor_events` (`4.980,77 msg/s`) | `0` |
 
-**Ảnh hưởng topology vượt catalog:** Các mức `3×6` → `40×6` tạo ID vượt `sensor_catalog` mặc định (`3×4`). Theo [transforms.py](file:///home/canxphung/big-data/DA_CNPM_242/bigdata/spark/common/transforms.py#L95-L120), `_validate` chỉ join `catalog` theo `sensor_type` (không chặn `greenhouse_id`/`zone_id`), nên toàn bộ bản ghi hợp lệ đều vào silver, Cassandra, Redis và Q4 alerts bình thường.
+**Ảnh hưởng topology vượt catalog:** Các mức `3×6` → `40×6` tạo ID vượt `sensor_catalog` mặc định (`3×4`). Theo [transforms.py](../../bigdata/spark/common/transforms.py#L95-L120), `_validate` chỉ join `catalog` theo `sensor_type` (không chặn `greenhouse_id`/`zone_id`), nên toàn bộ bản ghi hợp lệ đều vào silver, Cassandra, Redis và Q4 alerts bình thường.
 
 ### 1.2. Thang đo thật trên stack cô lập (warm-up `2 phút` + đo `5 phút`, xác nhận `15 phút`)
 
@@ -95,7 +95,7 @@ xychart-beta
 | **`10 seconds`** | `16,77` / `16,69` | `28,58` / `34,0` | **`8.140,4`** / **`13.053,7`** | `468` | **`6.851` / `11.045` / `13.051`** | `13.371` / `54.089` | `50,23%` / `99,47%` |
 
 - **Đối chiếu Web UI & đồng hồ:**
-  - Trong mã nguồn UI ([ZonesDashboard.jsx](file:///home/canxphung/big-data/DA_CNPM_242/apps/web/src/pages/Zones/ZonesDashboard.jsx#L26), [ZoneDetail.jsx](file:///home/canxphung/big-data/DA_CNPM_242/apps/web/src/pages/Zones/ZoneDetail.jsx#L22), [PumpControl.jsx](file:///home/canxphung/big-data/DA_CNPM_242/apps/web/src/pages/Zones/PumpControl.jsx#L30)), khoảng poll là **`REFRESH_MS = 5000 ms` (`5 s`)** (`15000 ms` cho alerts). Tổng độ trễ cảm nhận ở UI xấp xỉ `e2e + U(0..5 s)` (`p95 ≈ 7,1 s + 5 s ≈ 12 s` ở trigger `5 s`), giữ tốt dưới `stale_after_s = 15 s` cho cảm biến nhanh; với trigger `10 s`, e2e p95 `13,05 s` sát ngưỡng stale `15 s`.
+  - Trong mã nguồn UI ([ZonesDashboard.jsx](../../apps/web/src/pages/Zones/ZonesDashboard.jsx#L26), [ZoneDetail.jsx](../../apps/web/src/pages/Zones/ZoneDetail.jsx#L22), [PumpControl.jsx](../../apps/web/src/pages/Zones/PumpControl.jsx#L30)), khoảng poll là **`REFRESH_MS = 5000 ms` (`5 s`)** (`15000 ms` cho alerts). Tổng độ trễ cảm nhận ở UI xấp xỉ `e2e + U(0..5 s)` (`p95 ≈ 7,1 s + 5 s ≈ 12 s` ở trigger `5 s`), giữ tốt dưới `stale_after_s = 15 s` cho cảm biến nhanh; với trigger `10 s`, e2e p95 `13,05 s` sát ngưỡng stale `15 s`.
   - **Lệch đồng hồ host/container:** đo `date +%s.%N` trên `simulator`, `spark_streaming`, `redis`, `data_processor` đều lệch `+58,5` đến `+80,4 ms` nằm trong RTT của `docker exec` (`145–190 ms`) — toàn bộ container dùng chung clock kernel Linux của host, không có drift giữa container.
   - **E2E mở trình duyệt thật:** **`NOT_RUN`** (chỉ đo qua API `/latest` 1 s và đối chiếu hằng số poll trong React app).
 
@@ -142,7 +142,7 @@ Toàn bộ `20/20` cửa sổ trả về đúng số dòng giống nhau giữa A
 
 ## E5 — Phục hồi khi có sự cố (`SIGKILL spark_streaming`)
 
-Dùng lại trực tiếp phép đo **`F3`** trong [`docs/reports/fault-matrix.md`](file:///home/canxphung/big-data/DA_CNPM_242/docs/reports/fault-matrix.md) (`artifacts/fault/20261208-132600-fault/F3.json`):
+Dùng lại trực tiếp phép đo **`F3`** trong [`docs/reports/fault-matrix.md`](../../docs/reports/fault-matrix.md) (`artifacts/fault/20261208-132600-fault/F3.json`):
 - `SIGKILL spark_streaming`, chờ `120 s` (`2.023` offset tồn), bật lại cùng checkpoint HDFS/local: phục hồi hết lag trong **`40,62 s`**, `verify_q2` khớp **`4.064 / 4.064`** (`0` thiếu, `0` trùng trên `9.042` mẫu đối chiếu), **`111 / 111`** key Redis `latest` không bị lùi `event_time`.
 
 ---

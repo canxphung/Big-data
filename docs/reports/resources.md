@@ -1,6 +1,6 @@
 # Báo cáo tài nguyên 3×4 (Idle & Demo 30 phút) — A01-07
 
-- **Script tái hiện:** [`scripts/resource_study.py`](file:///home/canxphung/big-data/DA_CNPM_242/scripts/resource_study.py) (đóng gói trên nền `scripts/measure_resources.py`)
+- **Script tái hiện:** [`scripts/resource_study.py`](../../scripts/resource_study.py) (đóng gói trên nền `scripts/measure_resources.py`)
 - **Commit đo:** `4f2fa87ba45351b1e88c6b2144fe3446127d47a8` (`4f2fa87`)
 - **Chính sách limit:** giữ nguyên `mem_limit` trong `compose.yaml`; chỉ báo cáo ngưỡng vượt `> 80%` và đề xuất budget để **A01 / A00** phê duyệt trước khi đóng `A01-07`.
 
@@ -15,8 +15,8 @@
 
 | Chế độ | Project / Container | Thời lượng & mẫu | Tổng RAM đỉnh | Tổng RAM p95 | % RAM host (đỉnh) | Tổng CPU TB | Tổng CPU đỉnh | Restart / OOM | Evidence |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| **Idle 3×4 (không simulator)** | `greenhouse-bench-20261208-164500-res-idle` (15 container) | `600 s` (`84` mẫu) | `5.568.672.556 B` (`≈ 5,19 GiB`) | `5.508.255.707 B` (`≈ 5,13 GiB`) | `33,57%` | `61,97%` | `325,41%` | `0` / `0` | [`idle-report.json`](file:///home/canxphung/big-data/DA_CNPM_242/artifacts/resources/20261208-164500-res/idle-report.json) |
-| **Demo 3×4 (có simulator)** | `da_cnpm_242` (16 container) | `1.800 s` (`242` mẫu) | `8.445.613.828 B` (`≈ 7,87 GiB`) | `7.720.130.306 B` (`≈ 7,19 GiB`) | `50,91%` | `129,35%` | `1079,69%` | `0` / `0` | [`demo-report.json`](file:///home/canxphung/big-data/DA_CNPM_242/artifacts/resources/20261208-164500-res/demo-report.json) |
+| **Idle 3×4 (không simulator)** | `greenhouse-bench-20261208-164500-res-idle` (15 container) | `600 s` (`84` mẫu) | `5.568.672.556 B` (`≈ 5,19 GiB`) | `5.508.255.707 B` (`≈ 5,13 GiB`) | `33,57%` | `61,97%` | `325,41%` | `0` / `0` | [`idle-report.json`](../../artifacts/resources/20261208-164500-res/idle-report.json) |
+| **Demo 3×4 (có simulator)** | `da_cnpm_242` (16 container) | `1.800 s` (`242` mẫu) | `8.445.613.828 B` (`≈ 7,87 GiB`) | `7.720.130.306 B` (`≈ 7,19 GiB`) | `50,91%` | `129,35%` | `1079,69%` | `0` / `0` | [`demo-report.json`](../../artifacts/resources/20261208-164500-res/demo-report.json) |
 
 - **Ghi chú so với đo 1×1 trước đây (`DEV_SMALL=1`, 60 s):** RAM đỉnh Idle tăng từ `4.869.207.354 B` lên `5.568.672.556 B` (`+14,4%`), RAM đỉnh Demo tăng từ `5.379.488.475 B` (60 s) lên `8.445.613.828 B` (30 phút kèm batch B0/B1 và Kafka/Spark buffer đầy đủ).
 - **Ảnh hưởng batch trong cửa sổ 30 phút Demo:** có 2 chu kỳ `spark_batch` (`B0 → B1`) chạy ở mép cửa sổ (`16:55:45–16:56:30+07:00`: B0 `31,1 s`, B1 `14,0 s`; và `17:27:08–17:27:45+07:00`: B0 `24,1 s`, B1 `13,2 s`), tạo đỉnh CPU (`660,78%` riêng `spark_batch`, kéo tổng stack lên `1079,69%`) và đỉnh RAM tạm thời (`906,60 MB` cho `spark_batch`).

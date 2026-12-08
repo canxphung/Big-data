@@ -1,7 +1,7 @@
 # Kịch bản Demo 10–15 phút & Kiểm chứng Checkout sạch (A07-07)
 
 - **Lượt chạy thử checkout sạch:** project cô lập `gh-clean-20261208` (clone sạch từ commit `df68b29` sang `/tmp/gh-clean-20261208`, volume tạo mới hoàn toàn theo Q3)
-- **Evidence JSON:** [`artifacts/a07/20261208-193800-clean/clean-setup-steps.json`](file:///home/canxphung/big-data/DA_CNPM_242/artifacts/a07/20261208-193800-clean/clean-setup-steps.json) · [`artifacts/a07/20261208-193800-clean/demo-walkthrough.json`](file:///home/canxphung/big-data/DA_CNPM_242/artifacts/a07/20261208-193800-clean/demo-walkthrough.json)
+- **Evidence JSON:** [`artifacts/a07/20261208-193800-clean/clean-setup-steps.json`](../../artifacts/a07/20261208-193800-clean/clean-setup-steps.json) · [`artifacts/a07/20261208-193800-clean/demo-walkthrough.json`](../../artifacts/a07/20261208-193800-clean/demo-walkthrough.json)
 - **Tài khoản dùng khi demo:** tạo bằng lệnh vận hành `npm run create-admin` trong `user_auth_service` (theo Q2 — mật khẩu ngẫu nhiên không bao giờ in ra log; người vận hành tự tạo tài khoản trước buổi demo).
 
 ---
@@ -12,7 +12,7 @@
 | --- | ---: | --- | --- |
 | `make bootstrap` | `0,04 s` | **PASS** | Tạo đủ `.env` từ `*.example`, tự sinh `JWT_SECRET` và `MONGO_PASSWORD` không in ra terminal. |
 | `make doctor` (trước `up`) | `0,94 s` | **PASS** (`0 FAIL`) | Chỉ báo `WARN` các cổng `5173/8000/8001/1883/9094` chưa lắng nghe. |
-| Lần 1 `make up MODE=bigdata PIPELINE=1` (không đặt `COMPOSE_PROJECT_NAME`) | `34,57 s` | **FAIL (`rc=2`)** | Do `compose.yaml` đặt cố định `name: da_cnpm_242`, bản clone khác thư mục trên cùng máy vẫn gắn vào `da_cnpm_242_mongodb_data` cũ có mật khẩu khác → `user_auth_service` lỗi `SCRAM authentication failed`. **Đã ghi chú bổ sung vào [`README.md`](file:///home/canxphung/big-data/DA_CNPM_242/README.md).** |
+| Lần 1 `make up MODE=bigdata PIPELINE=1` (không đặt `COMPOSE_PROJECT_NAME`) | `34,57 s` | **FAIL (`rc=2`)** | Do `compose.yaml` đặt cố định `name: da_cnpm_242`, bản clone khác thư mục trên cùng máy vẫn gắn vào `da_cnpm_242_mongodb_data` cũ có mật khẩu khác → `user_auth_service` lỗi `SCRAM authentication failed`. **Đã ghi chú bổ sung vào [`README.md`](../../README.md).** |
 | Lần 2 `COMPOSE_PROJECT_NAME=gh-clean-20261208 make up MODE=bigdata PIPELINE=1` *(cache layer sẵn)* | `94,77 s` | **PASS** | Đủ 16 container/init healthy trên bộ volume mới tinh; dựng mới từ trắng không cache image có thể mất 5–10 phút tùy mạng. |
 | `make doctor` (sau `up`) | `1,69 s` | **PASS** (`0 FAIL`) | `web:5173`, `api_gateway:8000`, `data_processor:8001`, `mosquitto:1883`, `kafka:9094` đều phản hồi; chỉ `ai_service:8080` `WARN` (chưa bật `AI=1`). |
 | Tạo admin & đăng nhập Gateway (`POST /api/v1/user-auth/auth/login`) | `0,60 s` + `55,7 ms` | **PASS** | Yêu cầu `/zones` thiếu token trả `401`; có JWT admin trả `200` cả `/zones` và `/zones/gh01/z1/latest`. |
