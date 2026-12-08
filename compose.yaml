@@ -1,7 +1,15 @@
 name: da_cnpm_242 # Giữ project/volume cũ; smoke dùng project riêng.
 
+# Log Docker mặc định (json-file) không giới hạn, chạy lâu trên server sẽ đầy đĩa. Mỗi container giữ tối đa 3 × 10 MB.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   web:
+    logging: *default-logging
     profiles: [bigdata]
     image: da_cnpm_242-web:local
     build:
@@ -22,6 +30,7 @@ services:
     restart: unless-stopped
 
   api_gateway:
+    logging: *default-logging
     profiles: [bigdata]
     image: da_cnpm_242-api_gateway:local
     build: ./services/api-gateway
@@ -50,6 +59,7 @@ services:
     restart: unless-stopped
 
   data_processor:
+    logging: *default-logging
     profiles: [bigdata]
     image: da_cnpm_242-data_processor:local
     build: ./services/core-operations
@@ -82,6 +92,7 @@ services:
     restart: unless-stopped
 
   user_auth_service:
+    logging: *default-logging
     profiles: [bigdata]
     image: da_cnpm_242-user_auth_service:local
     build: ./services/auth
@@ -109,6 +120,7 @@ services:
     restart: unless-stopped
 
   redis:
+    logging: *default-logging
     # `pipeline`: Spark Q5 ghi giá trị mới nhất vào đây.
     profiles: [bigdata, ai, tools, pipeline]
     image: redis:7.2.4
@@ -124,6 +136,7 @@ services:
     restart: unless-stopped
 
   mongodb:
+    logging: *default-logging
     profiles: [bigdata, tools]
     image: mongo:7.0.7
     environment:
@@ -141,6 +154,7 @@ services:
     restart: unless-stopped
 
   ai_service:
+    logging: *default-logging
     profiles: [ai]
     image: da_cnpm_242-ai_service:local
     build: ./services/ai
@@ -167,6 +181,7 @@ services:
     restart: unless-stopped
 
   postgres:
+    logging: *default-logging
     profiles: [ai]
     image: postgres:15-alpine
     environment:
@@ -186,6 +201,7 @@ services:
   # --- Pipeline Big Data (profile `pipeline`): simulator → MQTT → bridge → Kafka → Spark → Redis/Cassandra/HDFS ---
 
   mosquitto:
+    logging: *default-logging
     profiles: [pipeline]
     image: eclipse-mosquitto:2.0.20
     ports:
@@ -202,6 +218,7 @@ services:
     restart: unless-stopped
 
   kafka:
+    logging: *default-logging
     profiles: [pipeline]
     image: apache/kafka:3.8.1
     ports:
@@ -236,6 +253,7 @@ services:
     restart: unless-stopped
 
   kafka_init:
+    logging: *default-logging
     profiles: [pipeline]
     image: apache/kafka:3.8.1
     entrypoint: [/bin/sh, /scripts/create-topics.sh]
@@ -251,6 +269,7 @@ services:
     restart: "no"
 
   mqtt_bridge:
+    logging: *default-logging
     profiles: [pipeline]
     image: da_cnpm_242-mqtt-bridge:local
     build:
@@ -282,6 +301,7 @@ services:
     restart: unless-stopped
 
   backfill:
+    logging: *default-logging
     # Sinh lịch sử theo giờ mô phỏng, ghi thẳng Kafka vào topic riêng backfill.<run_id>.* (A06-01, ADR-0011).
     # Chạy một lần: make backfill RUN_ID=... START=YYYY-MM-DD DAYS=1; không chạy cùng `make up`.
     profiles: [backfill]
@@ -293,6 +313,7 @@ services:
     restart: "no"
 
   simulator:
+    logging: *default-logging
     profiles: [pipeline]
     image: da_cnpm_242-simulator:local
     build:
@@ -330,6 +351,7 @@ services:
     restart: unless-stopped
 
   cassandra:
+    logging: *default-logging
     profiles: [pipeline]
     image: cassandra:4.1.9
     environment:
@@ -352,6 +374,7 @@ services:
     restart: unless-stopped
 
   cassandra_init:
+    logging: *default-logging
     profiles: [pipeline]
     image: da_cnpm_242-cassandra-init:local
     build:
@@ -369,6 +392,7 @@ services:
   # --- Data lake HDFS (ADR-0006): một namenode + một datanode, hdfs_init tạo cây /iot ---
 
   namenode:
+    logging: *default-logging
     profiles: [pipeline]
     image: da_cnpm_242-hadoop:local
     build: ./infra/hadoop
@@ -392,6 +416,7 @@ services:
     restart: unless-stopped
 
   datanode:
+    logging: *default-logging
     profiles: [pipeline]
     image: da_cnpm_242-hadoop:local
     command: [datanode]
@@ -415,6 +440,7 @@ services:
     restart: unless-stopped
 
   hdfs_init:
+    logging: *default-logging
     profiles: [pipeline]
     image: da_cnpm_242-hadoop:local
     command: [init]
@@ -433,6 +459,7 @@ services:
     restart: "no"
 
   spark_bronze:
+    logging: *default-logging
     # Q1 bronze (ADR-0006): Kafka iot.sensor.raw → Parquet {LAKE_URI}/bronze/sensor_readings, checkpoint trên lake.
     # Q6 archive (ADR-0009): ground truth → bronze/ground_truth; lệnh/kết quả/trạng thái bơm → bronze/irrigation_events.
     # Ứng dụng Spark riêng: lake hỏng không dừng Q2–Q5, Q1 không tranh nhịp 5 s của spark_streaming.
@@ -468,11 +495,13 @@ services:
         condition: service_completed_successfully
       hdfs_init:
         condition: service_completed_successfully
-    mem_limit: 1536m
+    # Đo demo 3×4: đỉnh 1,25 GB = 77 % của 1536m (docs/reports/resources.md, A01-07).
+    mem_limit: 2g
     networks: [iot_network]
     restart: unless-stopped
 
   spark_streaming:
+    logging: *default-logging
     profiles: [pipeline]
     image: da_cnpm_242-spark:local
     build:
@@ -508,11 +537,13 @@ services:
         condition: service_healthy
       cassandra_init:
         condition: service_completed_successfully
-    mem_limit: 3g
+    # Đo demo 3×4: đỉnh 3,21 GB = 99,5 % của 3g (docs/reports/resources.md, A01-07).
+    mem_limit: 4g
     networks: [iot_network]
     restart: unless-stopped
 
   spark_batch:
+    logging: *default-logging
     # Lịch batch (ADR-0013): B0 bronze → silver rồi B1 daily stats, hôm nay mỗi 15 phút (số tạm), hôm qua chốt sau
     # 00:10 giờ địa phương; B2 cho hôm qua sau 01:00 khi B1 đã chốt; B3 mỗi thứ Hai 02:00. B0 lỗi thì job sau không
     # chạy; retry rồi backoff. Mỗi job một spark-submit riêng; lúc chờ chỉ còn tiến trình Python. Volume batch_state giữ
