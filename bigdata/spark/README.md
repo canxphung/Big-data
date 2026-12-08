@@ -291,11 +291,7 @@ HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse 
 - Redis hoặc Cassandra lỗi thì batch lỗi, query dừng, container khởi động lại và chạy lại batch đó.
 - Healthcheck dựa trên file heartbeat, file này được chạm mỗi 10 s khi query còn chạy. Kafka ngừng
   thì query vẫn chạy và chờ, nên container vẫn healthy; xem `/api/bigdata/pipeline/metrics`, log hoặc Spark UI.
-- Máy host ngủ rồi thức: lời gọi Kafka đang dở (`position`, `listOffsets`) quá hạn ngay vì đồng hồ đã nhảy cả giờ
-  (log 05/12: deadline cách lúc báo lỗi ~4,4 giờ), query dừng, container khởi động lại và đọc tiếp từ checkpoint (đã
-  gặp 2 lần ngày 05/12; bộ đếm `total_*` của metrics về 0). Tăng timeout Kafka không giúp được. Hướng thử, chưa làm:
-  master `local[N,F]` để Spark thử lại task lỗi (`local[N]` không thử lại); lỗi phía driver (`listOffsets`) thì vẫn
-  dừng query.
+- Máy host ngủ rồi thức: lời gọi Kafka đang dở (`position`, `listOffsets`) quá hạn ngay vì đồng hồ nhảy (timeout 60 s) và `HeartbeatReceiver` gỡ executor sau > 120 s im lặng (`RpcEndpointNotFoundException`), làm query dừng, container tự restart từ checkpoint và bộ đếm `total_*` về 0. Đã tái hiện bằng `docker pause` 10 phút trên stack test cô lập (`docs/reports/host-sleep.md`): cả mặc định `local[4]`/`local[2]` lẫn `local[4,4]`/`local[2,4]` đều restart (`restart_count` 0 → 1, `total_ingested` reset theo `started_at` mới) vì Spark vẫn hủy executor khi heartbeat quá `120.000 ms` và vẫn tắt query khi driver lỗi `listOffsets`. Giữ nguyên `local[4]` / `local[2]`; phục hồi sau ngủ là restart container + đọc tiếp checkpoint.
 - Hai ứng dụng Spark streaming chạy scheduler FAIR; job của Q5 nằm ở pool riêng `q5_serving`.
 
 ## Cấu hình
