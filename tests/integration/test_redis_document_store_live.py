@@ -29,7 +29,7 @@ REDIS_URL = os.getenv('REDIS_TEST_URL')
 if REDIS_URL:
     import redis
     from src.adapters.bigdata.redis_latest_repository import RedisLatestRepository
-    from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter
+    from src.adapters.bigdata.device_adapter import BigDataDeviceAdapter
     from src.infrastructure.database import connections
     from src.core.control.scheduling.scheduler import IrrigationScheduler
     from src.infrastructure.database.redis_document_store import RedisDocumentStore
@@ -151,7 +151,7 @@ class RedisDocumentStoreLiveTest(unittest.TestCase):
             'event_time': datetime.now(timezone.utc).isoformat(), 'value': '24.5',
             'unit': '°C', 'status': 'normal', 'quality': 'valid', 'message_id': 'itest-1'})
         self.raw.hset('gh:itest:z:z1:actuator:pump:state', mapping={'state': 'on', 'command_id': 'c1'})
-        adapter = BigDataAdafruitAdapter(RedisLatestRepository(lambda: self.raw), 'itest', 'z1')
+        adapter = BigDataDeviceAdapter(RedisLatestRepository(lambda: self.raw), 'itest', 'z1')
         self.assertEqual(adapter.get_last_data('temperature')['value'], '24.5')
         self.assertTrue(adapter.get_actuator_state())
         self.assertTrue(adapter.check_connection())

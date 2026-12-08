@@ -1,11 +1,8 @@
 """
-Cấu hình cho kết nối Adafruit IO và định nghĩa các feeds.
+Tên feed của cảm biến/thiết bị zone chính; adapter Big Data map tên feed sang loại cảm biến.
 """
 
-# Cấu hình kết nối Adafruit IO
-ADAFRUIT_CONFIG = {
-    # Thông tin kết nối sẽ được lấy từ biến môi trường
-    
+DEVICE_FEEDS = {
     # Định nghĩa các feed cảm biến
     "sensor_feeds": {
         "light": "light-sensor",

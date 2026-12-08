@@ -129,7 +129,7 @@ class SystemConfigManager:
         logger.info("SystemConfigManager initialized")
     
     def _load_config(self) -> None:
-        """Tải cấu hình từ Redis và Firebase."""
+        """Tải cấu hình từ cache Redis, rồi DocumentStore."""
         try:
             # Thử tải từ Redis trước
             redis_config = self.redis_client.get(self.redis_config_key)
@@ -139,12 +139,12 @@ class SystemConfigManager:
                 self._config.update(redis_config)
                 return
                 
-            # Nếu không có trong Redis, tải từ Firebase
-            firebase_config = self.document_store.get("config")
+            # Nếu không có trong cache Redis, tải từ DocumentStore
+            stored_config = self.document_store.get("config")
             
-            if firebase_config:
-                logger.info("Loaded system config from Firebase")
-                self._config.update(firebase_config)
+            if stored_config:
+                logger.info("Loaded system config from the document store")
+                self._config.update(stored_config)
                 
                 # Lưu vào Redis
                 self.redis_client.set(self.redis_config_key, self._config)
@@ -168,7 +168,7 @@ class SystemConfigManager:
             # Lưu vào Redis
             self.redis_client.set(self.redis_config_key, self._config)
             
-            # Lưu vào Firebase
+            # Lưu vào DocumentStore
             self.document_store.set("config", self._config)
             
             logger.info("Saved system config")

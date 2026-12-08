@@ -1,5 +1,5 @@
 """
-Module điều khiển máy bơm nước thông qua Adafruit IO.
+Module điều khiển máy bơm nước qua ActuatorGateway (lệnh Kafka, trạng thái do thiết bị xác nhận).
 """
 import logging
 import time
@@ -21,7 +21,7 @@ def actor_for(source: Optional[str]) -> str:
 
 class WaterPumpController:
     """
-    Điều khiển máy bơm nước thông qua Adafruit IO.
+    Điều khiển máy bơm nước qua ActuatorGateway (lệnh Kafka, trạng thái do thiết bị xác nhận).
     """
     
     _instance = None
@@ -71,7 +71,7 @@ class WaterPumpController:
         # Các giá trị có thể cấu hình
         self.water_rate = float(self.config.get('control.water_pump.water_rate', 0.5))  # lít/giây
         
-        # Interval cho việc sync trạng thái với Adafruit
+        # Interval cho việc sync trạng thái với thiết bị
         # Đây là một cải tiến quan trọng: trước đây không có monitoring riêng
         # Giờ chúng ta có thể kiểm tra trạng thái máy bơm thường xuyên hơn
         self.sync_interval = self.config.get_interval('pump_sync', 15)
@@ -96,8 +96,8 @@ class WaterPumpController:
         # Đọc trạng thái hiện tại từ Redis
         self._load_state()
         
-        # Đồng bộ trạng thái với Adafruit
-        self._sync_state_with_adafruit()
+        # Đồng bộ trạng thái với thiết bị
+        self._sync_state_with_device()
         
         self._initialized = True
         logger.info(f"WaterPumpController initialized with feed key: {self.feed_key}")
@@ -153,46 +153,46 @@ class WaterPumpController:
             logger.error(f"Error saving pump state to Redis: {str(e)}")
             return False
     
-    def _sync_state_with_adafruit(self) -> None:
-        """Đồng bộ trạng thái với Adafruit IO."""
+    def _sync_state_with_device(self) -> None:
+        """Đồng bộ trạng thái với trạng thái thiết bị đã xác nhận."""
         try:
-            # Lấy trạng thái hiện tại từ Adafruit
-            adafruit_state = self.actuator.get_actuator_state(self.feed_key)
+            # Lấy trạng thái hiện tại do thiết bị xác nhận
+            device_state = self.actuator.get_actuator_state(self.feed_key)
             
-            if adafruit_state is None:
-                logger.warning("Could not get pump state from Adafruit for sync")
+            if device_state is None:
+                logger.warning("Could not get confirmed pump state from the device for sync")
                 return
             
             initial_local_is_on = self._current_state["is_on"] # Capture initial state for logging
-            if adafruit_state != initial_local_is_on:
-                logger.warning(f"Pump state mismatch: Redis={initial_local_is_on}, Adafruit={adafruit_state}")
+            if device_state != initial_local_is_on:
+                logger.warning(f"Pump state mismatch: Redis={initial_local_is_on}, device={device_state}")
                 
-                if adafruit_state:
-                    # Máy bơm đang bật trong Adafruit nhưng tắt trong Redis
+                if device_state:
+                    # Thiết bị báo bơm bật nhưng Redis ghi tắt
                     if self._current_state["start_time"] is None:
                         self._current_state["start_time"] = datetime.now(timezone.utc)
                         
                     self._current_state["is_on"] = True
-                    logger.info("Synced pump state: Updated local state to ON based on Adafruit")
+                    logger.info("Synced pump state: Updated local state to ON based on the device")
                 else:
-                    # Máy bơm đang tắt trong Adafruit nhưng bật trong Redis
+                    # Thiết bị báo bơm tắt nhưng Redis ghi bật
                     if self._current_state["is_on"] and self._current_state["start_time"]:
                         self._update_runtime()
                         
                     self._current_state["is_on"] = False
                     self._current_state["start_time"] = None
                     self._current_state["scheduled_stop_time"] = None
-                    logger.info("Synced pump state: Updated local state to OFF based on Adafruit")
+                    logger.info("Synced pump state: Updated local state to OFF based on the device")
                     
                 if not self._save_state():
                     logger.error(
-                        f"During state sync (Adafruit: {adafruit_state}, Previous local: {initial_local_is_on}), "
+                        f"During state sync (device: {device_state}, Previous local: {initial_local_is_on}), "
                         "failed to persist updated state to Redis. "
                         "In-memory state is updated, but Redis may be inconsistent."
                     )
                 
         except Exception as e:
-            logger.error(f"Error syncing state with Adafruit: {str(e)}")
+            logger.error(f"Error syncing state with the device: {str(e)}")
     
     def _update_runtime(self) -> None:
         """Cập nhật thời gian chạy khi tắt máy bơm."""
@@ -288,7 +288,7 @@ class WaterPumpController:
             }
             
         # Đồng bộ trạng thái trước khi thực hiện thay đổi
-        self._sync_state_with_adafruit()
+        self._sync_state_with_device()
         
         # Kiểm tra các ràng buộc an toàn
         safety_check = self._check_safety_constraints()
@@ -305,7 +305,7 @@ class WaterPumpController:
             logger.warning(f"Requested duration exceeded maximum limit, using {duration}s instead")
             
         try:
-            # Gửi lệnh bật máy bơm (Adafruit, hoặc Kafka ở Big Data: thiết bị tự tắt sau duration)
+            # Gửi lệnh bật máy bơm qua Kafka: thiết bị tự tắt sau duration
             result = self.actuator.turn_actuator_on(self.feed_key, duration_s=duration, actor=actor_for(source))
             
             if result:
@@ -332,7 +332,7 @@ class WaterPumpController:
             else:
                 return {
                     "success": False,
-                    "message": getattr(self.actuator, "last_error", None) or "Failed to turn ON water pump through Adafruit IO"
+                    "message": getattr(self.actuator, "last_error", None) or "Failed to turn ON water pump through the device gateway"
                 }
                 
         except Exception as e:
@@ -360,7 +360,7 @@ class WaterPumpController:
             }
             
         # Đồng bộ trạng thái trước khi thực hiện thay đổi
-        self._sync_state_with_adafruit()
+        self._sync_state_with_device()
         
         # Kiểm tra xem máy bơm có đang chạy không
         if not self._current_state["is_on"]:
@@ -411,7 +411,7 @@ class WaterPumpController:
             else:
                 return {
                     "success": False,
-                    "message": getattr(self.actuator, "last_error", None) or "Failed to turn OFF water pump through Adafruit IO"
+                    "message": getattr(self.actuator, "last_error", None) or "Failed to turn OFF water pump through the device gateway"
                 }
                 
         except Exception as e:
@@ -428,8 +428,8 @@ class WaterPumpController:
         Returns:
             Dict chứa trạng thái hiện tại
         """
-        # Đồng bộ trạng thái với Adafruit
-        self._sync_state_with_adafruit()
+        # Đồng bộ trạng thái với thiết bị
+        self._sync_state_with_device()
         
         status = self._current_state.copy()
         
@@ -475,7 +475,7 @@ class WaterPumpController:
             Dict chứa kết quả kiểm tra
         """
         # Đồng bộ trạng thái trước khi kiểm tra
-        self._sync_state_with_adafruit()
+        self._sync_state_with_device()
         
         result = {
             "actions_taken": [],

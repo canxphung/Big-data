@@ -1,4 +1,4 @@
-"""SensorSource + ActuatorGateway cho zone chính khi chạy Big Data (không Adafruit).
+"""SensorSource + ActuatorGateway cho zone chính, đọc trạng thái Big Data trong Redis.
 
 Chỉ phơi bày trạng thái *đã quan sát* trong Redis. Lệnh bơm đi qua PumpCommandService (Kafka →
 bridge → MQTT); `True` chỉ có nghĩa là lệnh đã vào hàng đợi. Trạng thái bơm đọc từ Redis do thiết bị
@@ -13,7 +13,7 @@ from src.adapters.bigdata.redis_latest_repository import RedisLatestRepository
 logger = logging.getLogger(__name__)
 
 
-class BigDataAdafruitAdapter:
+class BigDataDeviceAdapter:
     # Tên dài/cụ thể trước để "soil_temperature" không bị khớp thành "temperature".
     SENSOR_NAMES = ("soil_temperature", "soil_moisture", "soil_ph", "soil_ec", "water_level", "water_flow",
                     "temperature", "humidity", "light", "co2")
@@ -55,7 +55,7 @@ class BigDataAdafruitAdapter:
         return key
 
     def get_last_data(self, feed_key: str, auto_create: bool = True, group_key: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """Dict cùng shape với AdafruitIOClient (collector đọc bằng ``.get``); None nếu chưa có dữ liệu hợp lệ."""
+        """Dict ``{id, value, created_at, source, ...}`` mà collector đọc bằng ``.get``; None nếu chưa có dữ liệu hợp lệ."""
         sensor = self._feed_to_sensor_type(feed_key)
         try:
             point = self.repository.get_latest(self.greenhouse_id, self.zone_id, sensor)

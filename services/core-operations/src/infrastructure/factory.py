@@ -16,7 +16,7 @@ from src.adapters.bigdata.cassandra_history import CassandraAggregatesRepository
 from src.adapters.bigdata.cassandra_readings import CassandraReadingsRepository
 from src.adapters.bigdata.pump_commands import PumpCommandService, producer_config
 from src.adapters.bigdata.redis_latest_repository import RedisLatestRepository
-from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter
+from src.adapters.bigdata.device_adapter import BigDataDeviceAdapter
 from src.core.ports import (
     ActuatorGateway,
     DependencyUnavailable,
@@ -108,8 +108,8 @@ class ServiceFactory:
     def _device_client(self):
         """Một client phục vụ cả SensorSource lẫn ActuatorGateway."""
         if 'device_client' not in self.services:
-            self.services['device_client'] = BigDataAdafruitAdapter()
-            logger.info("Using BigDataAdafruitAdapter")
+            self.services['device_client'] = BigDataDeviceAdapter()
+            logger.info("Using BigDataDeviceAdapter")
         return self.services['device_client']
 
     def create_sensor_source(self) -> SensorSource:

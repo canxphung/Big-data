@@ -23,10 +23,10 @@ class LightCollector(BaseCollector[LightReading]):
     
     def process_raw_data(self, raw_data: Dict[str, Any]) -> LightReading:
         """
-        Xử lý dữ liệu thô từ Adafruit thành LightReading.
+        Xử lý dữ liệu thô từ SensorSource thành LightReading.
         
         Args:
-            raw_data: Dữ liệu thô từ Adafruit
+            raw_data: Dữ liệu thô từ SensorSource
             
         Returns:
             LightReading: Dữ liệu đã xử lý

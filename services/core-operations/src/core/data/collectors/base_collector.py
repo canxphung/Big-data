@@ -67,17 +67,17 @@ class BaseCollector(Generic[T], ABC):
         self.stale_threshold = 300  # 5 phút - data cũ nhưng vẫn dùng được
         self.max_stale_age = 900  # 15 phút - quá cũ, cần refresh
         
-        # Rate limiting cho Adafruit calls
-        self._last_adafruit_call = {}
+        # Rate limiting cho lời gọi SensorSource
+        self._last_source_call = {}
         self._min_call_interval = 30  # Tối thiểu 30s giữa các calls
     
     def parse_timestamp(self, timestamp_str: Optional[str]) -> datetime:
         """
-        Chuyển đổi chuỗi timestamp từ Adafruit thành đối tượng datetime.
+        Chuyển đổi chuỗi timestamp từ SensorSource thành đối tượng datetime.
         Hỗ trợ nhiều định dạng ISO 8601 khác nhau.
         
         Args:
-            timestamp_str: Chuỗi thời gian từ Adafruit
+            timestamp_str: Chuỗi thời gian từ SensorSource
             
         Returns:
             datetime: Đối tượng datetime đã chuyển đổi hoặc thời gian hiện tại nếu lỗi
@@ -101,7 +101,7 @@ class BaseCollector(Generic[T], ABC):
         Chuyển đổi giá trị thô thành số thực và chuỗi.
         
         Args:
-            raw_value: Giá trị thô từ Adafruit
+            raw_value: Giá trị thô từ SensorSource
             
         Returns:
             tuple: (giá trị số thực, chuỗi gốc)
@@ -118,10 +118,10 @@ class BaseCollector(Generic[T], ABC):
     @abstractmethod
     def process_raw_data(self, raw_data: Dict[str, Any]) -> T:
         """
-        Xử lý dữ liệu thô từ Adafruit thành model SensorReading.
+        Xử lý dữ liệu thô từ SensorSource thành model SensorReading.
         
         Args:
-            raw_data: Dữ liệu thô từ Adafruit
+            raw_data: Dữ liệu thô từ SensorSource
             
         Returns:
             T: Dữ liệu đã xử lý (lớp con của SensorReading)
@@ -133,7 +133,7 @@ class BaseCollector(Generic[T], ABC):
         Thu thập dữ liệu với Cache-First Strategy.
         
         Args:
-            force_refresh: Bắt buộc lấy từ Adafruit (bỏ qua cache)
+            force_refresh: Bắt buộc lấy từ SensorSource (bỏ qua cache)
             
         Returns:
             SensorReading hoặc None
@@ -153,23 +153,23 @@ class BaseCollector(Generic[T], ABC):
                 # Nếu data stale nhưng chưa quá cũ (5-15 phút)
                 elif age < self.max_stale_age:
                     # Kiểm tra rate limiting
-                    if self._should_refresh_from_adafruit():
+                    if self._should_refresh_from_source():
                         # Thử refresh async (không block)
-                        self._async_refresh_from_adafruit()
+                        self._async_refresh_from_source()
                     
                     # Vẫn trả về cached data (stale-while-revalidate)
                     logger.debug(f"Using stale cached data for {self.sensor_type} (age: {age:.1f}s)")
                     return cached_reading
         
-        # Bước 2: Nếu không có cache hoặc quá cũ, lấy từ Adafruit
-        return self._fetch_from_adafruit()
+        # Bước 2: Nếu không có cache hoặc quá cũ, lấy từ SensorSource
+        return self._fetch_from_source()
     
     def collect_latest_data_optimized(self, force_refresh: bool = False) -> Optional[SensorReading]:
         """
         Thu thập dữ liệu với Cache-First Strategy.
         
         Args:
-            force_refresh: Bắt buộc lấy từ Adafruit (bỏ qua cache)
+            force_refresh: Bắt buộc lấy từ SensorSource (bỏ qua cache)
             
         Returns:
             SensorReading hoặc None
@@ -193,7 +193,7 @@ class BaseCollector(Generic[T], ABC):
                     return cached_reading
         
         # Cache miss hoặc force refresh
-        return self._fetch_from_adafruit()
+        return self._fetch_from_source()
     
     @staticmethod
     def _is_failed_parse(reading: Optional[SensorReading]) -> bool:
@@ -204,26 +204,26 @@ class BaseCollector(Generic[T], ABC):
         """
         return reading is None or bool((reading.metadata or {}).get("error"))
 
-    def _should_refresh_from_adafruit(self) -> bool:
-        """Kiểm tra xem có nên gọi Adafruit không (rate limiting)."""
+    def _should_refresh_from_source(self) -> bool:
+        """Kiểm tra xem có nên gọi SensorSource không (rate limiting)."""
         now = time.time()
-        last_call = self._last_adafruit_call.get(self.sensor_type, 0)
+        last_call = self._last_source_call.get(self.sensor_type, 0)
         
         if now - last_call < self._min_call_interval:
             return False
             
         return True
     
-    def _fetch_from_adafruit(self) -> Optional[SensorReading]:
+    def _fetch_from_source(self) -> Optional[SensorReading]:
         """
-        Lấy dữ liệu từ Adafruit (helper method).
+        Lấy dữ liệu từ SensorSource (helper method).
         """
         if not self.feed_key:
             logger.error(f"Cannot collect data: No feed key configured for {self.sensor_type}")
             return None
             
         try:
-            # Lấy dữ liệu mới nhất từ Adafruit
+            # Lấy dữ liệu mới nhất từ SensorSource
             raw_data = self.sensor_source.get_last_data(self.feed_key)
             if not raw_data:
                 logger.warning(f"No data available for feed: {self.feed_key}")
@@ -248,13 +248,13 @@ class BaseCollector(Generic[T], ABC):
             logger.error(f"Error collecting data for {self.sensor_type}: {str(e)}")
             return None
         
-    def _async_refresh_from_adafruit(self):
-        """Refresh data từ Adafruit trong background (non-blocking)."""
+    def _async_refresh_from_source(self):
+        """Refresh data từ SensorSource trong background (non-blocking)."""
         import threading
         
         def refresh_worker():
             try:
-                self._fetch_from_adafruit()
+                self._fetch_from_source()
             except Exception as e:
                 logger.error(f"Background refresh failed for {self.sensor_type}: {e}")
         
@@ -321,7 +321,7 @@ class BaseCollector(Generic[T], ABC):
             return False
     
     def _async_store_reading(self, reading: SensorReading):
-        """Store reading to Firebase async (non-blocking)."""
+        """Store reading to the document store async (non-blocking)."""
         import threading
         
         def store_worker():
@@ -341,13 +341,13 @@ class BaseCollector(Generic[T], ABC):
             if len(cached_history) >= limit:
                 return cached_history
                 
-        # Nếu cache không đủ, lấy từ Adafruit
-        if not self._should_refresh_from_adafruit():
+        # Nếu cache không đủ, lấy từ SensorSource
+        if not self._should_refresh_from_source():
             # Rate limited, trả về cache có sẵn
             return self.get_recent_readings_from_cache(limit)
             
         try:
-            self._last_adafruit_call[self.sensor_type] = time.time()
+            self._last_source_call[self.sensor_type] = time.time()
             
             raw_data_list = self.sensor_source.get_data(self.feed_key, limit)
             if not raw_data_list:

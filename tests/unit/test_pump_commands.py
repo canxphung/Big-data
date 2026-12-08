@@ -17,7 +17,7 @@ from src.adapters.bigdata.actuator_feedback import ActuatorFeedback  # noqa: E40
 from src.adapters.bigdata.pump_commands import (PumpCommandConflict, PumpCommandError,  # noqa: E402
                                                 PumpCommandService)
 from src.adapters.cloud.actuators.water_pump import actor_for  # noqa: E402
-from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter  # noqa: E402
+from src.adapters.bigdata.device_adapter import BigDataDeviceAdapter  # noqa: E402
 from src.core.ports import DependencyUnavailable  # noqa: E402
 
 NOW = datetime(2026, 12, 5, 8, 0, 0, tzinfo=timezone.utc)
@@ -68,7 +68,7 @@ class AdapterCommandTest(unittest.TestCase):
     def test_adapter_queues_commands_for_primary_zone(self):
         svc = MagicMock()
         svc.send.return_value = {"command_id": "c"}
-        adapter = BigDataAdafruitAdapter(repository=MagicMock(), command_service_provider=lambda: svc)
+        adapter = BigDataDeviceAdapter(repository=MagicMock(), command_service_provider=lambda: svc)
         self.assertTrue(adapter.turn_actuator_on())
         svc.send.assert_called_with("gh01", "z1", "on", adapter.default_duration_s, "user")
         self.assertTrue(adapter.turn_actuator_on("pump", duration_s=45, actor="schedule"))
@@ -80,13 +80,13 @@ class AdapterCommandTest(unittest.TestCase):
     def test_adapter_reports_failure_and_reason_instead_of_faking_success(self):
         svc = MagicMock()
         svc.send.side_effect = PumpCommandConflict("Zone gh01/z1 đang do 'user' điều khiển", holder="user")
-        adapter = BigDataAdafruitAdapter(repository=MagicMock(), command_service_provider=lambda: svc)
+        adapter = BigDataDeviceAdapter(repository=MagicMock(), command_service_provider=lambda: svc)
         self.assertFalse(adapter.turn_actuator_on(actor="auto"))
         self.assertIn("'user'", adapter.last_error)
 
         def unavailable():
             raise DependencyUnavailable("no kafka")
-        adapter = BigDataAdafruitAdapter(repository=MagicMock(), command_service_provider=unavailable)
+        adapter = BigDataDeviceAdapter(repository=MagicMock(), command_service_provider=unavailable)
         self.assertFalse(adapter.turn_actuator_on())
 
 

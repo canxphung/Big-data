@@ -23,10 +23,10 @@ class TemperatureCollector(BaseCollector[TemperatureReading]):
     
     def process_raw_data(self, raw_data: Dict[str, Any]) -> TemperatureReading:
         """
-        Xử lý dữ liệu thô từ Adafruit thành TemperatureReading.
+        Xử lý dữ liệu thô từ SensorSource thành TemperatureReading.
         
         Args:
-            raw_data: Dữ liệu thô từ Adafruit
+            raw_data: Dữ liệu thô từ SensorSource
             
         Returns:
             TemperatureReading: Dữ liệu đã xử lý

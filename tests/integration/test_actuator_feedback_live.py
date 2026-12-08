@@ -120,12 +120,12 @@ class ActuatorFeedbackLiveTest(unittest.TestCase):
     def test_core_adapter_reads_confirmed_state(self):
         from types import SimpleNamespace
         from unittest.mock import patch
-        from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter
+        from src.adapters.bigdata.device_adapter import BigDataDeviceAdapter
         from src.infrastructure.database import connections
 
         self.feedback.handle(state("on", 5, "2026-12-05T08:00:05Z"))
         with patch.object(connections, 'get_redis_client', return_value=SimpleNamespace(redis=self.raw)):
-            adapter = BigDataAdafruitAdapter(greenhouse_id="gh99", zone_id="z1")
+            adapter = BigDataDeviceAdapter(greenhouse_id="gh99", zone_id="z1")
             self.assertTrue(adapter.get_actuator_state())
 
 

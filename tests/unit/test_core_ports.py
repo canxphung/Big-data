@@ -13,7 +13,7 @@ sys.path.insert(0, str(CORE_PATH))
 
 from src.adapters.bigdata.redis_latest_repository import RedisLatestRepository, latest_key
 from src.adapters.cloud.actuators.water_pump import WaterPumpController
-from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter
+from src.adapters.bigdata.device_adapter import BigDataDeviceAdapter
 from src.core.control.irrigation.decision_maker import IrrigationDecisionMaker
 from src.core.control.scheduling.scheduler import IrrigationScheduler
 from src.core.data.collectors.catalog_collector import CatalogCollector
@@ -144,8 +144,8 @@ def reset_singletons(test):
 
 class PortConformanceTest(unittest.TestCase):
     def test_bigdata_adapters_implement_ports(self):
-        self.assertTrue(issubclass(BigDataAdafruitAdapter, SensorSource))
-        self.assertTrue(issubclass(BigDataAdafruitAdapter, ActuatorGateway))
+        self.assertTrue(issubclass(BigDataDeviceAdapter, SensorSource))
+        self.assertTrue(issubclass(BigDataDeviceAdapter, ActuatorGateway))
         self.assertTrue(issubclass(RedisDocumentStore, DocumentStore))
         self.assertTrue(issubclass(RedisLatestRepository, TimeSeriesRepository))
 
@@ -206,9 +206,9 @@ class BigDataAdapterTest(unittest.TestCase):
     def adapter(self, hashes, **kw):
         redis = MagicMock()
         redis.hgetall.side_effect = lambda key: hashes.get(key, {})
-        return BigDataAdafruitAdapter(repository=RedisLatestRepository(lambda: redis), **kw), redis
+        return BigDataDeviceAdapter(repository=RedisLatestRepository(lambda: redis), **kw), redis
 
-    def test_get_last_data_has_legacy_dict_shape_for_collectors(self):
+    def test_get_last_data_has_collector_dict_shape(self):
         adapter, _ = self.adapter({'gh:gh01:z:z1:latest:temperature': {
             'event_time': '2026-11-11T10:00:00Z', 'value': '23.5', 'quality': 'valid', 'message_id': 'm9'}})
         data = adapter.get_last_data('temperature-feed')
@@ -216,9 +216,9 @@ class BigDataAdapterTest(unittest.TestCase):
                          ('m9', '23.5', '2026-11-11T10:00:00+00:00'))
 
     def test_feed_names_map_to_specific_sensor(self):
-        self.assertEqual(BigDataAdafruitAdapter._feed_to_sensor_type('greenhouse-soil_temperature'), 'soil_temperature')
-        self.assertEqual(BigDataAdafruitAdapter._feed_to_sensor_type('soil-moisture'), 'soil_moisture')
-        self.assertEqual(BigDataAdafruitAdapter._feed_to_sensor_type('co2'), 'co2')
+        self.assertEqual(BigDataDeviceAdapter._feed_to_sensor_type('greenhouse-soil_temperature'), 'soil_temperature')
+        self.assertEqual(BigDataDeviceAdapter._feed_to_sensor_type('soil-moisture'), 'soil_moisture')
+        self.assertEqual(BigDataDeviceAdapter._feed_to_sensor_type('co2'), 'co2')
 
     def test_zone_is_configurable_not_hardcoded(self):
         adapter, redis = self.adapter({}, greenhouse_id='gh03', zone_id='z2')
@@ -235,7 +235,7 @@ class BigDataAdapterTest(unittest.TestCase):
 
     def test_check_connection_follows_redis(self):
         redis = MagicMock()
-        adapter = BigDataAdafruitAdapter(repository=RedisLatestRepository(lambda: redis))
+        adapter = BigDataDeviceAdapter(repository=RedisLatestRepository(lambda: redis))
         redis.ping.return_value = True
         self.assertTrue(adapter.check_connection())
         redis.ping.side_effect = ConnectionError

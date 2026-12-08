@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 MODELS = pathlib.Path(__file__).resolve().parents[2] / 'services' / 'core-operations' / 'src' / 'core' / 'data' / 'models.py'
 TemperatureReading = None
 try:
-    # Nạp trực tiếp models.py (chỉ cần pydantic), tránh kéo theo package src.* (firebase, redis...).
+    # Nạp trực tiếp models.py (chỉ cần pydantic), tránh kéo theo package src.* (redis, kafka...).
     spec = importlib.util.spec_from_file_location('core_models', MODELS)
     core_models = importlib.util.module_from_spec(spec)
     sys.modules['core_models'] = core_models

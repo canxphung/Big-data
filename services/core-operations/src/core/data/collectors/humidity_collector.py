@@ -23,10 +23,10 @@ class HumidityCollector(BaseCollector[HumidityReading]):
     
     def process_raw_data(self, raw_data: Dict[str, Any]) -> HumidityReading:
         """
-        Xử lý dữ liệu thô từ Adafruit thành HumidityReading.
+        Xử lý dữ liệu thô từ SensorSource thành HumidityReading.
         
         Args:
-            raw_data: Dữ liệu thô từ Adafruit
+            raw_data: Dữ liệu thô từ SensorSource
             
         Returns:
             HumidityReading: Dữ liệu đã xử lý

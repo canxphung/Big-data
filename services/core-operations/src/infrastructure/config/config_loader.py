@@ -41,11 +41,11 @@ class ConfigLoader:
             logger.warning(f"Config directory not found: {config_dir}")
             return
             
-        # Tải cấu hình Adafruit
-        adafruit_config_path = os.path.join(config_dir, 'adafruit_config.py')
-        if os.path.exists(adafruit_config_path):
-            from config.adafruit_config import ADAFRUIT_CONFIG
-            self.config['adafruit'] = ADAFRUIT_CONFIG
+        # Tải tên feed cảm biến/thiết bị
+        device_feeds_path = os.path.join(config_dir, 'device_feeds.py')
+        if os.path.exists(device_feeds_path):
+            from config.device_feeds import DEVICE_FEEDS
+            self.config['devices'] = DEVICE_FEEDS
             
         # Tải cấu hình Redis
         redis_config_path = os.path.join(config_dir, 'redis_config.py')
@@ -73,7 +73,7 @@ class ConfigLoader:
         Lấy giá trị cấu hình theo khóa.
         
         Args:
-            key: Khóa cấu hình (ví dụ: 'adafruit.sensor_feeds.light')
+            key: Khóa cấu hình (ví dụ: 'devices.sensor_feeds.light')
             default: Giá trị mặc định nếu không tìm thấy
             
         Returns:
@@ -119,7 +119,7 @@ class ConfigLoader:
         Returns:
             Khóa feed hoặc None nếu không tìm thấy
         """
-        return self.get(f'adafruit.sensor_feeds.{sensor_type}')
+        return self.get(f'devices.sensor_feeds.{sensor_type}')
         
     def get_actuator_feed_key(self, actuator_type: str) -> Optional[str]:
         """
@@ -131,7 +131,7 @@ class ConfigLoader:
         Returns:
             Khóa feed hoặc None nếu không tìm thấy
         """
-        return self.get(f'adafruit.actuator_feeds.{actuator_type}')
+        return self.get(f'devices.actuator_feeds.{actuator_type}')
         
     def get_interval(self, task_type: str, default: int = 60) -> int:
         """

@@ -85,7 +85,7 @@ async def collect_all_sensors():
 #         readings = collector.get_recent_readings_from_cache(limit=limit)
         
 #         if not readings and collect:
-#             # Only fetch from Adafruit if explicitly requested
+#             # Only fetch from the sensor source if explicitly requested
 #             readings = collector.collect_historical_data(limit=limit)
         
 #         return {
@@ -137,7 +137,7 @@ async def analyze_sensor(
     
     Args:
         sensor_type: Loại cảm biến (light, temperature, humidity, soil_moisture)
-        collect: Nếu True, thu thập dữ liệu mới từ Adafruit
+        collect: Nếu True, thu thập dữ liệu mới từ SensorSource
     """
     try:
         # Kiểm tra loại cảm biến hợp lệ
@@ -195,7 +195,7 @@ async def get_sensor_data(
     
     Args:
         sensor_type: Loại cảm biến (light, temperature, humidity, soil_moisture)
-        collect: Nếu True, thu thập dữ liệu mới từ Adafruit
+        collect: Nếu True, thu thập dữ liệu mới từ SensorSource
         limit: Số lượng bản ghi muốn lấy
     """
     try:
@@ -233,7 +233,7 @@ async def get_sensor_data(
             readings = collector.get_recent_readings_from_cache(limit=limit)
             
             if not readings and collect:
-                # Only fetch from Adafruit if explicitly requested
+                # Only fetch from the sensor source if explicitly requested
                 readings = collector.collect_historical_data(limit=limit)
             
             return {

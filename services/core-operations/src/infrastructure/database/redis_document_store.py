@@ -1,4 +1,4 @@
-"""Firebase-like hierarchical document storage in Redis.
+"""Hierarchical (path-based) document storage in Redis.
 
 All paths share one JSON tree so parent/child writes are consistent. WATCH
 serializes concurrent mutations. Redis AOF/volume and backup are still required

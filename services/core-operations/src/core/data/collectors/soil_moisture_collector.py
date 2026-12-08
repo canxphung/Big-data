@@ -23,10 +23,10 @@ class SoilMoistureCollector(BaseCollector[SoilMoistureReading]):
     
     def process_raw_data(self, raw_data: Dict[str, Any]) -> SoilMoistureReading:
         """
-        Xử lý dữ liệu thô từ Adafruit thành SoilMoistureReading.
+        Xử lý dữ liệu thô từ SensorSource thành SoilMoistureReading.
         
         Args:
-            raw_data: Dữ liệu thô từ Adafruit
+            raw_data: Dữ liệu thô từ SensorSource
             
         Returns:
             SoilMoistureReading: Dữ liệu đã xử lý

@@ -207,7 +207,7 @@ class IrrigationDecisionMaker:
             if last_decision:
                 return last_decision
                 
-            # Nếu không có trong Redis, lấy từ Firebase
+            # Nếu không có trong cache Redis, lấy từ DocumentStore
             last_decision = self.document_store.get("last_decision")
             
             # Lưu vào Redis để truy cập nhanh lần sau
@@ -427,7 +427,7 @@ class IrrigationDecisionMaker:
             # Giữ chỉ 100 quyết định gần nhất
             self.redis_client.redis.ltrim(self.redis_history_key, 0, 99)
             
-            # Lưu vào Firebase
+            # Lưu vào DocumentStore
             self.document_store.set("last_decision", decision)
             self.document_store.push("decision_history", decision)
             
@@ -453,7 +453,7 @@ class IrrigationDecisionMaker:
             if history:
                 return [json.loads(item) for item in history]
                 
-            # Nếu không có trong Redis, lấy từ Firebase
+            # Nếu không có trong cache Redis, lấy từ DocumentStore
             history_data = self.document_store.get("decision_history", default={})
             
             if not history_data:

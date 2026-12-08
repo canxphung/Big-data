@@ -11,7 +11,7 @@ sys.path.insert(0, str(CORE_PATH))
 
 from src.infrastructure.database import connections
 from src.infrastructure.database.redis_document_store import RedisDocumentStore
-from src.adapters.cloud.adafruit.bigdata_adapter import BigDataAdafruitAdapter
+from src.adapters.bigdata.device_adapter import BigDataDeviceAdapter
 from src.infrastructure.factory import ServiceFactory
 
 
@@ -64,7 +64,7 @@ class BigDataNoCredentialsTest(unittest.TestCase):
             asyncio.run(connections.init_database_connections())
             factory = ServiceFactory()
             self.assertIsInstance(factory.create_document_store('test'), RedisDocumentStore)
-            self.assertIsInstance(factory.create_sensor_source(), BigDataAdafruitAdapter)
+            self.assertIsInstance(factory.create_sensor_source(), BigDataDeviceAdapter)
             self.assertIs(factory.create_actuator_gateway(), factory.create_sensor_source())
         # Chế độ legacy Adafruit IO/Firebase đã bỏ: core không được nạp SDK cloud nào.
         self.assertFalse({'firebase_admin', 'Adafruit_IO'} & {m.split('.')[0] for m in sys.modules})
@@ -91,7 +91,7 @@ class BigDataNoCredentialsTest(unittest.TestCase):
     def test_adapter_reads_hash_and_never_fakes_commands_or_values(self):
         redis = MagicMock()
         with patch.object(connections, 'get_redis_client', return_value=redis):
-            adapter = BigDataAdafruitAdapter()
+            adapter = BigDataDeviceAdapter()
             redis.redis.hgetall.return_value = {}
             self.assertIsNone(adapter.get_last_data('temperature'))
             redis.redis.hgetall.return_value = {'value': '0', 'event_time': '2026-01-01T00:00:00Z', 'quality': 'valid'}
@@ -131,7 +131,7 @@ class BigDataNoCredentialsTest(unittest.TestCase):
              patch.object(main, 'DataManager', return_value=data_manager), \
              patch.object(main, 'IrrigationManager', return_value=irrigation):
             asyncio.run(run_lifecycle())
-        self.assertIsInstance(factory.create_sensor_source(), BigDataAdafruitAdapter)
+        self.assertIsInstance(factory.create_sensor_source(), BigDataDeviceAdapter)
         data_manager.start_background_collection.assert_called_once()
         irrigation.stop_system.assert_called_once()
 
