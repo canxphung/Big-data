@@ -14,7 +14,6 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.modules['src.database'] = MagicMock()
 sys.modules['src.database.db_client'] = MagicMock()
 sys.modules['redis'] = MagicMock()
-sys.modules['firebase_admin'] = MagicMock()
 
 # Patch models
 sys.modules['src.models'] = MagicMock()

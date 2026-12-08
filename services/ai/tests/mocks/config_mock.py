@@ -31,8 +31,6 @@ CORE_OPS_REDIS_HOST = "localhost"
 CORE_OPS_REDIS_PORT = 6379
 CORE_OPS_REDIS_DB = 0
 CORE_OPS_REDIS_PASSWORD = ""
-CORE_OPS_FIREBASE_CREDENTIALS_PATH = "path/to/test_credentials.json"
-CORE_OPS_FIREBASE_DATABASE_URL = "https://test-db.firebaseio.com"
 
 # Decision engine configuration
 CONFIDENCE_THRESHOLD = 0.7

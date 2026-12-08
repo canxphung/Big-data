@@ -4,7 +4,7 @@ import sys
 import logging
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 import threading
 import time
 import asyncio
@@ -335,9 +335,6 @@ class GreenhouseAIService:
         self.recommendation_store[recommendation_id] = recommendation
         self.stats['recommendations_created'] += 1
         
-        # Lưu khuyến nghị vào Firebase nếu có
-        await self._save_recommendation_to_storage(recommendation)
-        
         # Gửi khuyến nghị đến Core Operations nếu được yêu cầu
         if auto_send:
             send_result = await self.send_recommendation_to_core(recommendation_id, priority)
@@ -361,10 +358,6 @@ class GreenhouseAIService:
         recommendation = self.recommendation_store.get(recommendation_id)
         
         if not recommendation:
-            # Thử tìm trong Firebase
-            recommendation = await self._load_recommendation_from_storage(recommendation_id)
-            
-        if not recommendation:
             return {
                 "success": False,
                 "message": f"Recommendation {recommendation_id} not found"
@@ -384,7 +377,6 @@ class GreenhouseAIService:
             
             # Lưu cập nhật
             self.recommendation_store[recommendation_id] = recommendation
-            await self._save_recommendation_to_storage(recommendation)
         
         return result
     
@@ -398,18 +390,7 @@ class GreenhouseAIService:
         Returns:
             Khuyến nghị tương ứng hoặc None
         """
-        # Tìm khuyến nghị trong bộ nhớ
-        recommendation = self.recommendation_store.get(recommendation_id)
-        
-        if not recommendation:
-            # Thử tìm trong Firebase
-            recommendation = await self._load_recommendation_from_storage(recommendation_id)
-            
-            # Lưu vào bộ nhớ nếu tìm thấy
-            if recommendation:
-                self.recommendation_store[recommendation_id] = recommendation
-                
-        return recommendation
+        return self.recommendation_store.get(recommendation_id)
     
     async def get_recommendation_history(self, limit=10, days=30):
         """
@@ -422,8 +403,8 @@ class GreenhouseAIService:
         Returns:
             Danh sách khuyến nghị
         """
-        # Lấy lịch sử từ Firebase
-        recommendations = await self._load_recommendations_from_storage(days)
+        # Khuyến nghị chỉ nằm trong bộ nhớ tiến trình (không còn kho Firebase), nên `days` không lọc thêm.
+        recommendations = list(self.recommendation_store.values())
         
         # Sắp xếp theo thời gian giảm dần
         recommendations.sort(
@@ -724,104 +705,6 @@ class GreenhouseAIService:
         best_hours = sorted(final_scores.items(), key=lambda x: x[1], reverse=True)[:3]
         
         return best_hours
-    
-    async def _save_recommendation_to_storage(self, recommendation):
-        """
-        Lưu khuyến nghị vào bộ lưu trữ bền vững.
-        
-        Args:
-            recommendation: Khuyến nghị cần lưu
-        """
-        # Sửa trong _save_recommendation_to_storage
-        if not hasattr(self, 'core_ops_integration') or not self.core_ops_integration or not hasattr(self.core_ops_integration, 'db_ref') or not self.core_ops_integration.db_ref:
-            logger.warning("Firebase connection not available")
-            return
-            
-        try:
-            # Lưu khuyến nghị vào Firebase
-            recommendations_ref = self.core_ops_integration.db_ref.child("ai_recommendations")
-            recommendations_ref.child(recommendation["id"]).set(recommendation)
-            logger.debug(f"Saved recommendation {recommendation['id']} to Firebase")
-        except Exception as e:
-            logger.error(f"Error saving recommendation to Firebase: {str(e)}")
-    
-    async def _load_recommendation_from_storage(self, recommendation_id):
-        """
-        Tải khuyến nghị từ bộ lưu trữ bền vững.
-        
-        Args:
-            recommendation_id: ID khuyến nghị
-            
-        Returns:
-            Khuyến nghị tìm thấy hoặc None
-        """
-        if not hasattr(self, 'core_ops_integration') or not self.core_ops_integration or not hasattr(self.core_ops_integration, 'db_ref') or not self.core_ops_integration.db_ref:
-            logger.warning("Firebase connection not available")
-            return None
-            
-        try:
-            # Tải khuyến nghị từ Firebase
-            recommendations_ref = self.core_ops_integration.db_ref.child("ai_recommendations")
-            recommendation = recommendations_ref.child(recommendation_id).get()
-            
-            if recommendation:
-                logger.debug(f"Loaded recommendation {recommendation_id} from Firebase")
-                return recommendation
-            else:
-                logger.warning(f"Recommendation {recommendation_id} not found in Firebase")
-                return None
-        except Exception as e:
-            logger.error(f"Error loading recommendation from Firebase: {str(e)}")
-            return None
-    
-    async def _load_recommendations_from_storage(self, days=30):
-        """
-        Tải danh sách khuyến nghị từ bộ lưu trữ bền vững.
-        
-        Args:
-            days: Số ngày lịch sử
-            
-        Returns:
-            Danh sách khuyến nghị
-        """
-        if not hasattr(self, 'core_ops_integration') or not self.core_ops_integration or not hasattr(self.core_ops_integration, 'db_ref') or not self.core_ops_integration.db_ref:
-            logger.warning("Firebase connection not available")
-            # Trả về từ bộ nhớ
-            return list(self.recommendation_store.values())
-            
-        try:
-            # Tính thời gian bắt đầu
-            start_time = (datetime.now() - timedelta(days=days)).isoformat()
-            
-            # Tải khuyến nghị từ Firebase
-            recommendations_ref = self.core_ops_integration.db_ref.child("ai_recommendations")
-            # Lấy tất cả khuyến nghị
-            all_recommendations = recommendations_ref.get()
-            
-            if not all_recommendations:
-                logger.warning("No recommendations found in Firebase")
-                return list(self.recommendation_store.values())
-            
-            # Lọc theo thời gian và chuyển thành list
-            recommendations = []
-            for rec_id, rec in all_recommendations.items():
-                if rec.get("timestamp", "") >= start_time:
-                    if isinstance(rec, dict):
-                        if "id" not in rec:
-                            rec["id"] = rec_id
-                        recommendations.append(rec)
-            
-            logger.info(f"Loaded {len(recommendations)} recommendations from Firebase")
-            
-            # Cập nhật cache
-            for rec in recommendations:
-                self.recommendation_store[rec["id"]] = rec
-                
-            return recommendations
-        except Exception as e:
-            logger.error(f"Error loading recommendations from Firebase: {str(e)}")
-            # Trả về từ bộ nhớ
-            return list(self.recommendation_store.values())
     
     def _start_background_tasks(self):
         """Start background tasks."""

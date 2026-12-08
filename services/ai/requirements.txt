@@ -6,7 +6,6 @@ python-multipart==0.0.6
 
 # Database and storage
 redis==4.6.0
-firebase-admin==6.2.0
 sqlalchemy==2.0.23
 psycopg2-binary==2.9.10  # PostgreSQL adapter
 

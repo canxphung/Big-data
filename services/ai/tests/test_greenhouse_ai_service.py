@@ -17,7 +17,6 @@ sys.modules['src.database.db_client'] = MagicMock()
 sys.modules['src.database.sensor_data'] = MagicMock()
 sys.modules['src.database.irrigation_events'] = MagicMock()
 sys.modules['redis'] = MagicMock()
-sys.modules['firebase_admin'] = MagicMock()
 
 # Import mocks
 from tests.mocks.db_mock import get_db_session, SensorData, IrrigationEvent
@@ -210,7 +209,6 @@ class TestGreenhouseAIService(unittest.TestCase):
             'liters_saved': 5,
             'percent_reduction': 20
         }
-        self.service._save_recommendation_to_storage = AsyncMock()
         
         # Call the method
         result = await self.service.create_irrigation_recommendation(
@@ -230,7 +228,8 @@ class TestGreenhouseAIService(unittest.TestCase):
         
         # Verify the methods were called
         self.service.resource_optimizer.optimize_schedule.assert_called_once()
-        self.service._save_recommendation_to_storage.assert_called_once()
+        # Khuyến nghị chỉ lưu trong bộ nhớ tiến trình.
+        self.assertIs(self.service.recommendation_store[result['id']], result)
 
     @patch('asyncio.run')
     def test_async_methods(self, mock_run):

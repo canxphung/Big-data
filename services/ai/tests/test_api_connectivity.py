@@ -17,9 +17,6 @@ sys.modules['src.database.db_client'] = MagicMock()
 sys.modules['src.database.models_storage'] = MagicMock()
 sys.modules['src.database.model_storage'] = MagicMock()
 sys.modules['redis'] = MagicMock()
-sys.modules['firebase_admin'] = MagicMock()
-sys.modules['firebase_admin.credentials'] = MagicMock()
-sys.modules['firebase_admin.db'] = MagicMock()
 
 # Import mocks
 from tests.mocks.openai_mock import backoff, openai

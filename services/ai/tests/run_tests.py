@@ -11,9 +11,6 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 # Patch các module gây lỗi
 sys.modules['redis'] = MagicMock()
-sys.modules['firebase_admin'] = MagicMock()
-sys.modules['firebase_admin.credentials'] = MagicMock()
-sys.modules['firebase_admin.db'] = MagicMock()
 
 # Import và patch openai + backoff
 from tests.mocks.openai_mock import backoff, openai

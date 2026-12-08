@@ -31,10 +31,6 @@ CORE_OPS_REDIS_PORT = int(os.getenv('CORE_OPS_REDIS_PORT', '6379'))
 CORE_OPS_REDIS_DB = int(os.getenv('CORE_OPS_REDIS_DB', '0'))
 CORE_OPS_REDIS_PASSWORD = os.getenv('CORE_OPS_REDIS_PASSWORD', '')
 
-# Cấu hình kết nối đến Core Operations Firebase
-CORE_OPS_FIREBASE_CREDENTIALS_PATH = os.getenv('CORE_OPS_FIREBASE_CREDENTIALS_PATH')
-CORE_OPS_FIREBASE_DATABASE_URL = os.getenv('CORE_OPS_FIREBASE_DATABASE_URL')
-
 # Cấu hình tối ưu hóa tài nguyên
 RESOURCE_OPTIMIZATION = {
     "min_water_saving_percent": float(os.getenv('MIN_WATER_SAVING_PERCENT', '10')),
