@@ -49,6 +49,7 @@ class CassandraDailyStatsRepository:
             "pct_in_range, completeness, first_event, last_event, is_partial, computed_at "
             f"FROM {keyspace}.sensor_daily_stats WHERE greenhouse_id = ? AND sensor_type = ? AND day >= ? AND day <= ?")
         self._prepared = None
+        self._prepared_for = None  # session đã prepare `_prepared`
 
     def query(self, greenhouse_id: str, sensor_type: str, from_day: date, to_day: date,
               zone_id: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -57,8 +58,8 @@ class CassandraDailyStatsRepository:
         wanted = None if sensor_type in self.greenhouse_scope_sensors or not zone_id else zone_id
         try:
             session = self._session_provider()
-            if self._prepared is None:
-                self._prepared = session.prepare(self._cql)
+            if self._prepared is None or self._prepared_for is not session:  # factory có thể đã tạo session mới
+                self._prepared, self._prepared_for = session.prepare(self._cql), session
             rows = list(session.execute(self._prepared.bind((greenhouse_id, sensor_type, from_day, to_day))))
         except DependencyUnavailable:
             raise

@@ -3,6 +3,8 @@ Factory để khởi tạo các thành phần chính của ứng dụng.
 """
 import logging
 import os
+import threading
+import time
 from typing import Any, Dict
 from .config.config_loader import ConfigLoader
 from .database import RedisClient, FirebaseClient
@@ -26,6 +28,16 @@ from .database.connections import get_redis_client, get_firebase_db_reference
 
 logger = logging.getLogger(__name__)
 
+
+def _all_cassandra_hosts_down(session) -> bool:
+    """Driver đã đánh dấu mọi host nó biết là down. Session giả (test) hay metadata chưa có: coi là còn dùng được."""
+    try:
+        hosts = list(session.cluster.metadata.all_hosts())
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(hosts) and all(getattr(h, "is_up", None) is False for h in hosts)
+
+
 class ServiceFactory:
     """
     Factory để khởi tạo và quản lý các service dependencies.
@@ -48,6 +60,8 @@ class ServiceFactory:
         logger.info("Initializing ServiceFactory")
         self.config_loader = ConfigLoader()
         self.services = {}
+        self._cassandra_lock = threading.Lock()
+        self._cassandra_retry_at = 0.0  # time.monotonic(): trước mốc này không thử kết nối lại Cassandra
         self._initialized = True
         
     def get_config_loader(self) -> ConfigLoader:
@@ -188,26 +202,57 @@ class ServiceFactory:
             runner.join(timeout=5)
 
     def create_cassandra_session(self):
-        """Session Cassandra cho đọc lịch sử. Lỗi kết nối không được cache: request sau thử lại."""
-        if 'cassandra_session' not in self.services:
+        """Session Cassandra cho đọc lịch sử. Lỗi kết nối không được cache: request sau thử lại.
+
+        Cassandra dừng rồi chạy lại (IP container có thể đổi): driver đánh dấu mọi host down và chỉ thử lại theo
+        reconnection policy, với IP cũ. Khi mọi host đều down, bỏ session cũ và kết nối lại từ tên host (resolve DNS
+        lại). Sau một lần kết nối lỗi, không thử lại trong `CASSANDRA_RETRY_COOLDOWN_S` để các request dồn tới lúc
+        Cassandra tắt trả 503 ngay thay vì cùng chờ connect timeout.
+        """
+        with self._cassandra_lock:
+            session = self.services.get('cassandra_session')
+            if session is not None:
+                if not _all_cassandra_hosts_down(session):
+                    return session
+                logger.warning("Mọi host Cassandra đều down: bỏ session cũ, kết nối lại")
+                self.services.pop('cassandra_session', None)
+                try:
+                    session.cluster.shutdown()
+                except Exception:  # noqa: BLE001
+                    pass
             host = os.getenv("CASSANDRA_HOST", "")
             if self.data_source != "bigdata" or not host:
                 raise DependencyUnavailable("Lịch sử cần DATA_SOURCE=bigdata và CASSANDRA_HOST")
+            now = time.monotonic()
+            if now < self._cassandra_retry_at:
+                raise DependencyUnavailable(f"Cassandra {host} chưa kết nối lại được, thử lại sau")
             from cassandra.cluster import Cluster  # import muộn: legacy/test không cần driver này
-            from cassandra.policies import RoundRobinPolicy
+            from cassandra.policies import ConstantReconnectionPolicy, RoundRobinPolicy
             from cassandra.query import dict_factory
 
+            cluster = None
             try:
+                # Mặc định của driver là exponential tới 600 s: Cassandra tắt 2 phút thì lần thử kế tiếp có thể cách
+                # thêm vài phút. Thử đều đặn để host lên lại sớm.
                 cluster = Cluster([host], port=int(os.getenv("CASSANDRA_PORT", "9042")), connect_timeout=5,
-                                  control_connection_timeout=5, load_balancing_policy=RoundRobinPolicy())
+                                  control_connection_timeout=5, load_balancing_policy=RoundRobinPolicy(),
+                                  reconnection_policy=ConstantReconnectionPolicy(
+                                      delay=float(os.getenv("CASSANDRA_RECONNECT_DELAY_S", "2")), max_attempts=None))
                 session = cluster.connect()
             except Exception as exc:  # noqa: BLE001 - NoHostAvailable, DNS...
+                self._cassandra_retry_at = now + float(os.getenv("CASSANDRA_RETRY_COOLDOWN_S", "5"))
+                if cluster is not None:
+                    try:
+                        cluster.shutdown()
+                    except Exception:  # noqa: BLE001
+                        pass
                 raise DependencyUnavailable(f"Không kết nối được Cassandra {host}: {exc}") from exc
             session.row_factory = dict_factory
             session.default_timeout = 10
             self.services['cassandra_session'] = session
+            self._cassandra_retry_at = 0.0
             logger.info("Đã kết nối Cassandra %s", host)
-        return self.services['cassandra_session']
+            return session
 
     @staticmethod
     def _greenhouse_scope_sensors():

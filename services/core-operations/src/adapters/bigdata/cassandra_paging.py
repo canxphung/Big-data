@@ -70,6 +70,7 @@ class DayPager:
         self._session_provider = session_provider
         self._cql = cql
         self._prepared = None
+        self._prepared_for = None  # session đã prepare `_prepared`
 
     def page(self, key: Tuple, start: datetime, end: datetime, limit: int, cursor: Optional[str], print_: str,
              keep: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Tuple[List[Dict[str, Any]], Optional[str]]:
@@ -81,8 +82,8 @@ class DayPager:
         rows: List[Dict[str, Any]] = []
         try:
             session = self._session_provider()
-            if self._prepared is None:
-                self._prepared = session.prepare(self._cql)
+            if self._prepared is None or self._prepared_for is not session:  # factory có thể đã tạo session mới
+                self._prepared, self._prepared_for = session.prepare(self._cql), session
             for _ in range(MAX_QUERIES_PER_PAGE):
                 if day < first_day or len(rows) >= limit:
                     break

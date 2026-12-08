@@ -31,6 +31,10 @@ from src.infrastructure import get_service_factory
 
 router = APIRouter()
 
+# Repository Redis gọi thẳng client, không bọc lỗi: Redis mất kết nối/timeout là RedisError. Cả hai là phụ thuộc
+# không sẵn sàng → 503, không phải lỗi 500 của server.
+DEPENDENCY_ERRORS = (DependencyUnavailable, RedisError)
+
 SENSORS = {s["sensor_type"]: s for s in SENSOR_CATALOG["sensors"]}
 ZONE_SENSORS = [name for name, s in SENSORS.items() if s["scope"] == "zone"]
 # Zone coi là stale khi không cảm biến nào gửi trong ngưỡng nhỏ nhất của catalog (cảm biến nhanh nhất).
@@ -83,7 +87,7 @@ def zones():
                 zone_list.append({"zone_id": zone_id, "last_seen": last_seen,
                                   "is_stale": age is None or age > ZONE_STALE_AFTER_S})
             greenhouses.append({"greenhouse_id": gh, "zones": zone_list})
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {"greenhouses": greenhouses, "stale_after_s": ZONE_STALE_AFTER_S, "server_time": _iso(now)}
 
@@ -107,7 +111,7 @@ def zone_latest(gh: str, zone: str):
                 "scope": definition["scope"], "event_time": _iso(point.event_time), "served_at": _iso(point.served_at),
                 "source": point.source, "age_s": round(age, 3), "is_stale": age > definition["stale_after_s"],
             }
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {"greenhouse_id": gh, "zone_id": zone, "readings": readings, "server_time": _iso(now)}
 
@@ -126,7 +130,7 @@ def readings(gh: str, sensor_type: str, start: datetime = Query(..., alias="from
             gh, None if greenhouse_scope else zone, sensor_type, start, end, limit, cursor)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {
         "greenhouse_id": gh,
@@ -154,7 +158,7 @@ def aggregates(gh: str, sensor_type: str, start: datetime = Query(..., alias="fr
             gh, sensor_type, start, end, None if greenhouse_scope else zone, limit, cursor)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {"greenhouse_id": gh, "sensor_type": sensor_type, "zone_id": None if greenhouse_scope else zone,
             "unit": definition["unit"], "window_s": 60, "final_only": True, "items": items, "next_cursor": next_cursor}
@@ -176,7 +180,7 @@ def alerts(gh: str, start: Optional[datetime] = Query(None, alias="from"), end: 
             gh, start, end, severity, rule, status, limit, cursor)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {"greenhouse_id": gh, "from": _iso(start), "to": _iso(end), "alerts": items, "next_cursor": next_cursor}
 
@@ -200,7 +204,7 @@ def daily_stats(gh: str, sensor_type: str, zone: Optional[str] = None, days: int
             gh, sensor_type, from_day, to_day, None if greenhouse_scope else zone)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {"greenhouse_id": gh, "sensor_type": sensor_type, "zone_id": None if greenhouse_scope else zone,
             "unit": definition["unit"], "period_s": definition["period_s"], "timezone": LOCAL_TZ, "dataset": "live",
@@ -214,7 +218,7 @@ def pipeline_metrics():
         redis = get_service_factory().create_redis_client().redis
         now = datetime.now(timezone.utc)
         body = read_pipeline_metrics(redis, now)
-    except (DependencyUnavailable, RedisError) as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=f"Redis không sẵn sàng: {exc}")
     body["server_time"] = _iso(now)
     return body
@@ -240,7 +244,7 @@ def control_pump(gh: str, zone: str, action: str, body: Optional[PumpRequest] = 
         raise HTTPException(status_code=400, detail=str(exc))
     except PumpCommandConflict as exc:
         raise HTTPException(status_code=409, detail=exc.detail())
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     # Gửi lại cùng Idempotency-Key: trả lệnh cũ với trạng thái hiện tại, không tạo lệnh mới.
     return JSONResponse(status_code=200, content=result) if result.get("replayed") else result
@@ -250,7 +254,7 @@ def control_pump(gh: str, zone: str, action: str, body: Optional[PumpRequest] = 
 def command_status(command_id: str):
     try:
         command = get_service_factory().command_status_reader().get(command_id)
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     if command is None:
         raise HTTPException(status_code=404, detail="Không có lệnh này (hoặc đã quá 1 ngày)")
@@ -264,7 +268,7 @@ def pump_status(gh: str, zone: str):
         reader = get_service_factory().command_status_reader()
         raw = reader.redis.hgetall(pump_state_key(gh, zone)) or {}
         control = reader.control(gh, zone)
-    except DependencyUnavailable as exc:
+    except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     state = {k.decode() if isinstance(k, bytes) else k: v.decode() if isinstance(v, bytes) else v for k, v in raw.items()}
     return {

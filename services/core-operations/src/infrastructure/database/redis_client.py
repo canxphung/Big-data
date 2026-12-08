@@ -3,6 +3,7 @@ Lớp wrapper cho kết nối và thao tác với Redis.
 """
 import json
 import logging
+import os
 import redis
 from typing import Any, Dict, List, Optional, Union
 from datetime import timedelta
@@ -24,11 +25,15 @@ class RedisClient:
             db: Số database Redis
             password: Mật khẩu Redis (nếu có)
         """
+        # Redis bị dừng thì IP container không còn: không có timeout, connect/đọc chờ tới timeout TCP của hệ điều
+        # hành (hàng phút) và request API treo theo. Có timeout thì lỗi về nhanh thành RedisError → 503.
         self.connection_params = {
             'host': host,
             'port': port,
             'db': db,
-            'decode_responses': True  # Tự động chuyển đổi bytes thành string
+            'decode_responses': True,  # Tự động chuyển đổi bytes thành string
+            'socket_connect_timeout': float(os.getenv('REDIS_CONNECT_TIMEOUT_S', '3')),
+            'socket_timeout': float(os.getenv('REDIS_SOCKET_TIMEOUT_S', '3')),
         }
         
         if password:
