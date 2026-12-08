@@ -9,7 +9,7 @@ SERVER ?= 0
 DEV_SMALL ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter legacy,$(MODE)),-f infra/compose/legacy.yaml) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status
+.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status
 
 help:
 	@echo "Available commands:"
@@ -24,6 +24,7 @@ help:
 	@echo "  make test-core-scripts - Offline core assertions; cloud/API/live tests remain skipped"
 	@echo "  make test-live       - Cloud/API tests against a live stack (pump also needs RUN_PUMP_LIVE_TESTS=1)"
 	@echo "  make fault-downlink - Crash after MQTT PUBACK before Kafka commit in an isolated Compose project"
+	@echo "  make fault-matrix [CASE=ALL|F1..F11] [RUN_ID=...] - Run fault matrix on isolated Compose project"
 	@echo "  make test-gateway    - Run API Gateway Go unit tests"
 	@echo "  make test-all        - Run all offline test suites"
 	@echo "  make config          - Validate selected Compose mode (bigdata/legacy/tools/pipeline)"
@@ -101,6 +102,11 @@ smoke:
 
 fault-downlink:
 	python3 scripts/fault_downlink.py --no-build
+
+CASE ?= ALL
+RUN_ID ?=
+fault-matrix:
+	python3 scripts/fault_matrix.py --no-build --case $(CASE) $(if $(RUN_ID),--run-id $(RUN_ID))
 
 logs:
 	$(COMPOSE) logs -f --tail=100
