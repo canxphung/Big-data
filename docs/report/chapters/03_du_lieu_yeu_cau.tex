@@ -1,0 +1,139 @@
+\chapter{Dữ liệu và yêu cầu hệ thống}
+
+\section{Nguồn dữ liệu và mô hình vật lý}
+
+Hợp đồng dữ liệu \code{sensor\_event.v1} và \code{raw\_envelope.v1} được thiết kế mở để tiếp nhận nhiều nguồn thiết bị qua trường \code{source} (\code{simulator | replay | wokwi | device}) và \code{ingest\_channel} (\code{mqtt | replay | backfill}). Trong phạm vi mã nguồn hiện tại đã triển khai và kiểm chứng đầy đủ hai luồng cấp dữ liệu thực thi:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Bộ mô phỏng vật lý thời gian thực (\code{greenhouse\_sim}):} Tự động sinh chuỗi thời gian gắn kết vật lý cho $G \times Z$ khu vực và cơ cấu bơm qua MQTT QoS~1 (\code{source=simulator}, \code{ingest\_channel=mqtt}), cho phép điều chỉnh quy mô từ 10 luồng (\code{dev}) tới hàng nghìn luồng (\code{load}) và chèn 8 dạng lỗi kèm nhãn chuẩn.
+  \item \textbf{Bộ sinh dữ liệu lịch sử cô lập (\code{greenhouse\_sim.backfill}):} Dùng chung mô hình vật lý và bộ sinh lỗi theo \code{seed} xác định nhưng chạy ngoại tuyến ở tốc độ cao trực tiếp vào topic \code{backfill.<run\_id>.*} (\code{ingest\_channel=backfill}), tạo được các tập dữ liệu chuẩn hóa 1--30 ngày (như \code{bf-30d} dài 43,15 triệu bản ghi) phục vụ huấn luyện mô hình \code{B3}.
+\end{enumerate}
+\emph{Lưu ý phạm vi:} Hai nguồn mở rộng được thiết kế trong tài liệu kiến trúc — phát lại tập dữ liệu đo thực tế Intel Berkeley Lab (\code{replay}) và firmware ESP32 trên Wokwi kết nối broker hybrid (\code{wokwi}) — đã có sẵn trường tương thích trong hợp đồng v1.1 và nằm ở danh mục chưa triển khai (\code{A08-04 NOT\_RUN}) tại Chương~7.
+
+Trong \code{bigdata/simulator/greenhouse\_sim/model.py}, trạng thái môi trường của từng khu vực tiến triển liên tục theo chu kỳ ngày đêm tại múi giờ \code{Asia/Ho\_Chi\_Minh}. Mô hình ánh sáng nhân tạo ($L_{\max} = 9.000\text{ lux}$), nhiệt độ không khí ($T_{\text{night}} = 22^\circ\text{C}$, $T_{\text{day}} = 32^\circ\text{C}$, hằng số thời gian $\tau_T = 900\text{ s}$) và cân bằng độ ẩm đất $\theta$ chịu đồng thời quá trình bốc thoát hơi nước $E_T$ và lưu lượng tưới $I$:
+\begin{equation}
+  L = L_{\max} \cdot s(t) \cdot c_{\text{cloud}} \cdot k_{\text{zone}}, \qquad
+  T_{\text{target}} = T_{\text{night}} + (T_{\text{day}} - T_{\text{night}})\frac{L}{L_{\max}} + \Delta T_{\text{zone}},
+  \label{eq:sim-light-temp}
+\end{equation}
+\begin{align}
+  E_T &= K_{ET} \cdot \max\!\left(0,\, 1 + 0{,}04(T - 25)\right) \cdot \frac{L}{L_{\max}} \cdot \frac{\Delta t}{3600}, \nonumber \\
+  \theta_{t+\Delta t} &= \operatorname{clamp}\!\left(\theta_t - E_T + I_{\text{pump}},\, 0,\, 100\right),
+  \label{eq:sim-soil-moisture}
+\end{align}
+trong đó $K_{ET} = 1{,}5\text{ \%/giờ}$ và tốc độ bù ẩm khi bơm bật là $R_{\text{pump}} = 1{,}5\text{ \%/phút}$. Độ ẩm không khí tỷ lệ nghịch với nhiệt độ không khí quanh mức 65--85\%, nồng độ $\text{CO}_2$ giảm ban ngày do quang hợp và tăng ban đêm do hô hấp thực vật, qua đó tạo ra các mối tương quan vật lý rõ rệt mà tầng lô (\code{B2}, \code{B3}) sẽ học và kiểm chứng ở Chương~6. Mỗi phép đo còn cộng thêm nhiễu Gaussian $\mathcal{N}(0, \sigma_s^2)$ (ví dụ $\sigma_T = 0{,}1^\circ\text{C}$, $\sigma_{\theta} = 0{,}3\%$, $\sigma_{\text{CO}_2} = 8\text{ ppm}$).
+
+\section{Danh mục 10 cảm biến và mô hình tô-pô}
+
+Nguồn sự thật duy nhất (\emph{single source of truth}) định nghĩa tô-pô và danh mục cảm biến nằm tại \code{packages/contracts/sensor\_catalog.json} (được sinh tự động từ \code{build\_catalog.py}). Mặc định, tô-pô gồm $G=3$ nhà kính $\times$ $Z=4$ khu vực/nhà kính với 9 cảm biến cấp khu vực (\code{scope=zone}) và 1 cảm biến mực nước dùng chung cho cả nhà kính (\code{scope=greenhouse}, ánh xạ khóa lưu trữ \code{zone\_id = "\_greenhouse"}). Tổng số luồng cảm biến liên tục là:
+\[
+  N_{\text{streams}} = G \times \left(Z \times 9 + 1\right) = 3 \times (4 \times 9 + 1) = 111\text{ luồng}.
+\]
+
+Bảng~\ref{tab:ch3-sensors} tóm tắt thông số kỹ thuật của 10 loại cảm biến; toàn bộ ngưỡng cảnh báo (\code{normal}, \code{critical}) và tham số suy biến được trình bày đầy đủ tại Phụ lục~A.
+
+{\small\setlength{\tabcolsep}{4pt}
+\begin{longtable}{L{3.1cm}C{1.4cm}C{2.0cm}R{1.4cm}R{1.4cm}C{2.4cm}C{2.4cm}}
+\toprule
+\textbf{Loại cảm biến} & \textbf{Đơn vị} & \textbf{Phạm vi} & \textbf{Chu kỳ} & \textbf{Stale} & \textbf{Khoảng hợp lệ} & \textbf{Khoảng chuẩn} \\
+\midrule
+\endhead
+\code{temperature} & $^\circ\text{C}$ & \code{zone} & 5~s & 15~s & $[-40,\, 80]$ & $[15,\, 35]$ \\
+\code{humidity} & \% & \code{zone} & 5~s & 15~s & $[0,\, 100]$ & $[40,\, 80]$ \\
+\code{light} & lux & \code{zone} & 5~s & 15~s & $[0,\, 65535]$ & $[200,\, 10000]^{*}$ \\
+\code{soil\_moisture} & \% & \code{zone} & 10~s & 30~s & $[0,\, 100]$ & $[30,\, 80]$ \\
+\code{co2} & ppm & \code{zone} & 10~s & 30~s & $[0,\, 5000]$ & $[350,\, 1500]$ \\
+\code{soil\_temperature} & $^\circ\text{C}$ & \code{zone} & 30~s & 90~s & $[-55,\, 125]$ & $[15,\, 30]$ \\
+\code{soil\_ph} & pH & \code{zone} & 60~s & 180~s & $[0,\, 14]$ & $[5{,}5,\, 7{,}5]$ \\
+\code{soil\_ec} & mS/cm & \code{zone} & 60~s & 180~s & $[0,\, 20]$ & $[0{,}8,\, 3{,}0]$ \\
+\code{water\_level} & \% & \code{greenhouse} & 10~s & 30~s & $[0,\, 100]$ & $[30,\, \text{—}]$ \\
+\code{water\_flow} & L/min & \code{zone} & 2~s & 15~s & $[0,\, 30]$ & Luật chéo bơm \\
+\bottomrule
+\caption{Danh mục 10 loại cảm biến trích từ \code{sensor\_catalog.json} (*ánh sáng chỉ xét 07:00--17:00 giờ địa phương).}
+\label{tab:ch3-sensors}
+\end{longtable}
+}
+
+\section{Lược đồ bản ghi và hợp đồng dữ liệu}
+
+Toàn bộ giao tiếp xuyên tầng tuân thủ hợp đồng JSON Schema trong \code{packages/contracts/schemas/}. Khi xuất phát từ thiết bị/mô phỏng, bản tin đo mang lược đồ \code{sensor\_event.v1} gồm các trường bắt buộc: \code{schema\_version=1}, \code{message\_id} (ổn định qua mọi lần thử lại), \code{device\_id}, \code{greenhouse\_id}, \code{zone\_id} (rỗng/\code{null} nếu \code{scope=greenhouse}), \code{scope}, \code{sensor\_type}, \code{value}, \code{unit}, \code{event\_time} (ISO-8601 UTC dạng \code{yyyy-MM-ddTHH:mm:ss.SSSZ}), \code{seq}, \code{boot\_id} và trường tùy chọn \code{source} (\code{simulator} | \code{replay} | \code{wokwi} | \code{device}).
+
+Khi qua \code{mqtt\_bridge}, payload nguyên bản (kể cả chuỗi JSON bị cắt cụt hay byte hỏng UTF-8) không bị sửa đổi mà được gói trong \code{raw\_envelope.v1} gồm \code{envelope\_version=1}, \code{ingest\_time}, \code{ingest\_channel}, \code{bridge\_id}, \code{mqtt\_topic}, \code{qos}, \code{retain}, \code{dup}, \code{payload\_encoding} (\code{text} | \code{base64}), \code{payload} và \code{parse\_error}. Đoạn mẫu trích từ bộ fixture chuẩn \code{sensor\_events.json}:
+
+\begin{codebox}{Ví dụ hai bản ghi chuẩn từ \code{packages/contracts/fixtures/sensor\_events.json} (dòng 2--3)}
+\begin{CodeBlock}
+{"id": "valid_zone", "event": {"schema_version": 1, "message_id": "m-0001",
+  "device_id": "gh01-z2-soil_moisture", "greenhouse_id": "gh01", "zone_id": "z2",
+  "scope": "zone", "sensor_type": "soil_moisture", "value": 41.3, "unit": "%",
+  "event_time": "2026-10-29T08:00:05.120Z", "seq": 18342, "boot_id": "b1",
+  "source": "simulator"}}
+{"id": "valid_water_level_greenhouse_scope", "event": {"schema_version": 1,
+  "message_id": "m-0002", "device_id": "gh01-water_level", "greenhouse_id": "gh01",
+  "zone_id": null, "scope": "greenhouse", "sensor_type": "water_level", "value": 72.0,
+  "unit": "%", "event_time": "2026-10-29T08:00:05.000Z", "seq": 7, "boot_id": "b1"}}
+\end{CodeBlock}
+\end{codebox}
+
+\section{Quy mô dữ liệu và ước tính dung lượng}
+
+Từ chu kỳ gửi $p_s$ của 10 cảm biến (Bảng~\ref{tab:ch3-sensors}), tần suất phát danh nghĩa của một khu vực là $\sum_{s \in \text{zone}} 1/p_s = 3 \times \frac{1}{5} + 2 \times \frac{1}{10} + \frac{1}{30} + 2 \times \frac{1}{60} + \frac{1}{2} = 1{,}3667\text{ msg/s}$, cộng $0{,}1\text{ msg/s}$ từ cảm biến mực nước cấp nhà kính. Kết hợp tham số \code{publish\_scale} trong \code{greenhouse\_sim/\_\_main\_\_.py}, Bảng~\ref{tab:ch3-scale} cho thấy quy mô lưu lượng và khối lượng bản ghi mỗi ngày theo từng hồ sơ tải, đối chiếu với kích thước đo thực nghiệm (\code{276,98 B} trên Kafka, \code{57,63 B} trên Silver Snappy tại E4).
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{L{2.5cm}C{1.8cm}C{1.6cm}R{2.1cm}R{2.5cm}R{3.2cm}}
+\toprule
+\textbf{Hồ sơ tải} & \textbf{Cấu hình ($G \times Z$)} & \textbf{Số luồng} & \textbf{Tốc độ (msg/s)} & \textbf{Bản ghi / ngày} & \textbf{Dung lượng Silver / 7 ngày} \\
+\midrule
+\code{dev} & $1 \times 1$ ($\times 1$) & 10 & 1,47 & 126.720 & $\approx 51\text{ MB}$ \\
+\code{demo} (mặc định) & $3 \times 4$ ($\times 1$) & 111 & 16,70 & 1.442.880 & $\approx 582\text{ MB}$ ($\approx 2{,}80\text{ GB}$ Kafka) \\
+\code{medium} & $10 \times 8$ ($\times 5$) & 730 & 551,67 & 47.664.000 & $\approx 19{,}2\text{ GB}$ \\
+\code{load} & $50 \times 10$ ($\times 10$) & 4.550 & 6.883,33 & 594.720.000 & $\approx 239{,}9\text{ GB}$ \\
+Bench \code{r2000} & $30 \times 6$ ($\times 8$) & 1.650 & 1.992,00 & 172.108.800 & $\approx 69{,}4\text{ GB}$ \\
+\bottomrule
+\end{tabular}
+\caption{Quy mô lưu lượng và dự tính dung lượng lưu trữ cho các hồ sơ cấu hình.}
+\label{tab:ch3-scale}
+\end{table}
+
+\section{Chất lượng dữ liệu, cơ chế chèn lỗi và Ground Truth}
+
+Để kiểm chứng định lượng khả năng phát hiện lỗi và chất lượng thuật toán (\code{Q4}, \code{B0}, \code{B2}) một cách lặp lại được, phân hệ \code{faults.py} (\code{ADR-0008}) triển khai \textbf{8 dạng lỗi} dùng bộ sinh số ngẫu nhiên độc lập \code{\{seed\}:faults} (do đó bật/tắt lỗi không làm thay đổi quỹ đạo vật lý nền), phân thành hai nhóm kích hoạt cả qua xác suất ngẫu nhiên lẫn lệnh MQTT trực tiếp \code{sim/fault/inject}:
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{4 lỗi điểm (\emph{Point Faults}):}
+    \begin{itemize}
+      \item \code{spike} (mặc định \code{0,001}): cộng/trừ $\pm 5\sigma_s$ (90\% giữ trong \code{valid\_range} để kiểm thử \code{B2} \code{zscore\_local}; 10\% cố ý vượt \code{valid\_range} tạo \code{extreme spike} để \code{Q4} mở cảnh báo \code{out\_of\_range}).
+      \item \code{duplicate} (mặc định \code{0,005}): phát lại cùng \code{message\_id} sau trễ ngẫu nhiên 0--10~s để kiểm chứng cơ chế khử trùng \code{Q3}/\code{B0}.
+      \item \code{late} (mặc định \code{0,01}): trì hoãn phát bản tin từ 30--300~s (vượt qua watermark 120~s của \code{Q3} ở một phần bản ghi) nhưng giữ nguyên \code{event\_time}.
+      \item \code{malformed} (mặc định \code{0,0005}): chia đều thành cắt cụt JSON (\code{invalid\_json}), thiếu trường bắt buộc (\code{invalid\_schema}) và sai đơn vị đo như \code{°F} thay vì \code{°C} (\code{unit\_mismatch}).
+    \end{itemize}
+  \item \textbf{4 lỗi kéo dài (\emph{Episode Faults}):}
+    \begin{itemize}
+      \item \code{stuck} (mặc định 1 lần/ngày/zone, 900~s): khóa giá trị cảm biến đứng yên để kích hoạt luật \code{stuck\_sensor} (cửa sổ 10 phút $\ge 10$ mẫu).
+      \item \code{dropout} (mặc định 1 lần/ngày/node, 120--300~s): ngắt kết nối toàn bộ một nút để kiểm chứng cảnh báo \code{device\_silent} và gắn nhãn cũ (\code{is\_stale=true}).
+      \item \code{pump\_fault} (kích hoạt qua lệnh hoặc tùy chọn, 300~s): bơm báo \code{ON} nhưng \code{water\_flow} giữ bằng~0 $\to$ luật \code{pump\_no\_flow}.
+      \item \code{leak} (kích hoạt qua lệnh hoặc tùy chọn, 300~s): bơm đang \code{OFF} nhưng \code{water\_flow = 1,2 L/min} ($> 0{,}5\text{ L/min}$) $\to$ luật \code{leak}.
+    \end{itemize}
+\end{enumerate}
+
+Mỗi sự kiện lỗi phát đi một bản ghi \code{ground\_truth.v1} trên topic MQTT \code{sim/ground\_truth} $\to$ Kafka \code{iot.sim.ground\_truth} $\to$ HDFS \code{bronze/ground\_truth} (\code{Q6}), đóng vai trò nhãn chuẩn cho đánh giá Precision/Recall tại \code{B2}. Song song đó, tầng \code{\_validate} (\code{transforms.py}) kiểm tra 10 điều kiện từ chối gồm: \code{invalid\_envelope}, lỗi từ \code{parse\_error} (\code{invalid\_json}/\code{invalid\_utf8}/\code{payload\_too\_large}), \code{invalid\_schema}, \code{unsupported\_schema\_version}, \code{unknown\_sensor\_type}, \code{scope\_mismatch}, \code{unit\_mismatch}, \code{out\_of\_range}, \code{naive\_timestamp}/\code{invalid\_timestamp} và \code{future\_event} (trội hơn quá 60~s).
+
+\section{Yêu cầu chức năng}
+
+Hệ thống đáp ứng sáu nhóm yêu cầu chức năng chính:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Thu thập và giám sát đa khu vực theo thời gian thực:} Hiển thị lưới 12 khu vực kèm chỉ số trực tuyến/\emph{stale}, thẻ chi tiết 10 cảm biến (tích hợp mực nước cấp nhà kính) cập nhật tự động mỗi 5~s.
+  \item \textbf{Phát hiện và quản lý vòng đời cảnh báo:} Tự động mở, nâng mức, giữ ổn định (\emph{anti-flap} 3 mẫu) và tự đóng sự cố khi cảm biến phục hồi qua 6 luật nghiệp vụ, hỗ trợ truy vấn lọc theo nhà kính/luật/trạng thái.
+  \item \textbf{Điều khiển bơm hai chiều có trọng tài ưu tiên và idempotency:} Thực thi lệnh bật/tắt có thời hạn (\code{expires\_at}), bảo vệ quyền thủ công (mặc định giữ 900~s) trước lịch tưới/tự động, phân quyền RBAC ở Gateway và chống lặp qua \code{Idempotency-Key}.
+  \item \textbf{Truy vấn lịch sử đa tầng và thống kê ngày:} Xem lại điểm đo thô (30 ngày), tổng hợp 1 phút (90 ngày) từ Cassandra và biểu đồ thống kê ngày (\code{completeness}, \code{pct\_in\_range}, \code{p95}) do \code{B1} tổng hợp từ Silver.
+  \item \textbf{Phân tích lô, tương quan và học máy:} Khử trùng dữ liệu toàn ngày (\code{B0}), sinh ma trận tương quan 10$\times$10 và đánh giá phát hiện bất thường (\code{B2}), nạp bù dữ liệu lịch sử cô lập 1--30 ngày (\emph{backfill}) và huấn luyện mô hình dự báo độ ẩm đất +30 phút (\code{B3}).
+  \item \textbf{Quan sát sức khỏe pipeline:} Cung cấp thông số thông lượng, độ trễ ingest/E2E (\code{p50}, \code{p95}), độ trễ từng query Spark và trạng thái DAG/khóa batch cho người vận hành.
+\end{enumerate}
+
+\section{Yêu cầu phi chức năng}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Độ tin cậy và tính toàn vẹn dữ liệu:} Không mất bản ghi hợp lệ khi bridge, Kafka, Spark hoặc datanode gặp sự cố dừng đột ngột; sai lệch giữa Kafka $\leftrightarrow$ Bronze và Silver $\leftrightarrow$ Cassandra bằng~0; không cho phép trạng thái mới nhất trong Redis bị lùi ngược bởi dữ liệu đến trễ.
+  \item \textbf{Độ trễ và thông lượng:} Độ trễ \code{E2E p95} ở tải demo không quá 10~s (mục tiêu thiết kế), qua đó luôn thấp hơn \code{stale\_after\_s = 15 s}; truy vấn API lịch sử 1 giờ đạt p95 dưới 50~ms; hệ thống chịu tải bền vững hàng nghìn bản tin/giây và tự khôi phục backlog sau \code{SIGKILL} dưới 60~s.
+  \item \textbf{Hiệu quả tài nguyên và khả năng bảo trì:} Vận hành ổn định toàn bộ 16 container trong quỹ $\approx 11\text{--}12\text{ GiB}$ trên máy phát triển 16~GiB RAM (và VM triển khai thực tế), điều khiển toàn bộ vòng đời bằng \code{Makefile}, không lộ mật khẩu/secret ra mã nguồn hay log kiểm thử.
+\end{itemize}

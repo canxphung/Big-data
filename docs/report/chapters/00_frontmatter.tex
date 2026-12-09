@@ -1,0 +1,110 @@
+% Trang bìa, Lời cảm ơn, Tóm tắt, Mục lục và Thuật ngữ
+
+\begin{titlepage}
+\begin{center}
+  {\large\sffamily\bfseries BỘ GIÁO DỤC VÀ ĐÀO TẠO}\\
+  {\large\sffamily\bfseries [TÊN TRƯỜNG ĐẠI HỌC / KHOA CÔNG NGHỆ THÔNG TIN]}\\[1.2cm]
+
+  \rule{\textwidth}{1.5pt}\\[0.5cm]
+  {\large\sffamily\bfseries BÁO CÁO ĐỒ ÁN MÔN HỌC}\\
+  {\Large\sffamily\bfseries DỮ LIỆU LỚN (BIG DATA)}\\[0.35cm]
+  \rule{\textwidth}{0.8pt}\\[1.2cm]
+
+  {\sffamily\bfseries\color{navy}\LARGE
+    HỆ THỐNG THU THẬP VÀ XỬ LÝ DỮ LIỆU LỚN\\
+    CẢM BIẾN CHO NHÀ KÍNH THÔNG MINH\\[0.4cm]}
+  {\sffamily\itshape\color{slate700}\large
+    (Lambda Architecture cho luồng cảm biến IoT thời gian thực,\\
+    Hồ dữ liệu Medallion và Dự báo độ ẩm đất)}
+
+  \vfill
+
+  \begin{tcolorbox}[colback=slate100,colframe=navy,boxrule=0.7pt,arc=4pt,width=0.92\textwidth]
+  \renewcommand{\arraystretch}{1.35}
+  \begin{tabular}{L{4.8cm}L{7.8cm}}
+    \textbf{Giảng viên hướng dẫn:} & [TS./ThS. Họ và tên Giảng viên hướng dẫn] \\
+    \textbf{Lớp / Nhóm:}           & [Tên lớp học phần — Nhóm thực hiện] \\
+    \textbf{Học kỳ / Năm học:}     & [Học kỳ ... — Năm học 2025--2026] \\
+    \textbf{Sinh viên thực hiện:}  & Phùng Xương Cần — [MSSV] \\
+                                   & [Thành viên 2 — MSSV] \\
+                                   & [Thành viên 3 — MSSV] \\
+  \end{tabular}
+  \end{tcolorbox}
+
+  \vfill
+  {\sffamily TP. Hồ Chí Minh — Tháng 12/2026}
+\end{center}
+\end{titlepage}
+
+%-------------------------------------------------------------------------------
+\chapter*{Phân công công việc và Đóng góp thành viên}
+\addcontentsline{toc}{chapter}{Phân công công việc và Đóng góp thành viên}
+
+Bảng dưới đây ghi nhận sự phân công trách nhiệm giữa các thành viên trong nhóm (điền MSSV và tỷ lệ đóng góp theo quy định môn học):
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{C{1.2cm}L{4.0cm}L{5.8cm}C{2.4cm}}
+\toprule
+\textbf{STT} & \textbf{Họ và tên (MSSV)} & \textbf{Phân hệ phụ trách} & \textbf{Đóng góp (\%)} \\
+\midrule
+1 & Phùng Xương Cần ([MSSV]) & Kiến trúc tổng thể, Contracts, Spark Streaming \& Batch, Docker Infra, Báo cáo & [xx\%] \\
+2 & [Thành viên 2 ([MSSV])] & Bộ mô phỏng IoT, Cầu nối MQTT--Kafka, Kiểm thử chịu lỗi & [xx\%] \\
+3 & [Thành viên 3 ([MSSV])] & API Serving, Giao diện Web `/bigdata`, Đo kiểm hiệu năng & [xx\%] \\
+\bottomrule
+\end{tabular}
+\caption{Bảng phân công công việc của các thành viên trong nhóm.}
+\end{table}
+
+%-------------------------------------------------------------------------------
+\chapter*{Lời cảm ơn}
+\addcontentsline{toc}{chapter}{Lời cảm ơn}
+
+Nhóm thực hiện xin gửi lời cảm ơn chân thành tới [Giảng viên hướng dẫn] đã truyền đạt kiến thức nền tảng về kiến trúc xử lý dữ liệu lớn, định hướng các bài toán thực nghiệm và đưa ra nhiều góp ý quý báu trong suốt quá trình xây dựng đồ án. Nhóm cũng xin cảm ơn quý thầy cô Khoa [Tên Khoa] và các bạn học viên đã hỗ trợ góp ý về quy trình kiểm thử, chuẩn hóa hợp đồng dữ liệu và vận hành hệ thống.
+
+Mặc dù đã nỗ lực kiểm chứng mọi thành phần trên môi trường cô lập và lưu vết đo đạc tự động, báo cáo khó tránh khỏi những thiếu sót về quy mô hạ tầng phần cứng (một máy chủ đơn nút). Nhóm rất mong nhận được ý kiến đóng góp từ thầy cô để hoàn thiện hệ thống trong các giai đoạn tiếp theo.
+
+%-------------------------------------------------------------------------------
+\chapter*{Tóm tắt}
+\addcontentsline{toc}{chapter}{Tóm tắt}
+\label{sec:abstract}
+
+% ĐOẠN TÓM TẮT HOÀN CHỈNH (200--300 từ, cập nhật khớp số liệu đo thực tế toàn báo cáo)
+Nhà kính thông minh sinh liên tục chuỗi thời gian từ nhiều loại cảm biến, cần vừa giám sát và cảnh báo trong vài giây, vừa giữ lịch sử nhiều tuần cho phân tích và học máy. Đề tài thiết kế và hiện thực một nền tảng dữ liệu lớn theo \textbf{kiến trúc Lambda} trên 16 container Docker, phục vụ mô hình 3 nhà kính $\times$ 4 khu vực với \textbf{111 luồng dữ liệu từ 10 loại cảm biến}.
+
+Dữ liệu từ bộ mô phỏng vật lý đi qua \textbf{MQTT} (Mosquitto, QoS~1) và cầu nối chỉ xác nhận \code{PUBACK} sau khi \textbf{Kafka} đã lưu bền. Ở nhánh tốc độ, \textbf{Spark Structured Streaming} ghi chuỗi thời gian và tổng hợp 1 phút vào \textbf{Cassandra}, phát hiện 6 luật cảnh báo theo trạng thái và cập nhật giá trị mới nhất vào \textbf{Redis}; một ứng dụng Spark riêng ghi mọi bản ghi, kể cả bản ghi lỗi, xuống tầng Bronze trên \textbf{HDFS}. Ở nhánh lô, bốn tác vụ B0--B3 điều phối bằng DAG có khóa: khử trùng sang tầng Silver, thống kê ngày, tính tương quan và phát hiện bất thường đối chiếu nhãn chuẩn, và huấn luyện mô hình dự báo độ ẩm đất 30 phút tới bằng \textbf{Spark MLlib}.
+
+Trên máy 20 luồng logic, 15,45~GiB RAM, hệ thống chạy ổn định 15 phút ở \textbf{1.994,72 msg/s} với độ trễ đầu-cuối p95 \textbf{6,93 s}, nhưng chưa đạt mục tiêu 5.000 msg/s do bộ phát MQTT bão hòa CPU. Đối chiếu ngày 06/12/2026 cho thấy 0 bản ghi thất thoát giữa Kafka, Bronze, Silver và Cassandra; truy vấn lịch sử qua API có trung vị \textbf{15,84 ms}, nhanh hơn Spark SQL 12--13 lần. Hệ thống vượt qua \textbf{11/11 kịch bản chịu lỗi} sau khi sửa hai lỗi ở tầng API do chính các kịch bản này phát hiện. Trên dữ liệu mô phỏng 30 ngày, mô hình \textbf{Gradient Boosted Trees} giảm \textbf{53,4\%} RMSE so với đường cơ sở persistence, chủ yếu nhờ dự báo tốt hơn quanh thời điểm tưới.
+
+%-------------------------------------------------------------------------------
+\clearpage
+\tableofcontents
+\clearpage
+\listoffigures
+\clearpage
+\listoftables
+
+%-------------------------------------------------------------------------------
+\chapter*{Danh mục thuật ngữ và chữ viết tắt}
+\addcontentsline{toc}{chapter}{Danh mục thuật ngữ và chữ viết tắt}
+
+\begin{longtable}{L{2.8cm}L{5.6cm}L{6.4cm}}
+\toprule
+\textbf{Thuật ngữ} & \textbf{Nguyên nghĩa} & \textbf{Giải thích trong hệ thống} \\
+\midrule
+\endhead
+\textbf{IoT} & Internet of Things & Mạng các nút cảm biến và cơ cấu chấp hành (bơm tưới) gắn trong từng khu vực nhà kính, giao tiếp qua MQTT. \\
+\textbf{MQTT} & Message Queuing Telemetry Transport & Giao thức publish/subscribe nhẹ chạy trên TCP/1883, dùng QoS~1 (\emph{at-least-once}) và persistent session giữa thiết bị/mô phỏng và bridge. \\
+\textbf{HDFS} & Hadoop Distributed File System & Hệ thống tệp phân tán (Namenode + Datanode Hadoop 3.4.2) làm nền tảng lưu trữ cho Data Lake \code{/iot}. \\
+\textbf{DLQ} & Dead-Letter Queue & Hàng đợi/topic tách bản ghi hỏng (\code{iot.sensor.deadletter}); trong kiến trúc hiện tại bản ghi hỏng được gắn nhãn \code{quality=invalid} vào Bronze. \\
+\textbf{ETL / ELT} & Extract--Transform--Load & Quy trình trích xuất từ Kafka vào Bronze (ELT giữ nguyên bản gốc), sau đó chuẩn hóa và khử trùng sang Silver/Gold. \\
+\textbf{SLA} & Service Level Agreement & Ngưỡng cam kết vận hành: độ trễ đầu-cuối dưới \code{stale\_after\_s = 15 s} với cảm biến nhanh và không mất/lùi bản ghi mới nhất. \\
+\textbf{Bronze / Silver / Gold} & Kiến trúc Medallion & Ba tầng hồ dữ liệu HDFS: Bronze (dữ liệu thô bất biến), Silver (hợp lệ, đã khử trùng theo \code{message\_id}), Gold (đặc trưng giờ/5 phút, tương quan, bất thường). \\
+\textbf{Watermark} & Dấu mực thời gian sự kiện & Ngưỡng cho phép bản ghi đến muộn trong Spark Streaming (\code{2 phút} cho \code{Q3}), sau ngưỡng này cửa sổ 1 phút được chốt (\code{is\_final=true}). \\
+\textbf{Backfill} & Nạp bù dữ liệu lịch sử & Quy trình sinh hoặc phát lại dữ liệu 1--30 ngày quá khứ vào topic cô lập \code{backfill.<run\_id>.*} để huấn luyện mô hình mà không ảnh hưởng luồng realtime. \\
+\textbf{DAG} & Directed Acyclic Graph & Đồ thị phụ thuộc có hướng không chu trình điều phối các tác vụ batch \code{B0 -> B1 -> B2} (ngày) và \code{B3} (tuần) kèm khóa \code{flock}. \\
+\textbf{ADR} & Architecture Decision Record & Tài liệu ghi nhận bối cảnh, các phương án, quyết định và đánh đổi kiến trúc (\code{ADR-0001} đến \code{ADR-0013}). \\
+\textbf{TWCS} & TimeWindowCompactionStrategy & Chiến lược nén SSTable theo cửa sổ thời gian 1 ngày trên Cassandra cho bảng chuỗi thời gian có TTL. \\
+\bottomrule
+\end{longtable}

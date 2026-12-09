@@ -1,0 +1,85 @@
+\chapter{Cơ sở lý thuyết và công nghệ}
+
+Chương này hệ thống hóa nền tảng lý thuyết xử lý dữ liệu lớn làm cơ sở cho mọi lựa chọn thiết kế, đồng thời gắn mỗi khái niệm với vị trí hiện thực cụ thể trong hệ thống nhà kính thông minh.
+
+\section{Đặc trưng 5V của Dữ liệu lớn áp dụng vào bài toán}
+
+Mô hình 5V thường được dùng để mô tả năm chiều thách thức đặc trưng của hệ thống dữ liệu lớn:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Volume (Khối lượng):} Dù ở cấu hình trình diễn 3 nhà kính $\times$ 4 khu vực chỉ phát khoảng 16,7~bản ghi/giây ($\approx 1{,}44$~triệu bản ghi/ngày danh nghĩa; ngày 06/12/2026 đo được 1,42 triệu), khi mở rộng ra nhiều trang trại (\code{load} $50 \times 10 \times 10 \approx 6.883$~msg/s) hoặc chạy \emph{backfill} 30 ngày để huấn luyện học máy ($\approx 43,15$~triệu bản ghi trong tập \code{bf-30d}), khối lượng lưu trữ nhanh chóng chạm mức hàng chục triệu tới hàng tỷ bản ghi. \emph{Trong hệ thống, yếu tố này nằm ở} thiết kế phân vùng ngày trên HDFS Parquet (\code{Q1}, \code{B0}) với tỷ lệ nén chỉ 57,63~B/bản ghi và TTL tự động dọn phân vùng cũ ở Cassandra và Data Lake.
+  \item \textbf{Velocity (Tốc độ):} Dữ liệu đến liên tục 24/7 theo nhiều nhịp (2~s cho \code{water\_flow}, 5~s cho khí hậu, 10--60~s cho đất), đòi hỏi vòng phản hồi cảnh báo và hiển thị trạng thái mới nhất phải giữ dưới ngưỡng \code{stale\_after\_s} = 15~s đối với cảm biến nhanh. \emph{Trong hệ thống, nó nằm ở} cầu nối \code{mqtt\_bridge} bất đồng bộ, topic \code{iot.sensor.raw} 6 partition và chuỗi micro-batch chu kỳ 5~s của \code{spark\_streaming}.
+  \item \textbf{Variety (Đa dạng):} Dữ liệu bao gồm chuỗi thời gian số thực từ 10 loại cảm biến chia hai phạm vi \code{zone} và \code{greenhouse} (mực nước bồn dùng chung), sự kiện trạng thái bơm dạng rút gọn (\emph{compacted state}), kết quả thực thi lệnh bất đồng bộ, và nhãn lỗi phục vụ đánh giá. Đồng thời hợp đồng bản ghi chuẩn bị sẵn kênh nguồn đa dạng (\code{source = simulator | replay | wokwi | device}, \code{ingest\_channel = mqtt | replay | backfill}) để tiếp nhận cả dữ liệu mô phỏng hiện thời lẫn thiết bị thật trong tương lai. \emph{Trong hệ thống, nó nằm ở} lược đồ bọc chuẩn \code{raw\_envelope.v1} và bảng chuyển đổi thống nhất trong \code{transforms.py}.
+  \item \textbf{Veracity (Độ tin cậy):} Mạng IoT ngoài thực tế thường gặp mất gói, lặp gói QoS~1, trễ gói 30--300~s, kẹt giá trị cảm biến, sai đơn vị đo hoặc cắt cụt JSON. Nếu trộn lẫn dữ liệu hỏng vào tính toán trung bình hoặc học máy sẽ gây sai lệch mô hình. \emph{Trong hệ thống, nó nằm ở} 10 bước kiểm tra chất lượng của \code{\_validate}, tách luồng \code{valid}/\code{invalid}, lưu toàn bộ bản ghi lỗi ở tầng Bronze và đánh dấu \code{error\_reason}.
+  \item \textbf{Value (Giá trị):} Dữ liệu thô chỉ sinh giá trị vận hành khi chuyển hóa thành cảnh báo tức thời tránh hư hại cây trồng (\code{Q4}), bức tranh tuân thủ ngưỡng theo ngày (\code{B1}), phát hiện tương quan bất thường đa biến (\code{B2}) và khả năng dự báo sớm độ ẩm đất trước 30 phút để tối ưu tưới tiêu (\code{B3}).
+\end{enumerate}
+
+\section{Kiến trúc Lambda và so sánh với kiến trúc Kappa}
+
+\textbf{Kiến trúc Lambda} \cite{marz2015} chia luồng xử lý thành ba tầng: \emph{Batch Layer} lưu toàn bộ dữ liệu gốc bất biến và tính toán lại các góc nhìn chuẩn xác; \emph{Speed Layer} xử lý tức thời dữ liệu mới ở độ trễ thấp nhằm bù đắp khoảng trễ của batch; và \emph{Serving Layer} hợp nhất kết quả cho truy vấn người dùng. Ngược lại, \textbf{kiến trúc Kappa} loại bỏ tầng Batch riêng biệt và xử lý mọi bài toán bằng một động cơ stream duy nhất thông qua việc phát lại (\emph{replay}) log dài hạn từ Kafka.
+
+Bảng~\ref{tab:ch2-lambda-kappa} phân tích đánh đổi giữa hai mô hình đối với bài toán nhà kính thông minh.
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{L{3.0cm}L{5.5cm}L{5.5cm}}
+\toprule
+\textbf{Tiêu chí} & \textbf{Kiến trúc Lambda (đã chọn)} & \textbf{Kiến trúc Kappa} \\
+\midrule
+Lưu trữ dài hạn & HDFS Parquet nén Snappy ($\approx 57,6$~B/bản ghi), giữ hàng năm với chi phí thấp. & Giữ toàn bộ log JSON trên Kafka nhiều tháng ($\approx 277$~B/bản ghi, tốn dung lượng $\approx 4,8\times$). \\
+Khử trùng \& trễ & Batch \code{B0} khử trùng tuyệt đối toàn ngày qua \code{min\_by} kể cả bản tin trễ quá watermark. & Chỉ khử trùng trong cửa sổ watermark; phát lại toàn bộ topic gây áp lực state lớn. \\
+Đào tạo ML đa tuần & Spark SQL/MLlib đọc trực tiếp Parquet phân vùng theo cột ở tốc độ cao, tách biệt tài nguyên với stream. & Khó tách riêng nhịp micro-batch 5~s khỏi tác vụ huấn luyện kéo dài nhiều phút. \\
+Độ phức tạp mã nguồn & Phải duy trì hai đường xử lý cho dữ liệu thô và thống kê ngày (được giảm nhờ dùng chung \code{common/transforms.py} và cho \code{B1} đọc Silver). & Một đường code stream duy nhất, nhưng vẫn cần tầng lưu trữ cột bên ngoài cho phân tích ad-hoc. \\
+\bottomrule
+\end{tabular}
+\caption{So sánh kiến trúc Lambda và Kappa cho hệ thống giám sát nhà kính.}
+\label{tab:ch2-lambda-kappa}
+\end{table}
+
+\emph{Trong hệ thống, kiến trúc Lambda nằm ở} sự phân tách rành mạch: nhánh tốc độ gồm \code{spark\_streaming} (\code{Q2--Q5}) cập nhật Cassandra và Redis mỗi 5~s; nhánh lưu trữ bất biến và lô gồm \code{spark\_bronze} (\code{Q1/Q6}) đổ thẳng HDFS Bronze kết hợp \code{spark\_batch} (\code{B0--B3}) làm sạch và huấn luyện mô hình; còn \code{data\_processor} và \code{api\_gateway} đóng vai trò Serving Layer. Rủi ro kinh điển của Lambda — sự bất nhất giữa kết quả stream và batch — được kiểm soát bằng cách tách dùng chung hàm chuyển đổi tại \code{bigdata/spark/common/transforms.py} và quy định tác vụ thống kê ngày \code{B1} đọc từ nguồn Silver đã khử trùng (\code{ADR-0007}).
+
+\section{Kiến trúc Hồ dữ liệu Medallion (Bronze / Silver / Gold)}
+
+Mô hình \textbf{Medallion Lakehouse} tổ chức dữ liệu trong Data Lake theo ba mức độ tinh chế tăng dần \cite{armbrust2021}:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Tầng Bronze (Thô, bất biến — \emph{Append-only Raw}):} Ghi nguyên vẹn từng thông điệp Kafka kèm metadata (\code{topic}, \code{partition}, \code{offset}, \code{kafka\_timestamp}, \code{raw\_value}) mà không lọc bỏ hay loại trùng. Bản tin sai chuẩn được giữ lại kèm nhãn \code{quality=invalid} và \code{error\_reason} nhằm phục vụ truy vết nguồn gốc (\emph{lineage}) và kiểm toán. \emph{Trong hệ thống, tầng này nằm ở} \code{/iot/bronze/sensor\_readings}, \code{/iot/bronze/ground\_truth} và \code{/iot/bronze/irrigation\_events} do \code{spark\_bronze} ghi liên tục.
+  \item \textbf{Tầng Silver (Sạch, chuẩn hóa và khử trùng):} Tác vụ \code{B0} đọc Bronze, lọc \code{quality=valid}, loại bỏ bản sao trùng lặp theo \code{message\_id} (giữ bản ghi đến sớm nhất theo thứ tự Kafka \code{kafka\_timestamp, partition, offset}), chuẩn hóa kiểu dữ liệu và sắp xếp cục bộ trước khi ghi lại bằng cơ chế \emph{dynamic partition overwrite}. \emph{Trong hệ thống, tầng này nằm ở} \code{/iot/silver/sensor\_readings} cùng nhật ký đối chiếu \code{/iot/silver/\_manifest.json}.
+  \item \textbf{Tầng Gold (Tổng hợp nghiệp vụ và đặc trưng học máy):} Chứa các tập dữ liệu sẵn sàng cho phân tích sâu: trung bình theo giờ (\code{gold/hourly\_features}), ma trận tương quan 10$\times$10 (\code{gold/correlation}), danh sách bất thường và điểm đánh giá Precision/Recall (\code{gold/anomalies}, \code{gold/anomaly\_evaluation}), cũng như tập đặc trưng 5 phút phục vụ dự báo độ ẩm đất (\code{gold/features\_5m}).
+\end{itemize}
+
+\section{Các khái niệm xử lý luồng (Stream Processing)}
+
+Các cơ chế cốt lõi của Apache Spark Structured Streaming \cite{armbrust2018} được vận dụng trực tiếp trong nhánh tốc độ của đồ án:
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Event Time, Ingest Time và Processing Time:} \emph{Event time} là thời điểm phép đo diễn ra tại nút cảm biến (\code{event\_time} trong payload); \emph{Ingest time} là mốc \code{mqtt\_bridge} nhận được tin từ MQTT (\code{ingest\_time} trong envelope); còn \emph{Processing time} là đồng hồ nút xử lý Spark. Sự khác biệt này cho phép hệ thống đo tách bạch độ trễ thu thập (\code{ingest\_time - event\_time}), độ trễ xử lý đầu-cuối (\code{served\_at - event\_time}), đồng thời dùng Processing Time cho bộ đếm timeout \code{device\_silent} (vì khi thiết bị mất kết nối sẽ không phát sinh \emph{event time} mới).
+  \item \textbf{Tumbling Window và Stateful Operator:} Query \code{Q3} dùng cửa sổ nhảy cố định (\emph{tumbling window}) 1 phút không chồng lấn (\code{F.window("event\_ts", "1 minute")}) để tính \code{avg, min, max, stddev, count} trên từng khu vực và cảm biến. Ngược lại, Query \code{Q4} cần theo dõi liên tục lịch sử gần nhất và số lần vi phạm liên tiếp nên sử dụng toán tử trạng thái tùy biến \code{applyInPandasWithState} phân vùng theo từng \code{device\_id}.
+  \item \textbf{Watermark và xử lý dữ liệu đến muộn (\emph{Late Data}):} \code{Q3} khai báo \code{withWatermark("event\_ts", "2 minutes")}. Spark duy trì dấu mực thời gian $W = \max(\text{event\_ts}) - 2\text{ phút}$; các bản ghi hợp lệ đến trễ không quá 2 phút vẫn được gộp đúng vào cửa sổ lịch sử và khử trùng qua \code{dropDuplicatesWithinWatermark(["message\_id"])}, còn bản ghi trễ hơn ngưỡng này (chẳng hạn lỗi \code{late} 30--300~s vượt quá 120~s) bị Spark bỏ qua ở \code{Q3} (chế độ \code{append} chỉ ghi Cassandra khi cửa sổ đã chốt \code{is\_final=true}) nhưng vẫn được \code{Q1} giữ nguyên ở Bronze để \code{B0/B1} xử lý lại chính xác ở tầng lô.
+  \item \textbf{Checkpoint và ngữ nghĩa đảm bảo:} Mỗi streaming query duy trì thư mục \emph{checkpoint} (WAL dải offset và trạng thái toán tử; \code{Q2--Q5} đặt trên volume bền \code{spark\_checkpoints}, còn \code{Q1/Q6} đặt chung trên HDFS cùng bảng đích). Nhờ \code{failOnDataLoss=true} trên \code{iot.sensor.raw}, Spark đảm bảo mọi offset Kafka hợp lệ được đọc ít nhất một lần (\emph{at-least-once}), sau đó các sink đạt hiệu quả tương đương \emph{exactly-once} nhờ ghi lũy đẳng (\emph{idempotent}) \cite{kleppmann2017}: \code{Q2} upsert theo khóa chính Cassandra \code{(..., event\_time, message\_id)}, \code{Q5} dùng script Lua kiểm tra tính đơn điệu \code{(event\_time, seq)}, và \code{Q1/Q6} ghi kèm nhật ký \code{\_spark\_metadata} nguyên tử.
+\end{itemize}
+
+\section{Cơ sở công nghệ lựa chọn}
+
+Mỗi công nghệ trong ngăn xếp kỹ thuật được chọn dựa trên cơ chế hoạt động nội tại và sự phù hợp với ràng buộc tài nguyên thực tế:
+
+\subsection{Eclipse Mosquitto 2.0 (MQTT Broker)}
+Mosquitto \cite{mosquitto2} triển khai chuẩn MQTT v3.1.1/v5.0 với mức tiêu thụ bộ nhớ cực thấp (chỉ $\approx 1,6$~MiB RAM ở chế độ demo). Hệ thống tận dụng cơ chế \textbf{QoS~1} (\emph{at-least-once}), cờ \code{clean\_session=false} (\emph{persistent session}) và \code{max\_queued\_messages=10000} để giữ đệm thông điệp tạm thời tại broker khi \code{mqtt\_bridge} hoặc một nút khu vực ngoại tuyến ngắn hạn, đồng thời dùng \code{retain=true} cho topic trạng thái bơm nhằm giúp thành phần mới kết nối đọc được ngay trạng thái hiện hành. Lựa chọn Mosquitto thay cho EMQX nhằm tối giản chi phí RAM trên máy chủ đơn nút.
+
+\subsection{Apache Kafka 3.8.1 ở chế độ KRaft}
+Kafka \cite{kafka38} là xương sống truyền tin bền vững (\emph{distributed commit log}) giải kết nối tốc độ phát giữa biên IoT và các nhánh tiêu thụ độc lập (\code{spark\_streaming}, \code{spark\_bronze}, \code{mqtt\_bridge downlink}). Chế độ \textbf{KRaft} loại bỏ hoàn toàn ZooKeeper, rút ngắn thời gian khởi động và tiết kiệm RAM. Cơ chế lưu trữ phân vùng bất biến, chính sách nén \code{zstd}, xác nhận \code{acks=all} + \code{enable.idempotence=true} tại producer bridge, cùng \textbf{Log Compaction} cho topic trạng thái bơm \code{iot.actuator.state} đảm bảo truyền tin tin cậy và giải quyết vấn đề thứ tự theo khóa \code{device\_id}. Lựa chọn Kafka thay vì RabbitMQ giúp nhiều consumer group độc lập đọc lại lịch sử nhiều ngày với thông lượng lớn (\emph{zero-copy sendfile}).
+
+\subsection{Apache Spark 3.5.7 (Structured Streaming, Spark SQL và MLlib)}
+Spark \cite{spark35} cung cấp một động cơ hợp nhất cho cả xử lý vi lô (\emph{micro-batch} chu kỳ 1--10~s qua DataStreamReader Kafka), xử lý lô phân vùng lớn (B0--B2), và huấn luyện học máy phân tán trên Spark MLlib (\code{Imputer}, \code{VectorAssembler}, \code{LinearRegression}, \code{RandomForestRegressor}, \code{GBTRegressor} trong B3). Điểm quyết định chọn Spark thay cho Apache Flink nằm ở khả năng tái sử dụng chung logic DataFrame/Python (\code{transforms.py}) giữa \code{stream\_processor}, \code{bronze\_stream} và \code{spark\_batch}, cùng việc tương tác tự nhiên với HDFS Parquet và Cassandra connector mà không cần dựng thêm một framework ETL/ML riêng.
+
+\subsection{Apache Hadoop HDFS 3.4.2 và định dạng Apache Parquet}
+HDFS \cite{hdfs34} (gồm \code{namenode} + \code{datanode}) cung cấp không gian tên thống nhất (\code{hdfs://namenode:8020/iot}) tách bạch hẳn tệp lớn và metadata. Định dạng \textbf{Apache Parquet} nén \textbf{Snappy} lưu dữ liệu theo cột, nhúng thống kê min/max ở mức Row Group và kết hợp cấu trúc thư mục phân vùng dạng Hive (\code{date=.../sensor\_type=...}) cho phép cắt giảm dữ liệu đọc (\emph{partition pruning}, \emph{column projection}). Lựa chọn HDFS + Parquet thay vì lưu mọi thứ vào một cơ sở dữ liệu NoSQL giúp giảm $\approx 4,8\times$ dung lượng thô từ Kafka ($276,98\to 57,63$~B/bản ghi tại Silver) và tối ưu tốc độ quét tuần tự nhiều ngày cho ML.
+
+\subsection{Apache Cassandra 4.1 (TWCS) và Redis 7 (Lua)}
+\textbf{Cassandra} \cite{cassandra41} giải quyết lớp truy vấn nóng--ấm (lịch sử điểm đo 30 ngày, tổng hợp 1 phút 90 ngày, nhật ký cảnh báo, thống kê ngày 400 ngày) theo kiến trúc không điểm đơn lẻ, tối ưu ghi liên tục thông qua cấu trúc Log-Structured Merge-tree (CommitLog + Memtable + SSTable) và chiến lược nén \textbf{TimeWindowCompactionStrategy (TWCS)} theo ngày tránh trộn lẫn dữ liệu cũ với dữ liệu mới khi hết TTL. Trong khi đó, \textbf{Redis 7} đóng vai trò bộ đệm khóa-giá trị siêu nhanh cho trạng thái tức thời của 111 luồng và quyền giữ bơm. Thay cho cập nhật ghi đè mù quáng dễ bị gói tin trễ đẩy lùi trạng thái, hệ thống nhúng \textbf{script Lua} chạy nguyên tử tại Redis để chỉ cập nhật khi \code{(event\_time, seq)} thực sự mới hơn.
+
+\subsection{Tầng dịch vụ, cổng giao tiếp và điều phối Docker Compose}
+Hệ sinh thái được đóng gói thành 16 container dưới chuẩn \textbf{Docker Compose v2} ($\ge 2.24.4$) chia theo profile (\code{bigdata}, \code{pipeline}, \code{backfill}), nối với backend \code{data\_processor} (Python/FastAPI + Pydantic), API Gateway (Go) xác thực JWT/RBAC và giao diện web React/Vite. Kiến trúc này cho phép dựng lại hoàn chỉnh từ checkout sạch chỉ bằng một lệnh \code{make up} mà không phụ thuộc cài đặt môi trường tay.
+
+\section{Các hệ thống và hướng tiếp cận liên quan}
+
+Các nền tảng IoT mã nguồn mở như \emph{ThingsBoard} thường tích hợp chặt lớp tiếp nhận, công cụ luật và cơ sở dữ liệu phục vụ vào chung một khối hướng sự kiện — phù hợp giám sát trực tuyến nhưng hạn chế khi cần phân tích ad-hoc quy mô nhiều tuần, đánh giá lại thuật toán ML nhiều lần trên dữ liệu thô bất biến hay quản trị hợp đồng dữ liệu chặt chẽ theo kiểu Data Lakehouse. Ở thái cực ngược lại, các kiến trúc đám mây quản lý (\emph{AWS IoT Core $\to$ Kinesis $\to$ S3/Glue $\to$ SageMaker}) giải quyết tốt tính co giãn nhưng khó triển khai hoàn toàn tại chỗ (\emph{on-premise}) phục vụ kiểm thử chịu lỗi sát phần cứng như rút điện/cắt dịch vụ cục bộ. Đồ án tiếp cận ở điểm cân bằng thực tế: mô phỏng đầy đủ nguyên lý thiết kế của một nền tảng Lakehouse công nghiệp nhưng tối ưu nhẹ để vận hành và kiểm chứng tái lập 100\% ngay trên một máy trạm đơn nút.

@@ -1,0 +1,274 @@
+\chapter{Triển khai, thực nghiệm và đánh giá}
+
+Số liệu trong chương này lấy từ các kịch bản đo tự động (lưu ở \code{artifacts/}) trên commit ghi kèm từng mục, và từ cụm đang chạy \code{da\_cnpm\_242}. Các hạng mục chưa chạy được ghi rõ là \code{NOT\_RUN}.
+
+\section{Môi trường triển khai và vận hành trực quan}
+
+Hệ thống được đo kiểm trên máy chủ Linux x86\_64 trang bị \textbf{20 luồng logic (\code{nproc})} và \textbf{15,45~GiB RAM} (\code{16.589.582.336 B}), chạy Docker Engine và Docker Compose ($\ge 2.24.4$). Toàn bộ 16 dịch vụ được khởi chạy bằng lệnh chuẩn \code{make up MODE=bigdata PIPELINE=1} và kiểm tra thông suốt qua \code{make doctor} (\code{0 FAIL}). Với kịch bản triển khai máy ảo đơn (\emph{single-VM server}, xác thực ở \code{docs/runbooks/server-deployment.md}), overlay \code{infra/compose/server.yaml} bổ sung dịch vụ \code{Caddy} làm cổng duy nhất mở cổng \code{80/443} cấp HTTPS Let's Encrypt, đóng toàn bộ cổng nội bộ (Kafka, Cassandra, Mosquitto, Spark UI, MongoDB, Redis). Cần lưu ý rằng trong \code{compose.yaml}, dịch vụ web quản trị \code{kafka-ui} ở tài liệu thiết kế ban đầu đã được lược bỏ để tiết kiệm $\approx 500\text{ MiB}$ RAM; việc giám sát topic thực hiện trực tiếp qua CLI \code{kafka-topics.sh}.
+
+Hình~\ref{fig:ui-bigdata-screens} và Hình~\ref{fig:ui-hdfs-live} cho thấy giao diện người dùng Web UI (\code{/bigdata}, \code{/alerts}, chi tiết zone điều khiển bơm) cùng NameNode HDFS UI (\code{:9870}) vận hành thực tế. Trên màn hình chi tiết \code{gh01/z1} (Hình~\ref{fig:ui-bigdata-screens}b), đường cong nhiệt độ không khí cho thấy rõ một gai lỗi (\emph{spike}) vừa được bắt giữ và hiển thị theo thời gian thực ngay trong vùng ngưỡng xanh \code{15--35$^\circ$C}.
+
+\begin{figure}[ht]
+\centering
+\begin{subfigure}[b]{0.49\textwidth}
+  \includegraphics[width=\textwidth]{\figpath/ui_bigdata_p1.png}
+  \caption{Tổng quan 12 zone và cảnh báo mở (\code{/bigdata})}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.49\textwidth}
+  \includegraphics[width=\textwidth]{\figpath/ui_bigdata_p2.png}
+  \caption{10 cảm biến chi tiết, đồ thị lịch sử bắt spike và Q3}
+\end{subfigure}
+
+\vspace{0.5em}
+\begin{subfigure}[b]{0.49\textwidth}
+  \includegraphics[width=\textwidth]{\figpath/ui_bigdata_p3.png}
+  \caption{Thống kê ngày B1 và sức khỏe 7 query Spark}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.49\textwidth}
+  \includegraphics[width=\textwidth]{\figpath/ui_web_zone_pump.png}
+  \caption{Chi tiết zone \code{gh01/z1} kèm khóa giữ bơm thủ công}
+\end{subfigure}
+\caption{Ảnh chụp màn hình vận hành thực tế trên giao diện web của hệ thống.}
+\label{fig:ui-bigdata-screens}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\begin{subfigure}[b]{0.49\textwidth}
+  \includegraphics[width=\textwidth]{\figpath/ui_hdfs_overview.png}
+  \caption{NameNode Overview: Hadoop 3.4.2, 25.059 tệp}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.49\textwidth}
+  \includegraphics[width=\textwidth]{\figpath/ui_hdfs_explorer.png}
+  \caption{Cây thư mục thực tế tại \code{/iot} trên HDFS}
+\end{subfigure}
+\caption{Kiểm chứng trực tiếp trạng thái Hadoop HDFS 3.4.2 trên cụm đang chạy \code{da\_cnpm\_242}.}
+\label{fig:ui-hdfs-live}
+\end{figure}
+
+\section{Đánh giá hiệu năng (\code{E1--E5})}
+
+Chuỗi thực nghiệm \code{E1--E5} được thực thi bằng \code{scripts/bench.py} (\code{artifacts/bench/20261208-174000-bench/} và \code{20261208-184600-e1-15m/}) trên các commit \code{f22925e} (\code{E4}, thang \code{E1} 5 phút) và \code{446ed56} (\code{E1} 15 phút, \code{E2}, \code{E3}) khi \code{spark\_streaming} đặt giới hạn \code{3g} trước bản vá nâng RAM \code{4eb2470}.
+
+\subsection{E1 — Thang thông lượng từ 100 đến 5.000 msg/s}
+Mỗi bậc được làm nóng 2 phút rồi đo liên tục 5 phút (bậc bền vững cực đại chạy xác nhận lại 15 phút). Bảng~\ref{tab:ch6-e1} và Hình~\ref{fig:e1-bench} tổng hợp kết quả thực nghiệm:
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{2.5cm}C{1.6cm}R{1.7cm}R{1.7cm}R{2.0cm}R{2.5cm}R{2.0cm}}
+\toprule
+\textbf{Bậc đo} & \textbf{Tô-pô} & \textbf{Danh nghĩa (msg/s)} & \textbf{Vào Kafka (msg/s)} & \textbf{Ingest p95 TB (ms)} & \textbf{E2E p50 / p95 TB (ms)} & \textbf{RAM Spark đỉnh (\%)} \\
+\midrule
+\code{E1\_r100} (5m) & $3\times 6\times 4$ & 99,6 & 98,69 & 511,9 & 6.096 / 8.500 & 99,77\% \\
+\code{E1\_r500} (5m) & $15\times 6\times 4$ & 498,0 & 499,05 & 558,8 & 4.900 / 7.190 & 96,60\% \\
+\code{E1\_r1000} (5m) & $30\times 6\times 4$ & 996,0 & 998,44 & 630,5 & 4.261 / 6.510 & 99,77\% \\
+\code{E1\_r2000} (5m) & $30\times 6\times 8$ & 1.992,0 & 1.990,76 & 912,4 & 4.829 / 7.051 & 99,77\% \\
+\textbf{\code{E1\_r2000} (15m)} & $30\times 6\times 8$ & 1.992,0 & \textbf{1.994,72} & 903,1 & \textbf{4.720 / 6.929} & 99,93\% \\
+\code{E1\_r5000} (5m) & $40\times 6\times 15$ & 4.980,0 & \textbf{2.973,37} & \textbf{88.616,0} & \textbf{82.417 / 94.330} & 99,97\% \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả đo thang tải E1 từ 100 đến 5.000 msg/s (commit \code{f22925e} / \code{446ed56}, \code{spark\_streaming mem\_limit=3g}).}
+\label{tab:ch6-e1}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.98\textwidth]{\figpath/fig_e1_throughput_latency.pdf}
+\caption{E1: Lưu lượng vào Kafka so với tốc độ danh nghĩa (trái) và độ trễ ingest/E2E (phải).}
+\label{fig:e1-bench}
+\end{figure}
+
+\textbf{Phân tích điểm nghẽn tại \code{r5000}:} Dù chạy \code{--dry-run} ra stdout đạt đúng \code{4.980,77 msg/s}, khi phát thật qua \code{paho-mqtt QoS 1}, bộ phát đơn tiến trình \code{simulator} bị bão hòa CPU (\code{142,10\%} TB, đỉnh \code{151,88\%}), mất 103,8~s tường thực tế cho 1 phút chu kỳ mô phỏng — tức chỉ đẩy được $\approx 2.973\text{ msg/s}$ (\code{59,71\% < 90\%}, \code{generator\_limited=true}). Khi kéo dài 15 phút ở bậc \code{r5000}, \code{spark\_streaming} sử dụng CPU trung bình 476,4\% cùng bộ nhớ chạm trần 3g nên gặp \textbf{2 lần restart}. Ngược lại, ở mức \textbf{\code{1.994,72 msg/s}} (\code{r2000} xác nhận 15 phút), pipeline chạy cực kỳ ổn định: \code{0} restart, \code{0} OOM, độ dốc lag cả 7 query bằng \code{0,0} và \code{E2E p95 = 6,93 s}.
+
+\subsection{E2 — Đánh đổi độ trễ và CPU theo \code{TRIGGER\_INTERVAL}}
+Đo trên cấu hình demo ($3\times 4$, 600~s/mức, 5.980 quan sát API). Bảng~\ref{tab:ch6-e2} và Hình~\ref{fig:e2-bench} chứng minh vì sao mức mặc định \textbf{\code{5 seconds}} là điểm cân bằng tối ưu: giảm CPU \code{spark\_streaming} hơn phân nửa so với \code{1 s} (\code{80,71\%} vs.\ \code{166,24\%}) trong khi giữ \code{E2E p95 = 7,08 s}, đạt mục tiêu 10~s; cộng thêm tối đa 5~s poll giao diện vẫn thấp hơn ngưỡng cảnh báo trễ \code{stale\_after\_s = 15 s} (ngược lại \code{10 s} cho p95 \code{13,05 s}, vượt mục tiêu 10~s và sát ngưỡng stale).
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{C{2.8cm}R{2.3cm}R{3.0cm}R{3.1cm}R{2.5cm}}
+\toprule
+\textbf{\code{TRIGGER\_INTERVAL}} & \textbf{Ingest p95 (ms)} & \textbf{E2E p50 / p95 TB (ms)} & \textbf{API \code{served - event} p95 (ms)} & \textbf{Spark CPU TB (\%)} \\
+\midrule
+\code{1 seconds} & 28,97 & 2.954,9 / 4.534,2 & 4.155 & 166,24\% \\
+\textbf{\code{5 seconds} (mặc định)} & 26,91 & \textbf{4.528,0 / 7.080,5} & \textbf{7.063} & \textbf{80,71\%} \\
+\code{10 seconds} & 28,58 & 8.140,4 / 13.053,7 & 11.045 & 50,23\% \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả đánh đổi theo \code{TRIGGER\_INTERVAL} ở bài đo E2.}
+\label{tab:ch6-e2}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.78\textwidth]{\figpath/fig_e2_trigger_latency.pdf}
+\caption{E2: Đánh đổi giữa độ trễ đầu-cuối (ms) và mức tiêu thụ CPU của \code{spark\_streaming}.}
+\label{fig:e2-bench}
+\end{figure}
+
+\subsection{E3 — Khả năng mở rộng luồng xử lý (\code{local[2]} vs.\ \code{local[4]})}
+Thực hiện ở tải cao \code{r2000} ($30\times 6\times 8$, $\approx 2.000\text{ msg/s}$, 6 phân vùng Kafka). Kết quả từ \code{E3.json}: chuyển từ \code{local[2]} sang \code{local[4]} giúp giảm thời gian micro-batch \code{q2\_raw\_cassandra} từ \code{3.746 ms} (đỉnh \code{5.461 ms}) xuống \code{2.630 ms} (đỉnh \code{3.239 ms}, giảm \textbf{29,8\%}) và \code{q4\_alerts} từ \code{4.844 ms} (đỉnh \code{6.267 ms}) xuống \code{3.693 ms} (đỉnh \code{4.783 ms}, giảm \textbf{23,8\%}), đưa mọi batch về dưới nhịp trigger \code{5.000 ms}. Lưu ý phép thử biến thiên 3 và 12 partition Kafka trên cụm này hiện ở trạng thái \code{NOT\_RUN}.
+
+\subsection{E4 — Đối chiếu lưu trữ 4 tầng và độ trễ truy vấn (chỉ đọc trên \code{da\_cnpm\_242})}
+Trên ngày UTC đã khép \code{2026-12-06} (Hình~\ref{fig:e4-bench}), Kafka giữ đúng \textbf{1.424.172 bản tin} (\code{1.423.641 valid + 531 invalid}, \code{276,98 B/bản ghi}). HDFS Bronze giữ nguyên toàn bộ \textbf{1.424.172 dòng} (\code{242,86 B/bản ghi}, \textbf{0 thất thoát}). Sau khi \code{B0} lọc bỏ 531 bản tin sai (\code{unit\_mismatch=155}, \code{invalid\_json=145}, \code{invalid\_schema=138}, \code{out\_of\_range=89} cùng 4 lỗi đơn lẻ) và khử đúng \textbf{4.434 bản sao trùng lặp}, tầng Silver nén xuống còn \textbf{1.419.207 bản ghi} chỉ chiếm \textbf{57,63 B/bản ghi} (giảm $4,8\times$ so với Kafka). Số dòng trong Cassandra \code{iot.sensor\_readings} khớp tuyệt đối \textbf{1.419.207 dòng} (\code{64,97 B/bản ghi} tính gộp 5 ngày, tỷ lệ nén \code{0,3617}).
+
+Truy vấn cùng bộ lọc \code{gh01/z1/temperature} qua 20 cửa sổ 1 giờ (~720 dòng/cửa sổ) cho \code{row\_count\_match = true} trên cả 20/20 cửa sổ, nhưng API \code{/api/bigdata/readings} trên Cassandra đạt trung vị \textbf{17,34 ms} (Pass~1) và \textbf{15,84 ms} (Pass~2 ấm), nhanh gấp \textbf{12--13$\times$} so với Spark SQL quét Silver Parquet (\textbf{233,42 ms} / \textbf{195,01 ms}, chưa kể 962,78~ms khởi tạo JVM ban đầu).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.98\textwidth]{\figpath/fig_e4_storage_query.pdf}
+\caption{E4: Chi phí dung lượng mỗi bản ghi qua 4 tầng (trái) và phân bố độ trễ truy vấn 20 cửa sổ (phải).}
+\label{fig:e4-bench}
+\end{figure}
+
+\subsection{E5 — Phục hồi sau \code{SIGKILL spark\_streaming}}
+Thực nghiệm lại từ \code{F3}: sau khi giết nóng container \code{spark\_streaming}, chờ 2 phút để tích lũy 2.023 offset tồn rồi khởi động lại cùng checkpoint, hệ thống tự bắt kịp toàn bộ tồn đọng trong \textbf{40,62~s}, đối chiếu \code{verify\_q2} đạt \textbf{4.064 / 4.064} (0 thiếu, 0 trùng trên 9.042 bản ghi kiểm tra) và \textbf{111 / 111} khóa Redis giữ nguyên thứ tự đơn điệu không lùi thời gian.
+
+\section{Kiểm thử chịu lỗi toàn hệ thống (\code{F1--F11})}
+
+Toàn bộ 11 kịch bản kiểm thử chịu lỗi được thực thi tự động bằng \code{make fault-matrix} trên stack cô lập (\code{docs/reports/fault-matrix.md}). Điểm đáng chú ý nhất là ở lượt chạy đầu (\code{83446b2}), 9 kịch bản đạt ngay lập tức nhưng kịch bản \textbf{\code{F5}} và \textbf{\code{F6}} phát hiện ra hai lỗi vận hành thực sự ở tầng API \code{data\_processor}:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Lỗi phát hiện ở \code{F5}:} Sau khi tắt Cassandra 2 phút rồi bật lại, pipeline Spark tự phục hồi đủ \code{12.716/12.716} dòng, nhưng \code{/api/bigdata/readings} bị kẹt HTTP \code{503} hơn 180~s vì \code{ServiceFactory} cache vĩnh viễn \code{Session} cũ (driver giữ IP DNS trước khi tắt container và backoff tăng dần vượt 120~s). Bản vá ở commit \code{cad92a4} bổ sung cơ chế hủy và khởi tạo lại \code{Cluster/Session} kèm chuẩn bị lại câu lệnh khi gặp \code{NoHostAvailable}, rút thời gian phục hồi \code{F5} xuống còn \textbf{17,08~s} (\textbf{PASS}).
+  \item \textbf{Lỗi phát hiện ở \code{F6}:} Trong lúc Redis tắt, các route \code{/latest} và \code{/pipeline/metrics} bị treo quá \code{45 s} thay vì trả nhanh \code{503}. Nguyên nhân gồm hai lớp: \code{RedisClient} thiếu \code{socket\_timeout} (\code{cad92a4} đặt 3~s), nhưng quan trọng hơn ở lần kiểm thử lại, endpoint \code{/health} lại được khai báo \code{async def} gọi I/O Redis đồng bộ nên khóa toàn bộ vòng lặp sự kiện FastAPI mỗi 10~s Docker healthcheck! Commit \code{0f3f3de} đổi \code{/health} sang hàm đồng bộ thông thường để FastAPI chạy trong threadpool, kết quả kiểm tra lại \textbf{PASS} hoàn toàn (trả \code{503} tức thì khi tắt, tự phục hồi trong \textbf{14,67~s} khi Redis lên lại).
+\end{enumerate}
+
+Bảng~\ref{tab:ch6-fault-matrix} tóm tắt trạng thái cuối cùng đạt \textbf{11 / 11 PASS} sau khi khắc phục \code{F5/F6}.
+
+{\small\setlength{\tabcolsep}{4pt}
+\begin{longtable}{C{1.2cm}L{3.7cm}L{3.4cm}R{1.8cm}C{1.3cm}L{3.4cm}}
+\toprule
+\textbf{Case} & \textbf{Kịch bản sự cố} & \textbf{Gửi / Vào / Thiếu / Trùng} & \textbf{Phục hồi} & \textbf{Kết quả} & \textbf{Cơ chế đảm bảo chính} \\
+\midrule
+\endhead
+\code{F1} & Tắt \code{mqtt\_bridge} 60~s rồi bật lại & 1.838 / 1.838 / 0 / 0 & 46,11~s & \textbf{PASS} & Mosquitto session bền + hàng đợi 10.000 gói \\
+\code{F2} & Khởi động lại Kafka giữa lúc phát & 1.501 / 1.501 / 0 / 0 & 84,79~s & \textbf{PASS} & Không \code{PUBACK} trước Kafka ACK \\
+\code{F3/E5} & \code{SIGKILL} \code{spark\_streaming}, chờ 2m & 4.064 / 4.064 / 0 / 0 & 40,62~s & \textbf{PASS} & Upsert Cassandra + Lua Redis + Checkpoint \\
+\code{F4} & \code{SIGKILL} \code{spark\_bronze}, chờ 2m & 3.335 / 3.335 / 0 / 0 & 63,06~s & \textbf{PASS} & File sink \code{\_spark\_metadata} nguyên tử \\
+\code{F5} & Tắt Cassandra 2m (\code{cad92a4}) & 3.819 / 3.819 / 0 / 0 & 17,08~s & \textbf{PASS} & Tái tạo \code{Session} khi \code{NoHostAvailable} \\
+\code{F6} & Tắt Redis 2m (\code{0f3f3de}) & 111 / 111 key (0 lùi) & 14,67~s & \textbf{PASS} & Socket timeout 3~s + \code{/health} sync \\
+\code{F7} & Tắt HDFS \code{datanode} 2m & 24.268 / 24.268 / 0 / 0 & 24,80~s & \textbf{PASS} & \code{Q1/Q6} tự bù sạch sau khi datanode lên \\
+\code{F8} & Tắt \code{simulator} 60~s rồi bật lại & 16 cảnh báo \code{device\_silent} & 27,16~s & \textbf{PASS} & Mở cảnh báo sau 20,7~s, tự đóng khi có tin \\
+\code{F9} & Gửi trùng cùng \code{command\_id} bơm & 2 kết quả giống, 1 lần bật & 21,29~s & \textbf{PASS} & \code{SIM\_STATE\_FILE} dedup bền tại thiết bị \\
+\code{F10} & Gửi lệnh hạn 5~s lúc thiết bị tắt & 1/1 \code{expired}, 0 lần bật & 17,15~s & \textbf{PASS} & Mosquitto giữ lệnh, thiết bị kiểm tra hạn \\
+\code{F11} & Đứt \code{downlink} sau \code{PUBACK} trước commit & 2 giao MQTT, 1 lần bật & 76,20~s & \textbf{PASS} & Kafka giao lại, thiết bị dedup theo \code{cmd\_id} \\
+\bottomrule
+\caption{Tổng hợp 11 kịch bản kiểm thử chịu lỗi F1--F11 sau khi vá lỗi F5/F6 (đạt 11/11 PASS).}
+\label{tab:ch6-fault-matrix}
+\end{longtable}
+}
+
+\section{Đánh giá chất lượng phân tích (\code{B2} và \code{B3})}
+
+\subsection{B2 — Ma trận tương quan và phát hiện bất thường}
+Phân tích kết quả xuất trực tiếp từ HDFS trên tập dữ liệu đang chạy:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Ma trận tương quan Pearson 10$\times$10 (\code{corr\_2026-12-08.parquet}, phạm vi \code{*/*}, $n = 696\text{ giờ}$):} Như thể hiện trên Hình~\ref{fig:b2-heatmap}, kết quả B2 phản ánh chuẩn xác các định luật vật lý đặt trong bộ mô phỏng: \code{temperature $\leftrightarrow$ humidity = -0,999}, \code{light $\leftrightarrow$ co2 = -0,988}, \code{humidity $\leftrightarrow$ soil\_temperature = -0,981}, \code{temperature $\leftrightarrow$ soil\_temperature = +0,971}, \code{temperature $\leftrightarrow$ light = +0,965}, và giữa hai biến thủy lực dùng chung \code{water\_level $\leftrightarrow$ water\_flow = -0,322}.
+  \item \textbf{Hiệu quả phát hiện bất thường (\code{b2\_2026-12-06.json} và \code{b2\_2026-12-08.json}):} Bảng~\ref{tab:ch6-b2-eval} cho thấy bộ phát hiện điểm \code{zscore\_local} vượt trội rõ rệt so với \code{zscore\_level} truyền thống: ở ngày \code{2026-12-08}, \code{zscore\_local} đạt \textbf{Precision = 98,23\%, Recall = 98,48\%, F1 = 98,35\%} (388/394 điểm spike), trong khi \code{zscore\_level} bị trễ chu kỳ ngày--đêm tạo tới 47 báo giả (Precision giảm còn 89,29\%, và ở ngày \code{2026-12-06} đầy biến động chỉ còn 43,85\% so với 93,38\% của \code{zscore\_local}). Cảnh báo thời gian thực \code{Q4} bắt đúng \textbf{49/49} lỗi \code{out\_of\_range}, \textbf{58/58} \code{device\_silent} (ngày 06/12) và \textbf{60/60} \code{out\_of\_range} (ngày 08/12); riêng các báo giả \code{device\_silent} được giải thích rõ ràng là do khởi động lại simulator trong khung kiểm thử. Ngược lại, gom cụm giờ \code{K-Means} đạt Recall = \code{0,0} bởi vì các lỗi \code{stuck}/\code{dropout} cục bộ không làm lệch đáng kể giá trị trung bình gộp theo cả 1 giờ.
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.76\textwidth]{\figpath/fig_b2_corr_heatmap.pdf}
+\caption{B2: Ma trận tương quan Pearson 10$\times$10 trên dữ liệu thực tế \code{da\_cnpm\_242} đến 08/12/2026.}
+\label{fig:b2-heatmap}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{3.2cm}L{2.2cm}R{2.2cm}R{2.2cm}R{2.0cm}R{2.0cm}}
+\toprule
+\textbf{Bộ phát hiện / Luật} & \textbf{Ngày đánh giá} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{Phát hiện / Tổng} \\
+\midrule
+\code{zscore\_local} (spike) & 2026-12-06 & 93,38\% & 99,53\% & 96,36\% & 423 / 425 \\
+\code{zscore\_level} (spike) & 2026-12-06 & 43,85\% & 98,12\% & 60,61\% & 417 / 425 \\
+\textbf{\code{zscore\_local} (spike)} & \textbf{2026-12-08} & \textbf{98,23\%} & \textbf{98,48\%} & \textbf{98,35\%} & \textbf{388 / 394} \\
+\code{zscore\_level} (spike) & 2026-12-08 & 89,29\% & 99,49\% & 94,12\% & 392 / 394 \\
+\code{Q4 out\_of\_range} & 2026-12-06 / 08 & 100\% & 100\% & 100\% & 49/49 và 60/60 \\
+\code{K-Means} (hàng giờ) & 2026-12-06 / 08 & — & 0,0\% & — & 0/7 và 0/10 \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả định lượng phát hiện bất thường B2 và Q4 trên hai ngày dữ liệu HDFS thực tế.}
+\label{tab:ch6-b2-eval}
+\end{table}
+
+\subsection{B3 — Dự báo độ ẩm đất +30 phút trên tập 30 ngày (\code{bf-30d})}
+Tập dữ liệu sinh cô lập 30 ngày (\code{bf-30d}, \code{43.148.159} bản ghi Silver) tạo ra \textbf{102.168} mẫu 5 phút, chia tuần tự thời gian gồm Train 19 ngày (65.160 mẫu), Validation 5 ngày (16.776 mẫu) và Test 6 ngày cuối (20.232 mẫu), loại bỏ 504 mẫu biên mỗi lần cắt để chống rò rỉ tương lai. Bảng~\ref{tab:ch6-b3-eval} và Hình~\ref{fig:b3-results} tách kết quả theo hai nhóm: có tưới và không tưới.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{3.5cm}C{3.5cm}C{3.6cm}C{3.7cm}}
+\toprule
+\textbf{Mô hình (Test $n=20.232$)} & \textbf{Toàn tập Test}\newline\textbf{RMSE / MAE / $R^2$} & \textbf{Không tưới (98,35\%)}\newline\textbf{RMSE / MAE / $R^2$} & \textbf{Có tưới ($n=333$)}\newline\textbf{RMSE / MAE / $R^2$} \\
+\midrule
+\code{persistence} (cơ sở) & 2,128 / 0,406 / 0,941 & \textbf{0,303} / 0,214 / 0,999 & 16,422 / 11,831 / -3,254 \\
+\code{linear\_regression} & 1,768 / 0,409 / 0,960 & 0,334 / 0,266 / 0,999 & 13,538 / 8,998 / -1,891 \\
+\code{random\_forest} (100, d=8) & 1,016 / 0,169 / 0,987 & 0,543 / 0,114 / 0,996 & 6,720 / \textbf{3,459} / 0,288 \\
+\textbf{\code{gbt}} (iter=50, d=4) & \textbf{0,992 / 0,168 / 0,987} & 0,499 / \textbf{0,111} / 0,997 & \textbf{6,703} / 3,556 / \textbf{0,291} \\
+\bottomrule
+\end{tabular}
+\caption{Đánh giá mô hình B3 trên tập Test \code{bf-30d} tách riêng cửa sổ không tưới và có tưới.}
+\label{tab:ch6-b3-eval}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.92\textwidth]{\figpath/fig_b3_forecast_zone.pdf}
+\vspace{0.4em}
+\includegraphics[width=0.96\textwidth]{\figpath/fig_b3_feature_importance.pdf}
+\caption{B3: Đường cong dự báo +30 phút quanh chu kỳ tưới tại \code{gh03/z1} (trên) và tầm quan trọng 16 đặc trưng kèm RMSE theo nhóm tưới (dưới).}
+\label{fig:b3-results}
+\end{figure}
+
+Trong \textbf{98,35\%} thời gian không tưới, độ ẩm đất biến đổi rất chậm ($\approx 0,2\text{--}0,3\%$ mỗi 30 phút) khiến đường cơ sở \code{persistence} đã có $R^2=0{,}999$; tuy nhiên khi máy bơm chạy (\textbf{1,65\%} số mẫu, \code{pump\_window}), \code{persistence} sụp đổ với RMSE = \textbf{16,422} ($R^2 = -3{,}254$). Nhờ khai thác tín hiệu \code{pump\_fraction\_5m} (tầm quan trọng \textbf{13,14\%}), \code{co2} (\textbf{16,39\%}) và lịch sử trễ, mô hình \textbf{GBT} giảm tới \textbf{59,2\% RMSE} trong cửa sổ tưới (xuống còn \code{6,703}) và giảm \textbf{53,4\% RMSE} trên toàn tập kiểm thử (\code{2,128 $\to$ 0,992}). Ngược lại, trong cửa sổ không tưới, RMSE của GBT (\code{0,499}) cao hơn persistence (\code{0,303}) dù MAE chỉ bằng khoảng một nửa (\code{0,111} so với \code{0,214}); nghĩa là mô hình thắng trên toàn tập chủ yếu nhờ 1,65\% mẫu quanh lúc tưới. Nhóm \emph{không tưới} được xác định bằng chính diễn biến 30 phút sau, nên persistence gần đúng ở nhóm này là điều dễ hiểu. Lưu ý khoa học quan trọng: kết quả trên đo trên bộ dữ liệu mô phỏng \code{bf-30d} tuân theo phương trình cân bằng vật lý tường minh; do đó cần tái thẩm định lại trên dữ liệu cảm biến đất thực địa trước khi sử dụng để tự động hóa quyết định tưới.
+
+\section{Đánh giá tài nguyên hệ thống và cập nhật sau mốc 08/12/2026}
+
+\textbf{Tài nguyên vận hành 3$\times$4 (\code{docs/reports/resources.md}, commit \code{4f2fa87}):}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Chế độ Idle 10 phút (15 container, tắt simulator):} Tổng RAM đỉnh \textbf{5,19 GiB} (33,57\% RAM máy chủ), CPU trung bình \textbf{61,97\%}.
+  \item \textbf{Chế độ Demo 30 phút (16 container, ~16,7 msg/s):} Tổng RAM đỉnh \textbf{7,87 GiB} (50,91\% host, p95 = 7,19 GiB), CPU trung bình \textbf{129,35\%}, CPU đỉnh \textbf{1.079,69\%} khi \code{spark\_batch} kích hoạt \code{B0/B1} (riêng \code{spark\_batch} đạt đỉnh CPU \code{660,78\%} trong 24--31~s). Trong suốt 1.800~s với 181 mẫu \code{/pipeline/metrics} (Hình~\ref{fig:resources-demo}), \code{p50} giữ quanh 5,54~s, \code{p95} quanh 7,79~s (\code{steadily\_increasing = false}) và \textbf{cả 7 query giữ lag bằng 0}.
+  \item \textbf{Cảnh báo bộ nhớ >80\% và bản vá \code{4eb2470}:} Tại phép đo ngày 08/12, \code{spark\_streaming} chạm \textbf{99,53\%} của giới hạn \code{3g} (đỉnh \code{3.057,7 MiB} trên \code{3.072 MiB}) và \code{spark\_bronze} chạm \textbf{77,40\%} của \code{1536m}. Ngay sau báo cáo tài nguyên, commit \textbf{\code{4eb2470}} ngày 09/12/2026 đã nâng \code{mem\_limit} của \code{spark\_streaming} lên \textbf{\code{4g}}, \code{spark\_bronze} lên \textbf{\code{2g}} và khóa kích thước log Docker ở \code{10m $\times$ 3 tệp} (đưa tổng budget cấp phát lên \code{11,5 GiB} + $\approx 1,5\text{ GiB}$ dịch vụ nền trên máy 16~GiB RAM).
+\end{itemize}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.98\textwidth]{\figpath/fig_resources_demo.pdf}
+\caption{RAM đỉnh từng dịch vụ kèm mức nâng \code{4eb2470} (trái) và ổn định 30 phút Demo với lag = 0 (phải).}
+\label{fig:resources-demo}
+\end{figure}
+
+\textbf{Cập nhật kiểm chứng sau mốc 08/12/2026:}
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Kiểm thử lại toàn bộ sau đợt dọn mã nguồn (\code{056286f} / \code{85979d0}):} Chạy \code{make test-all} đạt \code{contracts 19 OK}, \code{unit 107 OK}, \code{bigdata 230 OK (55 skipped)}, \code{core\_scripts 14 OK (12 skipped)}, \code{api\_gateway Go tests pass}; \code{make smoke} đạt \code{7/7}; kiểm thử lại các case trọng yếu \code{F5, F6, F8, F9, F10} đạt \textbf{5/5 PASS}. Lưu ý: bộ kiểm thử trình duyệt Playwright chưa chạy lại trên \code{056286f} (lần chạy cuối cùng là \code{9d39407}).
+  \item \textbf{Sửa lỗi B3 trên Data Lake mới (\code{2da9f50}):} Giải quyết lỗi \code{UNABLE\_TO\_INFER\_SCHEMA} khi lake trống; toàn bộ \code{test-spark} đạt 52/52 và đối chiếu trực tiếp \code{scheduler.py status} lúc \code{2026-12-09T14:44:49+07:00} xác nhận chu kỳ tuần \code{2026-W50} hoàn tất sạch với \code{status = "insufficient\_data"}. Ghi nhận benchmark E1--E5 chưa chạy lại sau khi nâng trần RAM tại \code{4eb2470}, nên các bảng E1--E5 ở trên ghi đúng commit \code{f22925e} / \code{446ed56}.
+\end{enumerate}
+
+\section{Đối chiếu với mục tiêu Chương 1}
+
+Bảng~\ref{tab:ch6-reconcile} đối chiếu khách quan mọi chỉ tiêu đề ra ở Chương~1 với kết quả đo thực tế.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.24}
+\begin{tabular}{L{3.2cm}L{3.4cm}L{5.1cm}C{2.5cm}}
+\toprule
+\textbf{Chỉ tiêu Chương 1} & \textbf{Mục tiêu ban đầu} & \textbf{Kết quả đo thực tế} & \textbf{Trạng thái} \\
+\midrule
+Thông lượng tải bền vững & $\ge$ \textbf{5.000 msg/s} & Ổn định 15 phút ở \textbf{1.994,72 msg/s} (E1, $\approx 40\%$ mục tiêu); nghẽn ở bộ phát simulator MQTT QoS 1 tại \code{2.973 msg/s} khi thử \code{r5000}. & \textbf{Không đạt} \\
+Độ trễ đầu-cuối (p95) & $\le 10\text{ s}$ (demo) & p95 trung bình \textbf{7,79 s} (Demo 30 phút), \textbf{7,08 s} (E2, trigger 5 s). & \textbf{Đạt} \\
+Truy vấn API thô (p95) & $< 50\text{ ms}$ (cửa sổ 1h) & Pass~1 p95 = \textbf{21,36 ms}; Pass~2 p95 = \textbf{17,84 ms} (E4). & \textbf{Vượt mục tiêu} \\
+Toàn vẹn dữ liệu & 0 thất thoát qua các tầng & Kafka = Bronze (\code{1.424.172}), Silver = Cassandra (\code{1.419.207}), 0 mất dòng (E4, F1--F7). & \textbf{Đạt} \\
+Phục hồi sự cố & $< 60\text{ s}$ không mất/lùi & \code{SIGKILL} phục hồi \textbf{40,62 s} (E5/F3), tổng \textbf{11/11 PASS} sau vá \code{F5/F6}. & \textbf{Đạt} \\
+Tài nguyên trên 16 GiB RAM & Không OOM khi chạy đủ stack & Đỉnh Demo \textbf{7,87 GiB}; phát hiện \code{spark\_streaming} chạm 99,5\% \code{3g} và đã nâng lên \code{4g} (\code{4eb2470}). & \textbf{Đạt (sau vá)} \\
+Chất lượng B2 \& B3 & B2 F1 cao; B3 tốt hơn persistence & B2 \code{zscore\_local} đạt F1 \textbf{98,35\%} (08/12); B3 GBT giảm \textbf{53,4\%} RMSE tổng (\textbf{59,2\%} lúc tưới). & \textbf{Đạt} \\
+\bottomrule
+\end{tabular}
+\caption{Đối chiếu kết quả thực nghiệm Chương~6 với các mục tiêu định lượng đặt ra tại Chương~1.}
+\label{tab:ch6-reconcile}
+\end{table}

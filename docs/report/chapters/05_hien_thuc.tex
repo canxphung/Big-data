@@ -1,0 +1,343 @@
+\chapter{Hiện thực các thành phần}
+
+Chương này trình bày chi tiết cài đặt của 9 phân hệ cấu thành hệ thống, kèm tham số vận hành thực tế, trích đoạn mã nguồn tiêu biểu và bằng chứng chạy thật.
+
+\section{Bộ mô phỏng vật lý và chèn lỗi có kiểm soát (\code{greenhouse\_sim})}
+
+\textbf{Chức năng:} Tạo luồng dữ liệu cảm biến tuân theo quy luật vật lý vi khí hậu (Phương trình~\ref{eq:sim-light-temp}--\ref{eq:sim-soil-moisture}), điều khiển máy bơm cục bộ (ngưỡng trễ $<30\%$ bật, $>60\%$ tắt ở các zone không chịu quyền quản lý của \code{core}), hỗ trợ chèn 8 dạng lỗi ngẫu nhiên hoặc qua lệnh MQTT \code{sim/fault/inject} và phát nhãn chuẩn \code{ground\_truth.v1}.
+
+\textbf{Cách làm chính:} Các tác vụ mô phỏng vật lý (\code{model.py}), áp lỗi (\code{faults.py}) và vòng lặp thời gian thực (\code{runner.py}) được tách khỏi phần I/O MQTT để chạy kiểm thử đơn vị thuần Python. Khi nhận lệnh bơm từ \code{mqtt\_bridge downlink}, thiết bị lưu bền danh sách \code{command\_id} đã thực thi vào tệp trạng thái trên volume \code{simulator\_data} (\code{CommandStateStore}) trước khi gửi kết quả và trả \code{PUBACK}, đảm bảo thực thi đúng một lần ngay cả khi bị gửi lại.
+
+\begin{codebox}{Trích \code{bigdata/simulator/greenhouse\_sim/model.py} (dòng 163--183): cân bằng nhiệt và độ ẩm đất}
+\begin{CodeBlock}
+zone.light = LIGHT_MAX_LUX * sun * gh.cloud * zone.light_factor
+ratio = zone.light / LIGHT_MAX_LUX
+t_target = T_NIGHT + (T_DAY - T_NIGHT) * ratio + zone.temperature_offset
+zone.temperature = _approach(zone.temperature, t_target, dt, TAU_TEMPERATURE_S)
+...
+evapotranspiration = (
+    K_ET_PER_HOUR * max(0.0, 1 + 0.04 * (zone.temperature - 25)) * ratio * dt / 3600
+)
+irrigation = R_PUMP_PER_MIN * dt / 60 if watering else 0.0
+zone.soil_moisture = _clamp(zone.soil_moisture - evapotranspiration + irrigation, 0, 100)
+\end{CodeBlock}
+\end{codebox}
+
+\section{Cầu nối MQTT--Kafka hai chiều (\code{mqtt\_bridge})}
+
+\textbf{Chức năng:} Tiếp nhận toàn bộ bản tin cảm biến (\code{greenhouse/+/+/sensor/+}), trạng thái/kết quả bơm và nhãn lỗi từ \code{mosquitto} để đẩy sang Kafka (\emph{Uplink}); đồng thời lắng nghe topic \code{iot.actuator.commands} để phát lệnh xuống đúng thiết bị MQTT (\emph{Downlink}).
+
+\textbf{Cách làm chính:} Sử dụng \code{paho-mqtt} kết hợp \code{confluent-kafka}. Mỗi gói QoS~1 đến uplink được gắn \code{InflightTracker}; hàm \code{produce()} đẩy gói \code{raw\_envelope.v1} với \code{acks=all}, \code{enable.idempotence=true}, nén \code{zstd}, và chỉ phát lệnh \code{PUBACK} ngược về Mosquitto trong hàm \code{pump()} sau khi callback \code{\_on\_delivery} xác nhận broker Kafka đã ghi xong. Ở chiều ngược lại (\code{downlink.py}), bridge tắt \code{auto.commit} và chỉ gọi \code{consumer.commit(..., asynchronous=False)} sau khi broker Mosquitto trả \code{PUBACK} (\code{info.is\_published()}), tự động thử lại sau \code{15,0 s} nếu chưa nhận xác nhận.
+
+\begin{codebox}{Trích \code{bigdata/ingestion/mqtt\_bridge/uplink.py} (dòng 90--103, 140--144): xác nhận hai pha}
+\begin{CodeBlock}
+envelope = build_envelope(
+    topic, payload, qos=qos, retain=retain, dup=dup, ingest_time=self._clock(),
+    ingest_channel=self.config.ingest_channel, bridge_id=self.config.client_id,
+    greenhouse_scope_key=self.config.greenhouse_scope_key,
+    max_payload_bytes=self.config.max_payload_bytes,
+)
+entry = self.tracker.track(mid, qos)
+callback = partial(self._on_delivery, entry, self._monotonic(), kafka_topic)
+self.producer.produce(kafka_topic, key=envelope.key, value=envelope.value, on_delivery=callback)
+...
+def pump(self, timeout: float) -> Tuple[int, int]:
+    self.producer.poll(timeout)
+    acked, stale = self.tracker.release(self._send_ack)
+\end{CodeBlock}
+\end{codebox}
+
+\section{Xử lý luồng thời gian thực Spark (\code{Q1--Q6} và \code{pipeline\_metrics})}
+
+\textbf{Chức năng:} Hai ứng dụng Spark 3.5.7 vận hành tổng cộng \textbf{7 streaming queries liên tục} tương ứng 6 vai trò chức năng \code{Q1--Q6} (nhánh \code{Q6 archive} tách thành 2 query ghi độc lập \code{q6\_ground\_truth} và \code{q6\_irrigation\_events} trên \code{spark\_bronze}, còn \code{Q2--Q5} chạy trên \code{spark\_streaming}). Tóm tắt cấu hình vận hành thực tế và chức năng 7 query được trình bày trong Bảng~\ref{tab:ch5-spark-params} và Bảng~\ref{tab:ch5-queries}.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{4.8cm}L{4.0cm}L{5.9cm}}
+\toprule
+\textbf{Tham số} & \textbf{Giá trị thực chạy (Code / Compose)} & \textbf{Ghi chú đối chiếu thiết kế} \\
+\midrule
+\code{spark\_streaming} master / mem & \code{local[4]} / driver \code{1536m} (\code{mem\_limit: 4g}) & Nâng từ \code{3g} ở commit \code{4eb2470}; benchmark E1--E3 chạy với \code{local[4]} ổn định nhất. \\
+\code{spark\_bronze} master / mem & \code{local[2]} / driver \code{1g} (\code{mem\_limit: 2g}) & Tách khỏi \code{spark\_streaming} (\code{ADR-0006}), nâng từ \code{1536m}. \\
+\code{SPARK\_SHUFFLE\_PARTITIONS} & \code{4} (\code{stream\_processor.py}) & Bản thiết kế đề xuất \code{12}, mã nguồn đặt mặc định \code{4} tối ưu cho tải 3$\times$4 trên \code{local[4]}. \\
+State Store Provider & Mặc định JVM (\code{HDFSBackedStateStore}) & Bản thiết kế gợi ý \code{RocksDB}; với $\approx 4.400$ dòng state Q3/Q4, heap mặc định đủ nhẹ chưa cần RocksDB. \\
+\code{TRIGGER\_INTERVAL} (\code{Q2--Q5}) & \code{5 seconds} & Cân bằng độ trễ E2E p95 $\approx 7\text{ s}$ và CPU ($\approx 80,7\%$). \\
+\code{Q1\_TRIGGER\_INTERVAL} / \code{Q6} & \code{60 seconds} / \code{5 minutes} & Giảm số tệp nhỏ Parquet (\emph{small files}) trên HDFS. \\
+\code{Q2\_MAX\_OFFSETS\_PER\_TRIGGER} & \code{50.000} (\code{Q1: 200.000}) & Chặn tràn heap khi bắt đầu bù backlog (\code{failOnDataLoss=true}). \\
+\code{Q3\_WATERMARK} & \code{2 minutes} & Cửa sổ 1 phút chờ dữ liệu trễ tối đa 2 phút trước khi chốt. \\
+Cơ chế đo \code{pipeline\_metrics} & Vòng lặp driver 10~s đọc \code{recentProgress} & Thay \code{StreamingQueryListener} (\code{ADR-0005}) giúp giảm giao tiếp Py4J và dễ kiểm thử. \\
+\bottomrule
+\end{tabular}
+\caption{Tham số vận hành Spark Structured Streaming thực tế trong mã nguồn và Compose.}
+\label{tab:ch5-spark-params}
+\end{table}
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{3.2cm}L{2.7cm}L{3.2cm}L{1.8cm}L{4.2cm}}
+\toprule
+\textbf{Query} & \textbf{Ứng dụng} & \textbf{Nguồn $\to$ Đích} & \textbf{Offset khởi đầu} & \textbf{Cơ chế cốt lõi} \\
+\midrule
+\code{q1\_bronze} & \code{spark\_bronze} & \code{iot.sensor.raw} $\to$ HDFS Bronze & \code{earliest} & Ghi nguyên byte + \code{error\_reason}, phân vùng \code{(date, sensor\_type)} \\
+\code{q2\_raw\_cassandra} & \code{spark\_streaming} & \code{iot.sensor.raw} $\to$ \code{iot.sensor\_readings} & \code{earliest} & Lọc \code{valid}, upsert theo \code{(..., event\_time, message\_id)} \\
+\code{q3\_agg\_1m} & \code{spark\_streaming} & \code{iot.sensor.raw} $\to$ \code{iot.sensor\_agg\_1m} & \code{earliest} & Watermark 2m + \code{dropDuplicates\allowbreak WithinWatermark} + \code{append} \\
+\code{q4\_alerts} & \code{spark\_streaming} & \code{raw + actuator.state} $\to$ \code{iot.alerts} (Kafka \& Cass.) & \code{latest} / \code{earliest} & \code{applyInPandasWithState} theo \code{device\_id} (6 luật) \\
+\code{q5\_serving} & \code{spark\_streaming} & \code{iot.sensor.raw} $\to$ Redis 7 & \code{latest} & Chọn \code{max\_by} mỗi luồng + chạy script Lua đơn điệu \\
+\code{q6\_ground\_truth} & \code{spark\_bronze} & \code{iot.sim.ground\_truth} $\to$ \code{bronze/ground\_truth} & \code{earliest} & Lưu nguyên mẫu lỗi (\code{failOnDataLoss=true}) \\
+\code{q6\_irrigation\_events} & \code{spark\_bronze} & 3 topic \code{actuator.*} $\to$ \code{bronze/irrigation\_events} & \code{earliest} & Lưu sự kiện tưới (\code{failOnDataLoss=false} do topic compact) \\
+\bottomrule
+\end{tabular}
+\caption{Bảng phân rã 6 vai trò chức năng thành 7 query Spark Structured Streaming.}
+\label{tab:ch5-queries}
+\end{table}
+
+\begin{codebox}{Trích \code{bigdata/spark/common/transforms.py} (dòng 375--384): Query Q3 khử trùng và cửa sổ 1 phút}
+\begin{CodeBlock}
+valid = readings.filter(F.col("quality") == "valid")
+if valid.isStreaming:
+    valid = valid.withWatermark("event_ts", watermark).dropDuplicatesWithinWatermark(["message_id"])
+else:
+    valid = valid.dropDuplicates(["message_id"])
+return (valid.groupBy(F.window("event_ts", "1 minute").alias("w"), F.col("greenhouse_id"),
+                      F.coalesce(F.col("zone_id"), F.lit(greenhouse_scope_key)).alias("zone_id"),
+                      F.col("sensor_type"))
+        .agg(F.avg("value").alias("avg_value"), F.min("value").alias("min_value"),
+             F.max("value").alias("max_value"), F.stddev_samp("value").alias("stddev_value"),
+             F.count(F.lit(1)).alias("count")))
+\end{CodeBlock}
+\end{codebox}
+
+Hình~\ref{fig:ui-spark-live} minh họa cả hai giao diện Apache Spark UI (\code{:4040} và \code{:4041}) ghi nhận thực tế toàn bộ 7 query ở trạng thái \code{RUNNING} với độ trễ xử lý ổn định.
+
+\begin{figure}[ht]
+\centering
+\begin{subfigure}[b]{0.49\textwidth}
+  \includegraphics[width=\textwidth]{\figpath/ui_spark_streaming.png}
+  \caption{\code{spark\_streaming} (:4040): Q2, Q3, Q4, Q5}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.49\textwidth}
+  \includegraphics[width=\textwidth]{\figpath/ui_spark_bronze.png}
+  \caption{\code{spark\_bronze} (:4041): Q1, Q6a, Q6b}
+\end{subfigure}
+\caption{Giao diện Spark Structured Streaming ghi nhận trực tiếp trên stack \code{da\_cnpm\_242}.}
+\label{fig:ui-spark-live}
+\end{figure}
+
+\section{Bộ máy cảnh báo theo trạng thái (\code{Q4 — alert\_rules.py})}
+
+\textbf{Chức năng:} Đánh giá 6 luật cảnh báo trên từng thực thể \code{device\_id}, chỉ phát sự kiện ra Kafka \code{iot.alerts} và Cassandra \code{iot.alerts} khi một đợt cảnh báo (\emph{episode}) thực sự chuyển trạng thái: \code{opened}, \code{changed} (giữ nguyên \code{alert\_id} bằng SHA-256 của \code{device\_id|rule|started\_ms}) hoặc \code{resolved}.
+
+\textbf{Cách làm chính:} Bảng~\ref{tab:ch5-alert-rules} tổng hợp điều kiện kích hoạt của 6 luật trong \code{alert\_rules.py}. Để tránh lỗi đóng nháy (\emph{flapping}) quanh biên ngưỡng, luật \code{threshold} yêu cầu đủ \code{FLAP\_COUNT = 3} mẫu liên tiếp; hai luật thủy lực đánh giá trễ \code{PUMP\_EVAL\_DELAY\_S = 10 s} vì bản tin trạng thái bơm đi qua topic khác. Riêng \code{device\_silent} được Spark kích hoạt qua \code{state.setTimeoutDuration(stale\_after\_s * 1000)} theo thời gian xử lý.
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{2.8cm}L{7.8cm}C{3.4cm}}
+\toprule
+\textbf{Luật} & \textbf{Điều kiện mở / đổi mức / đóng} & \textbf{Mức độ (\emph{Severity})} \\
+\midrule
+\code{threshold} & Giá trị vượt khoảng \code{normal}/\code{critical} theo catalog liên tiếp $\ge 3$ bản ghi. & \code{warning} / \code{critical} \\
+\code{out\_of\_range} & Bản ghi lỗi \code{value} nằm ngoài \code{[valid\_min, valid\_max]}; đóng khi có bản ghi hợp lệ. & \code{warning} \\
+\code{stuck\_sensor} & $\ge 10$ bản ghi trong cửa sổ 10 phút có cùng một giá trị, nằm strictly trong \code{(valid\_min, valid\_max)}. & \code{warning} \\
+\code{device\_silent} & Không nhận được bản ghi nào trong \code{stale\_after\_s} (timeout theo processing time). & \code{warning} \\
+\code{pump\_no\_flow} & Bơm \code{ON} $\ge 30\text{ s}$, $\ge 5$ mẫu trong 60~s nhưng trung bình \code{water\_flow < 0,5 L/min}. & \code{critical} \\
+\code{leak} & Bơm \code{OFF} $\ge 30\text{ s}$, $\ge 5$ mẫu trong 60~s nhưng trung bình \code{water\_flow > 0,5 L/min}. & \code{warning} \\
+\bottomrule
+\end{tabular}
+\caption{Tổng hợp 6 luật cảnh báo theo trạng thái trong \code{alert\_rules.py}.}
+\label{tab:ch5-alert-rules}
+\end{table}
+
+\begin{codebox}{Trích \code{bigdata/spark/streaming/alert\_rules.py} (dòng 90--110): chuyển trạng thái episode}
+\begin{CodeBlock}
+def _set(self, out: List[Dict], rule: str, severity: Optional[str], at_ms: int, value=None, threshold=None,
+         start_ms: Optional[int] = None) -> None:
+    """Đưa rule về `severity` (None = không có cảnh báo); phát opened/changed/resolved khi đổi."""
+    current = self.s["episodes"].get(rule)
+    if severity is None:
+        if current:
+            out.append(self._event("resolved", rule, current, at_ms))
+            del self.s["episodes"][rule]
+        return
+    if current and current["severity"] == severity:
+        return
+    if current:  # đổi mức trong cùng episode: giữ alert_id
+        current.update(severity=severity, value=value, threshold=threshold,
+                       message=self._message(rule, severity, value, threshold))
+        out.append(self._event("changed", rule, current, at_ms))
+        return
+    start = start_ms if start_ms is not None else at_ms
+    episode = {"id": alert_id(self.device_id, rule, start), "start": start, "severity": severity,
+               "value": value, "threshold": threshold, "message": self._message(rule, severity, value, threshold)}
+    self.s["episodes"][rule] = episode
+    out.append(self._event("opened", rule, episode, at_ms))
+\end{CodeBlock}
+\end{codebox}
+
+Hình~\ref{fig:ui-alerts} minh họa trang quản lý cảnh báo thời gian thực trên giao diện web, đón nhận trực tiếp các sự kiện trạng thái từ Query~\code{Q4}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.84\textwidth]{\figpath/ui_web_alerts.png}
+\caption{Giao diện Cảnh báo hệ thống ghi nhận các cảnh báo đang mở từ Spark \code{Q4}.}
+\label{fig:ui-alerts}
+\end{figure}
+
+\section{Làm sạch tầng Silver (\code{B0}) và Thống kê ngày (\code{B1})}
+
+\textbf{Chức năng:} \code{B0} (\code{compact\_and\_clean.py}) đọc tầng Bronze của 2 ngày gần nhất (\code{B0\_LOOKBACK\_DAYS = 2}), giữ bản ghi \code{quality=valid}, loại bỏ trùng lặp toàn cục theo \code{(date, message\_id)} kể cả các bản tin trễ quá watermark 2 phút, ghi lại Parquet nén Snappy đã sắp xếp sang \code{/iot/silver/sensor\_readings} và cập nhật \code{\_manifest.json}. Tiếp đó, \code{B1} (\code{daily\_stats.py}) đọc từ Silver và ghi \code{min, avg, max, p95\_value (percentile\_approx), stddev, count, expected\_count, pct\_in\_range, completeness, is\_partial} vào bảng Cassandra \code{iot.sensor\_daily\_stats}.
+
+\begin{codebox}{Trích \code{bigdata/spark/batch/compact\_and\_clean.py} (dòng 90--95, 108--114): khử trùng và ghi đè phân vùng động}
+\begin{CodeBlock}
+valid = bronze.filter(F.col("quality") == "valid")
+order = F.struct("kafka_timestamp", "kafka_partition", "kafka_offset")
+kept = F.min_by(F.struct(*_KEPT), order)
+grouped = (valid.groupBy("date", "message_id")
+           .agg(kept.alias("r"), F.count(F.lit(1)).cast("int").alias("copies"),
+                F.countDistinct(F.struct("device_id", "event_time", "value")).alias("variants")))
+...
+(silver.select(*SILVER_COLUMNS)
+ .repartition(*SILVER_PARTITIONS)
+ .sortWithinPartitions("zone_id", "sensor_type", "event_time")
+ .write.mode("overwrite")
+ .option("partitionOverwriteMode", "dynamic")
+ .partitionBy(*SILVER_PARTITIONS)
+ .parquet(path))
+\end{CodeBlock}
+\end{codebox}
+
+\section{Phân tích tương quan và phát hiện bất thường (\code{B2})}
+
+\textbf{Chức năng:} Tác vụ \code{correlation\_anomaly.py} thực hiện ba việc hàng ngày từ nguồn Silver: (i) gộp dữ liệu theo giờ (\code{gold/hourly\_features}) trên cửa sổ trượt 7 ngày; (ii) xoay bảng rộng 10 cột tính ma trận tương quan Pearson 10$\times$10 theo từng khu vực và toàn cục \code{*/*} (\code{gold/correlation}); (iii) phát hiện bất thường điểm bằng \code{zscore\_local} (so lệch hai phía với hai điểm kề \code{d1, d2} chia cho độ lệch chuẩn hiệu sai trượt 1 giờ nhằm bất biến với biến thiên ngày--đêm) đối chứng với \code{zscore\_level} và gom cụm đa biến \code{K-Means} trên vector giờ, rồi chấm điểm Precision/Recall dựa theo nhãn chuẩn \code{bronze/ground\_truth}.
+
+\begin{codebox}{Trích \code{bigdata/spark/batch/correlation\_anomaly.py} (dòng 354--370): chuẩn hóa cục bộ \code{zscore\_local}}
+\begin{CodeBlock}
+w = Window.partitionBy("device_id").orderBy("ts_ms")
+x = (x.withColumn("prev", F.lag("value").over(w)).withColumn("prev_gap", F.col("ts_ms") - F.lag("ts_ms").over(w))
+      .withColumn("next", F.lead("value").over(w)).withColumn("next_gap", F.lead("ts_ms").over(w) - F.col("ts_ms")))
+x = (x.withColumn("d1", F.when(F.col("prev_gap") <= F.col("max_gap_ms"), F.col("value") - F.col("prev")))
+      .withColumn("d2", F.when(F.col("next_gap") <= F.col("max_gap_ms"), F.col("value") - F.col("next"))))
+same_side = (F.signum("d1") == F.signum("d2")) & (F.col("d1") != 0)
+iso = F.when(F.col("d1").isNotNull() & F.col("d2").isNotNull(),
+             F.when(same_side, F.least(F.abs("d1"), F.abs("d2"))).otherwise(F.lit(0.0)))
+local_scale = F.greatest(F.coalesce(F.col("diff_std"), F.lit(0.0)), F.col("floor"))
+x = x.withColumn("z_local", F.when((F.col("diff_n") >= cfg.min_trailing) & iso.isNotNull(), iso / local_scale))
+\end{CodeBlock}
+\end{codebox}
+
+\section{Dự báo độ ẩm đất sau 30 phút bằng Spark MLlib (\code{B3})}
+
+\textbf{Chức năng:} Tác vụ \code{train\_soil\_moisture.py} tổng hợp lưới đặc trưng 5 phút (\code{gold/features\_5m}) gồm 16 biến đầu vào: 7 chỉ số môi trường hiện thời (\code{soil\_moisture, temperature, humidity, light, co2, soil\_temperature, soil\_ec}), 4 biến trễ và biến thiên (\code{lag\_5m, lag\_15m, lag\_30m, delta\_30m}), 3 biến thủy lực từ \code{irrigation\_events} (\code{pump\_fraction\_5m, pump\_fraction\_30m, minutes\_since\_irrigation}) và 2 biến tuần hoàn theo giờ (\code{hour\_sin, hour\_cos}).
+
+\textbf{Cách làm chính:} Chia tập theo thời gian thực (\emph{chronological split}) có \emph{purge gap} tránh rò rỉ nhãn ở ranh giới chia (504 dòng bị bỏ giữa mỗi ranh giới trên tập 30 ngày), dự báo biến độ lệch $\Delta\theta = \theta_{t+30\text{m}} - \theta_t$ rồi cộng ngược vào $\theta_t$, tinh chỉnh siêu tham số trên tập validation cho \code{LinearRegression}, \code{RandomForestRegressor} và \code{GBTRegressor} rồi kiểm thử cuối cùng đối chứng với đường cơ sở \code{persistence}. Trên lake mới chưa đủ 14 ngày Silver (như kiểm chứng tại commit \code{2da9f50}), tác vụ kết thúc an toàn với mã thoát \code{3} (\code{insufficient\_data}) thay vì lỗi phân tích schema.
+
+\begin{codebox}{Trích \code{bigdata/spark/batch/train\_soil\_moisture.py} (dòng 313--330): MLlib Pipeline dự báo phần dư}
+\begin{CodeBlock}
+imputed = [f"{name}__{c}" for c in features]
+stages = [Imputer(inputCols=list(features), outputCols=imputed, strategy="median"),
+          VectorAssembler(inputCols=imputed, outputCol=f"{name}__vector")]
+common = {"labelCol": "label_delta", "predictionCol": f"{name}__delta"}
+...
+elif name == "gbt":
+    stages.append(GBTRegressor(featuresCol=f"{name}__vector", seed=seed, stepSize=0.1,
+                               maxMemoryInMB=TREE_MAX_MEMORY_MB, **common, **params))
+stages.append(SQLTransformer(statement=f"SELECT *, soil_moisture + {name}__delta AS {name} FROM __THIS__"))
+return Pipeline(stages=stages)
+\end{CodeBlock}
+\end{codebox}
+
+\section{Điều phối Batch DAG, khóa \code{flock}, Retention và Backfill}
+
+\textbf{Chức năng:} Container \code{spark\_batch} chạy vòng điều phối Python thuần (\code{scheduler.py}) tự động kích hoạt từng lệnh \code{spark-submit} độc lập theo đồ thị phụ thuộc minh họa ở Hình~\ref{fig:batch-dag}: mỗi 15 phút chạy \code{B0 $\to$ B1 (tạm)} cho ngày hiện tại; sau \code{00:10} giờ địa phương chốt ngày hôm qua rồi sau \code{01:00} mới cho phép chạy \code{B2}; mỗi Thứ Hai lúc \code{02:00} chạy \code{B3} (cửa sổ 14 ngày); và sau \code{03:00} chạy \code{retention.py} xóa phân vùng Bronze quá \code{365 ngày} (giữ Silver mặc định \code{0} = vô thời hạn, có chốt an toàn tối thiểu 30 ngày).
+
+\begin{figure}[ht]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\sffamily\footnotesize, >=Stealth,
+  node distance=1.0cm and 1.45cm,
+  job/.style={draw=#1, fill=#1!10, rounded corners=3pt, minimum width=2.7cm, minimum height=0.9cm, align=center, line width=0.8pt}]
+\node[job=teal700] (lock) {\textbf{Khóa độc quyền \code{flock}}\\(/var/lib/batch/job.lock)};
+\node[job=amber600, right=1.1cm of lock] (b0) {\textbf{B0: Silver Compact}\\(Lookback 2 ngày)};
+\node[job=navy, right=1.45cm of b0] (b1) {\textbf{B1: Daily Stats}\\(15m tạm / >00:10 chốt)};
+\node[job=green700, right=1.45cm of b1] (b2) {\textbf{B2: Corr \& Anomaly}\\(>01:00 sau khi B1 chốt)};
+\node[job=red700, below=0.95cm of b1] (b3) {\textbf{B3: MLlib Forecast}\\(Thứ Hai 02:00, 14 ngày)};
+\node[job=slate700, below=0.95cm of b2] (ret) {\textbf{Retention Cleanup}\\(>03:00, Bronze > 365d)};
+
+\draw[->, thick] (lock) -- (b0);
+\draw[->, thick, navy] (b0) -- node[above, yshift=2pt, font=\scriptsize] {Thành công} (b1);
+\draw[->, thick, green700] (b1) -- node[above, yshift=2pt, font=\scriptsize] {Đã chốt} (b2);
+\draw[->, thick, red700] (b0.south) |- (b3.west);
+\draw[->, thick, slate700] (b2) -- (ret);
+\end{tikzpicture}
+}
+\caption{Đồ thị phụ thuộc DAG và cơ chế khóa độc quyền của \code{scheduler.py}.}
+\label{fig:batch-dag}
+\end{figure}
+
+Mọi job tự động và lệnh chạy tay (\code{make batch}, \code{make rerun-day}, \code{make backfill}) dùng chung tệp khóa hệ điều hành qua \code{fcntl.flock(LOCK\_EX | LOCK\_NB)} giúp không bao giờ xảy ra hai tác vụ Spark cùng ghi đè một phân vùng HDFS hay \code{state.json}. Quy trình nạp bù lịch sử (\code{backfill}) chạy riêng vào topic \code{backfill.\{run\_id\}.*} và thư mục \code{/iot/backfills/\{run\_id\}/} trước khi gọi tuần tự \code{backfill\_ingest $\to$ B0 $\to$ B2 $\to$ B3}.
+
+\begin{codebox}{Trích \code{bigdata/spark/batch/joblock.py} (dòng 37--42, 61--64): khóa tệp POSIX chống chạy chồng}
+\begin{CodeBlock}
+fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o664)
+deadline = time.monotonic() + wait_s
+while True:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+...
+def release(self) -> None:
+    if self._fd is not None:
+        os.close(self._fd)
+        self._fd = None
+\end{CodeBlock}
+\end{codebox}
+
+\section{API phục vụ (\code{data\_processor}), Gateway và Giao diện Web}
+
+\textbf{Chức năng:} Tầng phục vụ chuyển hóa kết quả từ Redis, Cassandra và trọng tài điều khiển bơm thành các điểm cuối REST chuẩn hóa trong \code{packages/contracts/openapi/bigdata-api.yaml}, được \code{api\_gateway} (Go) xác thực JWT/phân quyền RBAC và hiển thị trên ứng dụng React tại \code{/bigdata}. Bảng~\ref{tab:ch5-api} liệt kê đầy đủ 11 đường dẫn chính.
+
+\begin{table}[ht]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{1.25cm}L{6.25cm}L{2.6cm}L{4.8cm}}
+\toprule
+\textbf{Method} & \textbf{Endpoint (\code{/api/...})} & \textbf{Nguồn dữ liệu} & \textbf{Chức năng chính} \\
+\midrule
+\code{GET} & \code{/bigdata/catalog} & \code{sensor\_catalog.json} & Trả danh mục 10 cảm biến và tô-pô chuẩn. \\
+\code{GET} & \code{/bigdata/zones} & Redis (\code{latest:*}) & Liệt kê 12 khu vực kèm trạng thái trực tuyến/\emph{stale}. \\
+\code{GET} & \code{/bigdata/zones/\{gh\}/\{zone\}/latest} & Redis 7 & Trả 9 chỉ số khu vực + \code{water\_level}, \code{age\_s}, \code{is\_stale}. \\
+\code{GET} & \code{/bigdata/readings} & Cassandra (\code{sensor\_readings}) & Truy vấn điểm đo thô theo khoảng thời gian có phân trang ngày. \\
+\code{GET} & \code{/bigdata/aggregates} & Cassandra (\code{sensor\_agg\_1m}) & Lấy cửa sổ 1 phút đã chốt so sánh các khu vực. \\
+\code{GET} & \code{/bigdata/alerts} & Cassandra (\code{alerts}) & Truy vấn cảnh báo Q4 theo nhà kính, luật và trạng thái. \\
+\code{GET} & \code{/bigdata/daily-stats} & Cassandra (\code{daily\_stats}) & Thống kê ngày B1 (\code{completeness}, \code{pct\_in\_range}, \code{p95}). \\
+\code{GET} & \code{/bigdata/pipeline/metrics} & Redis (\code{pipeline:\allowbreak metrics}) & Thông lượng, ingest/E2E latency và trạng thái 7 query Spark. \\
+\code{GET} & \code{/bigdata/zones/\{gh\}/\{zone\}/pump} & Redis (\code{pump:\allowbreak control/\allowbreak state}) & Xem trạng thái bơm xác nhận và actor đang giữ quyền. \\
+\code{POST} & \code{/bigdata/zones/\{gh\}/\{zone\}/\allowbreak pump/\{action\}} & Redis + Kafka (\code{commands}) & Bật/tắt bơm (chỉ \code{admin/manager}, cần \code{Idempotency-Key}). \\
+\code{GET} & \code{/bigdata/commands/\{command\_id\}} & Redis (\code{cmd:*}) & Tra cứu tiến trình xác nhận lệnh điều khiển. \\
+\bottomrule
+\end{tabular}
+\caption{Danh mục 11 endpoint phục vụ của \code{data\_processor} qua \code{api\_gateway}.}
+\label{tab:ch5-api}
+\end{table}
+
+\begin{codebox}{Trích \code{services/core-operations/src/api/routes/bigdata\_routes.py} (dòng 95--116): route đọc \code{/latest}}
+\begin{CodeBlock}
+@router.get("/zones/{gh}/{zone}/latest")
+def zone_latest(gh: str, zone: str):
+    ...
+    for sensor, definition in SENSORS.items():
+        point = repo.get_latest(gh, zone, sensor)
+        ...
+        age = (now - point.event_time).total_seconds()
+        readings[sensor] = {
+            "value": point.value, "unit": point.unit, "status": point.status, "quality": point.quality,
+            "scope": definition["scope"], "event_time": _iso(point.event_time),
+            "served_at": _iso(point.served_at), "source": point.source,
+            "age_s": round(age, 3), "is_stale": age > definition["stale_after_s"],
+        }
+    return {"greenhouse_id": gh, "zone_id": zone, "readings": readings, "server_time": _iso(now)}
+\end{CodeBlock}
+\end{codebox}

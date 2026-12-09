@@ -1,0 +1,137 @@
+% Preamble chuẩn cho báo cáo Dữ liệu lớn (XeLaTeX + tiếng Việt)
+\usepackage[a4paper,top=2.3cm,bottom=2.3cm,left=2.5cm,right=1.8cm]{geometry}
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setdefaultlanguage{vietnamese}
+\setmainfont{FreeSerif}
+\setsansfont{FreeSans}
+\setmonofont{FreeMono}[Scale=0.80]
+
+\usepackage{amsmath,amssymb}
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tocloft}
+\usepackage{fvextra}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.multipart,fit,calc,backgrounds,decorations.pathreplacing}
+
+\usepackage[colorlinks=true,linkcolor=navy,citecolor=teal700,urlcolor=navy,bookmarksopen=true]{hyperref}
+
+% Bảng màu nhất quán (chuyên nghiệp, rõ ràng khi in lẫn xem PDF)
+\definecolor{navy}{HTML}{1E3A5F}
+\definecolor{teal700}{HTML}{0F766E}
+\definecolor{slate100}{HTML}{F1F5F9}
+\definecolor{slate200}{HTML}{E2E8F0}
+\definecolor{slate700}{HTML}{334155}
+\definecolor{codebg}{HTML}{F8FAFC}
+\definecolor{codeframe}{HTML}{CBD5E1}
+\definecolor{amber50}{HTML}{FFFBEB}
+\definecolor{amber600}{HTML}{D97706}
+\definecolor{red50}{HTML}{FEF2F2}
+\definecolor{red700}{HTML}{B91C1C}
+\definecolor{green50}{HTML}{ECFDF5}
+\definecolor{green700}{HTML}{047857}
+
+% Căn lề, giãn dòng và chống tràn chữ (overfull hbox) ở các tên định danh dài
+\linespread{1.22}
+\setlength{\headheight}{15pt}
+\setlength{\parindent}{0em}
+\setlength{\parskip}{0.45em}
+\emergencystretch=3em
+\sloppy
+
+% Kiểu cột cho bảng
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+% Header / Footer trang nội dung
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{slate700}\nouppercase{\leftmark}}
+\fancyhead[R]{\small\sffamily\color{slate700}Hệ thống IoT Big Data Nhà kính Thông minh}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+% Định dạng tiêu đề Chương / Mục hiện đại
+\titleformat{\chapter}[display]
+  {\normalfont\sffamily\bfseries\color{navy}}
+  {\large CHƯƠNG \thechapter}
+  {4pt}
+  {\LARGE}
+  [\vspace{4pt}\titlerule]
+\titlespacing*{\chapter}{0pt}{-10pt}{16pt}
+
+\titleformat{\section}
+  {\normalfont\sffamily\Large\bfseries\color{navy}}
+  {\thesection}{0.7em}{}
+\titleformat{\subsection}
+  {\normalfont\sffamily\large\bfseries\color{slate700}}
+  {\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}
+  {\normalfont\sffamily\normalsize\bfseries\color{slate700}}
+  {\thesubsubsection}{0.7em}{}
+
+% Caption đẹp
+\captionsetup{
+  font={small,sf},
+  labelfont={bf,color=navy},
+  justification=centering,
+  skip=6pt
+}
+
+% Hộp mã nguồn (fvextra + tcolorbox hỗ trợ UTF-8 tiếng Việt hoàn hảo trong XeLaTeX)
+\DefineVerbatimEnvironment{CodeBlock}{Verbatim}{
+  fontsize=\footnotesize,
+  breaklines=true,
+  breakanywhere=true,
+  numbers=left,
+  numbersep=8pt,
+  xleftmargin=12pt,
+  tabsize=4
+}
+
+\newtcolorbox{codebox}[2][]{
+  colback=codebg,
+  colframe=codeframe,
+  coltitle=white,
+  colbacktitle=navy,
+  fonttitle=\sffamily\bfseries\small,
+  title={#2},
+  boxrule=0.6pt,
+  arc=3pt,
+  left=4pt,right=4pt,top=4pt,bottom=4pt,
+  breakable,
+  #1
+}
+
+\newtcolorbox{notebox}[2][navy]{
+  colback=slate100,
+  colframe=#1,
+  coltitle=white,
+  colbacktitle=#1,
+  fonttitle=\sffamily\bfseries\small,
+  title={#2},
+  boxrule=0.6pt,
+  arc=3pt,
+  left=8pt,right=8pt,top=6pt,bottom=6pt,
+  breakable
+}
+
+\DeclareRobustCommand{\code}[1]{{\begingroup\def\_{\textunderscore\allowbreak}\ttfamily #1\endgroup}}
+\pdfstringdefDisableCommands{\def\code#1{#1}}
+\newcommand{\figpath}{figures}

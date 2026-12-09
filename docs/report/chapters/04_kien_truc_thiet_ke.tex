@@ -1,0 +1,321 @@
+\chapter{Kiến trúc và thiết kế hệ thống}
+
+\section{Kiến trúc tổng thể}
+
+Hệ thống áp dụng \textbf{kiến trúc Lambda} kết hợp \textbf{hồ dữ liệu Medallion} trên cụm 16 container Docker thuộc dự án \code{da\_cnpm\_242}. Toàn bộ kiến trúc được minh họa trên Hình~\ref{fig:lambda-arch}, phân chia rõ ba nhánh chức năng giao tiếp qua lõi bản ghi bất biến Kafka và nối vòng kín điều khiển bơm bằng đường nét đứt:
+
+\begin{figure}[ht]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\footnotesize, >=Stealth,
+  box/.style={draw=#1, fill=#1!8, rounded corners=3pt, align=center, inner sep=4pt, line width=0.7pt, minimum height=1.0cm},
+  srv/.style={text width=3.3cm, minimum height=2.0cm, anchor=north},
+  grp/.style={draw=#1!70, dashed, rounded corners=5pt, fill=#1!4, inner sep=0.25cm},
+  grplabel/.style={font=\sffamily\bfseries\scriptsize, text=#1},
+  lbl/.style={font=\sffamily\scriptsize},
+  flow/.style={->, thick, slate700},
+  cmd/.style={->, dashed, red700, line width=0.9pt}
+]
+% Tầng thu nhận
+\node[box=slate700, text width=3.9cm] (sim) at (2.1,0) {\textbf{Nguồn IoT}\\\code{simulator} / \code{backfill}};
+\node[box=amber600, text width=3.9cm] (mqtt) at (8.15,0) {\textbf{Mosquitto 2}\\MQTT QoS 1};
+\node[box=teal700, text width=3.9cm] (bridge) at (14.2,0) {\textbf{\code{mqtt\_bridge}}\\uplink + downlink};
+% Log bất biến
+\node[box=navy, text width=16.0cm, minimum height=1.1cm] (kafka) at (8.15,-1.9) {\textbf{Kafka 3.8 (KRaft)}: log bất biến, 8 topic\\\code{iot.sensor.raw}: 6 partition, key = \code{device\_id}, giữ 7 ngày};
+% Speed layer
+\node[box=navy, text width=7.0cm, anchor=north] (stream) at (3.95,-3.4) {\textbf{\code{spark\_streaming}} (trigger 5 s)\\[2pt]
+  Q2 bản ghi thô $\to$ Cassandra\\
+  Q3 tổng hợp 1 phút $\to$ Cassandra\\
+  Q4 6 luật cảnh báo $\to$ Cassandra\\
+  Q5 giá trị mới nhất (Lua) $\to$ Redis};
+\node[box=navy, text width=7.0cm, below=0.3cm of stream] (metrics) {\textbf{\code{pipeline\_metrics}}\\thông lượng, độ trễ, lag $\to$ Redis};
+% Batch layer
+\node[box=amber600, text width=7.0cm, anchor=north] (bronze) at (12.45,-3.4) {\textbf{\code{spark\_bronze}} (Q1, Q6)\\mọi bản ghi, kể cả bản ghi lỗi\\trigger 60 s (Q1) / 5 phút (Q6)};
+\node[box=amber600, text width=7.0cm, below=0.5cm of bronze] (hdfs) {\textbf{HDFS 3.4 Data Lake} (Parquet)\\Bronze $\to$ Silver $\to$ Gold, models};
+\node[box=amber600, text width=7.0cm, below=0.5cm of hdfs] (batch) {\textbf{\code{spark\_batch}} (DAG + \code{flock})\\B0 $\to$ B1 $\to$ B2 hằng ngày\\B3 hằng tuần};
+
+\begin{scope}[on background layer]
+  \node[grp=teal700, fit=(stream)(metrics), label={[grplabel=teal700, anchor=south west]north west:SPEED LAYER}] (gs) {};
+  \node[grp=amber600, fit=(bronze)(hdfs)(batch), label={[grplabel=amber600, anchor=south west]north west:BATCH LAYER}] (gb) {};
+\end{scope}
+
+% Serving layer: đặt dưới đáy nhóm batch
+\path (gb.south) ++(0,-1.75) coordinate (srvtop);
+\coordinate (xr) at (1.95,0);
+\coordinate (xc) at (6.15,0);
+\coordinate (xa) at (10.35,0);
+\coordinate (xw) at (14.55,0);
+\node[box=teal700, srv] (redis) at (srvtop -| xr) {\textbf{Redis 7}\\giá trị mới nhất,\\trạng thái bơm};
+\node[box=navy, srv] (cass) at (srvtop -| xc) {\textbf{Cassandra 4.1}\\bản ghi thô,\\tổng hợp, cảnh báo,\\thống kê ngày};
+\node[box=green700, srv] (api) at (srvtop -| xa) {\textbf{\code{data\_processor}}\\+ \code{api\_gateway}\\\code{/api/bigdata/*}};
+\node[box=slate700, srv] (web) at (srvtop -| xw) {\textbf{Web} \code{/bigdata}\\12 zone, lịch sử,\\cảnh báo,\\điều khiển bơm};
+
+\begin{scope}[on background layer]
+  \node[grp=green700, fit=(redis)(cass)(api)(web), label={[grplabel=green700, anchor=south east]north east:SERVING LAYER}] (gv) {};
+\end{scope}
+
+\coordinate (xb) at (9.4,0);
+\coordinate (xb1) at (6.8,0);
+\coordinate (yb) at ($(gb.south)+(0,-0.6)$);
+\coordinate (low) at ($(cass.south)+(0,-0.6)$);
+\coordinate (lower) at ($(cass.south)+(0,-1.1)$);
+\coordinate (lane) at (16.95,0);
+\coordinate (apil) at ([xshift=-12pt]api.south);
+\coordinate (apir) at ([xshift=12pt]api.south);
+
+% Luồng dữ liệu (nét liền)
+\draw[flow] ([yshift=4pt]sim.east) -- ([yshift=4pt]mqtt.west);
+\draw[flow] ([yshift=4pt]mqtt.east) -- ([yshift=4pt]bridge.west);
+\draw[flow] ([xshift=-10pt]bridge.south) -- ([xshift=-10pt]bridge.south |- kafka.north);
+\draw[flow] (stream.north |- kafka.south) -- (stream.north);
+\draw[flow] (bronze.north |- kafka.south) -- (bronze.north);
+\draw[flow] (bronze) -- (hdfs);
+\draw[<->, thick, slate700] (hdfs) -- (batch);
+\draw[flow] (gs.south -| redis.north) -- (redis.north);
+\draw[flow] ([xshift=-12pt]cass.north |- gs.south) -- ([xshift=-12pt]cass.north);
+\draw[flow] (batch.south -| xb) -- (yb -| xb) -- node[above, lbl]{B1: thống kê ngày} (yb -| xb1) -- (cass.north -| xb1);
+\draw[flow] (cass) -- (api);
+\draw[flow] (redis.south) -- (low -| redis.south) -- (low -| apil) -- (apil);
+\draw[<->, thick, slate700] (api) -- (web);
+
+% Vòng điều khiển bơm (nét đứt)
+\draw[cmd] (apir) -- (lower -| apir) -- (lower -| lane) -- (lane |- kafka.east) -- (kafka.east);
+\node[lbl, text=red700, anchor=north east] at ($(lower -| lane)+(0,-0.08)$) {Vòng điều khiển bơm: lệnh qua \code{iot.actuator.commands} $\to$ MQTT downlink $\to$ thiết bị};
+\draw[cmd] ([xshift=10pt]bridge.south |- kafka.north) -- ([xshift=10pt]bridge.south);
+\draw[cmd] ([yshift=-5pt]bridge.west) -- ([yshift=-5pt]mqtt.east);
+\draw[cmd] ([yshift=-5pt]mqtt.west) -- ([yshift=-5pt]sim.east);
+\end{tikzpicture}
+}
+\caption{Kiến trúc Lambda tổng thể; đường nét đứt đỏ là vòng điều khiển bơm.}
+\label{fig:lambda-arch}
+\end{figure}
+
+Kiến trúc chia thành 16 container Docker phối hợp chặt chẽ:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Nhánh thu thập biên:} \code{simulator}, \code{mosquitto} (MQTT broker) và \code{mqtt\_bridge}.
+  \item \textbf{Hạ tầng truyền tin \& lưu trữ:} \code{kafka} (KRaft), \code{redis}, \code{cassandra}, \code{namenode}, \code{datanode} (cùng 3 init container cấu hình ban đầu \code{kafka\_init}, \code{hdfs\_init}, \code{cassandra\_init}).
+  \item \textbf{Tầng tính toán Spark:} Tách đôi ứng dụng \code{spark\_streaming} (\code{Q2--Q5}, cổng UI~:4040) khỏi \code{spark\_bronze} (\code{Q1/Q6}, cổng UI~:4041) để sự cố Data Lake không chặn luồng phục vụ thời gian thực; và container \code{spark\_batch} thực thi DAG lô \code{B0--B3} + \code{retention}.
+  \item \textbf{Tầng dịch vụ \& giao diện:} \code{data\_processor} (FastAPI phục vụ \code{/api/bigdata/*} và trọng tài bơm), \code{user\_auth\_service} (JWT/MongoDB), \code{api\_gateway} (Go proxy + RBAC), \code{web} (React SPA).
+\end{itemize}
+
+\section{Luồng đi của một bản ghi và vòng điều khiển bơm}
+
+Hình~\ref{fig:record-sequence} mô tả tuần tự vòng đời một bản ghi cảm biến từ lúc hình thành tại nút biên đến khi hiển thị trên màn hình và lưu hồ dữ liệu:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Sinh và phát tại nguồn:} Cảm biến (\code{simulator} / thiết bị) tạo JSON \code{sensor\_event.v1} với \code{message\_id} bất biến và gửi MQTT \code{PUBLISH (QoS 1)} tới \code{mosquitto} trên topic \code{greenhouse/\{gh\}/\{zone\}/sensor/\{type\}}.
+  \item \textbf{Đóng gói và bảo đảm truyền:} \code{mqtt\_bridge} nhận gói tin (chưa gửi \code{PUBACK}), bọc thành \code{raw\_envelope.v1} bổ sung \code{ingest\_time} và bất đồng bộ đẩy vào topic Kafka \code{iot.sensor.raw} với khóa phân vùng \code{key = device\_id}, chế độ \code{acks=all}.
+  \item \textbf{Xác nhận hai pha:} Chỉ khi nhận callback thành công từ broker Kafka, bridge mới giải phóng tracker và gửi \code{PUBACK} về Mosquitto; nhờ đó nếu bridge sập giữa chừng, Mosquitto sẽ gửi lại bản tin có cùng \code{message\_id}.
+  \item \textbf{Phân nhánh xử lý luồng (Fan-out):} \code{spark\_bronze} (\code{Q1}, trigger 60~s) ghi nguyên bản vào HDFS Bronze (\code{date=.../sensor\_type=...}); song song đó \code{spark\_streaming} (trigger 5~s) xác thực bằng \code{\_validate} và chia 4 đường: \code{Q2} ghi điểm thô hợp lệ vào Cassandra; \code{Q3} tính tổng hợp 1 phút có watermark 2~phút vào Cassandra; \code{Q4} duy trì trạng thái theo dõi sự cố và đẩy sự kiện cảnh báo vào cả Cassandra lẫn topic \code{iot.alerts}; \code{Q5} cập nhật ngay Redis qua script Lua đơn điệu.
+  \item \textbf{Phục vụ và điều khiển khép kín:} Giao diện React gọi \code{/api/bigdata/zones/\{gh\}/\{zone\}/latest} mỗi 5~s qua Gateway $\to$ \code{data\_processor} đọc Redis. Khi người quản trị bấm bật bơm (\code{POST /pump/on}), \code{data\_processor} xác lập quyền tại Redis (\code{pump:control}) và đẩy lệnh có \code{expires\_at} vào \code{iot.actuator.commands}; luồng \code{downlink} của \code{mqtt\_bridge} chuyển tiếp sang MQTT tới thiết bị, và chỉ commit offset Kafka sau khi broker Mosquitto trả \code{PUBACK} (thiết bị báo kết quả thực thi riêng qua topic \code{pump/result}); trạng thái mới và lưu lượng thay đổi lại quay về theo luồng uplink chuẩn.
+\end{enumerate}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\sffamily\footnotesize, >=Stealth, scale=0.86, every node/.style={transform shape}]
+  \node[draw=navy, fill=slate100, rounded corners=2pt, align=center, font=\sffamily\footnotesize\bfseries, minimum width=1.9cm, minimum height=0.85cm] (sim) at (0, 0) {Thiết bị\\(MQTT QoS 1)};
+  \node[draw=navy, fill=slate100, rounded corners=2pt, align=center, font=\sffamily\footnotesize\bfseries, minimum width=1.8cm, minimum height=0.85cm] (mq)  at (2.6, 0) {Mosquitto\\(:1883)};
+  \node[draw=navy, fill=slate100, rounded corners=2pt, align=center, font=\sffamily\footnotesize\bfseries, minimum width=1.8cm, minimum height=0.85cm] (br)  at (5.2, 0) {MQTT\\Bridge};
+  \node[draw=navy, fill=slate100, rounded corners=2pt, align=center, font=\sffamily\footnotesize\bfseries, minimum width=1.9cm, minimum height=0.85cm] (kf)  at (7.9, 0) {Kafka 3.8\\(KRaft)};
+  \node[draw=navy, fill=slate100, rounded corners=2pt, align=center, font=\sffamily\footnotesize\bfseries, minimum width=2.2cm, minimum height=0.85cm] (sp)  at (10.8, 0) {Spark\\Stream/Bronze};
+  \node[draw=navy, fill=slate100, rounded corners=2pt, align=center, font=\sffamily\footnotesize\bfseries, minimum width=2.1cm, minimum height=0.85cm] (st)  at (13.7, 0) {Redis/Cass.\\/ HDFS};
+  \node[draw=navy, fill=slate100, rounded corners=2pt, align=center, font=\sffamily\footnotesize\bfseries, minimum width=1.8cm, minimum height=0.85cm] (ui)  at (16.4, 0) {API \&\\Web UI};
+
+  \foreach \colx in {0, 2.6, 5.2, 7.9, 10.8, 13.7, 16.4} {
+    \draw[dashed, slate700!50] (\colx, -0.45) -- (\colx, -7.6);
+  }
+
+  \draw[->, thick] (0, -1.0) -- node[above, font=\scriptsize] {1. \code{PUBLISH sensor\_event.v1}} (2.6, -1.0);
+  \draw[->, thick] (2.6, -1.6) -- node[above, font=\scriptsize] {2. Chuyển gói QoS 1} (5.2, -1.6);
+  \draw[->, thick, navy] (5.2, -2.2) -- node[above, font=\scriptsize] {3. \code{produce(acks=all)}} (7.9, -2.2);
+  \draw[->, thick, teal700] (7.9, -2.8) -- node[above, font=\scriptsize] {4. Broker ACK $\to$ \code{PUBACK}} (5.2, -2.8);
+  \draw[->, teal700] (5.2, -3.2) -- node[above, font=\scriptsize] {\code{PUBACK}} (2.6, -3.2);
+
+  \draw[->, thick, navy] (7.9, -3.8) -- node[above, font=\scriptsize] {5a. Micro-batch Q2--Q5 (5~s)} (10.8, -3.8);
+  \draw[->, thick, amber600] (7.9, -4.4) -- node[above, font=\scriptsize] {5b. Batch Q1 (60~s, thô)} (10.8, -4.4);
+  \draw[->, thick] (10.8, -5.0) -- node[above, font=\scriptsize] {6. Upsert / Lua / Parquet} (13.7, -5.0);
+  \draw[->, thick, green700] (13.7, -5.6) -- node[above, font=\scriptsize] {7. Poll 5~s (\code{/latest}) / Lịch sử} (16.4, -5.6);
+
+  \draw[->, dashed, red700, thick] (16.4, -6.4) -- node[above, font=\scriptsize, color=red700] {8. Lệnh bơm (\code{Idempotency-Key} $\to$ \code{iot.actuator.commands})} (7.9, -6.4);
+  \draw[->, dashed, red700, thick] (7.9, -7.1) -- node[above, font=\scriptsize, color=red700] {9. Downlink: \code{PUBLISH} $\to$ \code{PUBACK} $\to$ commit offset} (0, -7.1);
+\end{tikzpicture}
+\caption{Biểu đồ tuần tự luồng đi một bản ghi và vòng phản hồi điều khiển bơm.}
+\label{fig:record-sequence}
+\end{figure}
+
+\section{Thiết kế các topic Kafka và phân vùng}
+
+Hệ thống khởi tạo 8 topic chuẩn trong \code{infra/kafka/create-topics.sh} (được đối chiếu trực tiếp qua lệnh \code{kafka-topics.sh --describe} trên broker đang chạy). Bảng~\ref{tab:ch4-kafka} tổng hợp toàn bộ tham số topic, khóa phân vùng và thành phần sản xuất/tiêu thụ.
+
+{\small\setlength{\tabcolsep}{4pt}
+\begin{longtable}{L{3.7cm}C{1.1cm}C{2.4cm}C{1.9cm}L{2.7cm}L{3.2cm}}
+\toprule
+\textbf{Topic} & \textbf{Part.} & \textbf{Retention / Policy} & \textbf{Khóa} & \textbf{Producer} & \textbf{Consumer} \\
+\midrule
+\endhead
+\code{iot.sensor.raw} & 6 & 7 ngày (\code{604800s}) & \code{device\_id} & \code{mqtt\_bridge} uplink & Spark \code{Q1}, \code{Q2}, \code{Q3}, \code{Q4}, \code{Q5} \\
+\code{iot.alerts} & 3 & 7 ngày (\code{604800s}) & \code{device\_id} & Spark \code{Q4} & Kiểm thử / mở rộng cảnh báo ngoài \\
+\code{iot.actuator.commands} & 3 & 1 ngày (\code{86400s}) & \code{gh/zone} & \code{data\_processor} & \code{mqtt\_bridge} downlink, Spark \code{Q6} \\
+\code{iot.actuator.results} & 3 & 7 ngày (\code{604800s}) & \code{gh/zone} & \code{mqtt\_bridge} uplink & \code{data\_processor} (\code{cmd:*}), \code{Q6} \\
+\code{iot.actuator.state} & 3 & \code{compact} & \code{gh/zone} & \code{mqtt\_bridge} uplink & Spark \code{Q4} (chéo bơm), \code{data\_processor}, \code{Q6} \\
+\code{iot.sim.ground\_truth} & 1 & 30 ngày (\code{2592000s}) & \code{fault\_id} & \code{mqtt\_bridge} uplink & Spark \code{Q6} (\code{ground\_truth}) \\
+\code{iot.sensor.deadletter} & 1 & 14 ngày (\code{1209600s}) & \code{device\_id} & \emph{Dự trữ (chưa bật)} & — \\
+\code{iot.irrigation.events} & 1 & 30 ngày (\code{2592000s}) & \code{gh/zone} & \emph{Dự trữ (Q6 đọc 3 topic bơm)} & — \\
+\bottomrule
+\caption{Thiết kế cấu hình 8 topic Kafka (đối chiếu qua \code{kafka-topics.sh --describe}).}
+\label{tab:ch4-kafka}
+\end{longtable}
+}
+
+Ba quyết định thiết kế chủ chốt tại tầng Kafka:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Tại sao chọn 6 partition cho \code{iot.sensor.raw}:} Con số 6 chia hết cho cả \code{local[2]}, \code{local[3]} và xấp xỉ cân bằng cho \code{local[4]} (sau khi tăng từ \code{local[2]} ở benchmark \code{E3}), cho phép tối đa 6 tác vụ Spark đọc Kafka song song mà không sinh quá nhiều tệp nhỏ ở file sink \code{Q1}.
+  \item \textbf{Tại sao dùng \code{key = device\_id}:} Mọi bản tin của cùng một cảm biến luôn đi vào đúng một partition, giữ chặt thứ tự nhân quả trước khi tới \code{Q4} (kiểm tra 3 mẫu liên tiếp chống nháy và tính chuỗi \code{stuck\_sensor}) cũng như cân bằng đều 111 luồng qua 6 partition bằng hàm băm murmur2 của Kafka.
+  \item \textbf{Tại sao bật \code{cleanup.policy=compact} cho \code{iot.actuator.state}:} Một zone có thể tắt bơm suốt nhiều ngày; nếu dùng retention theo thời gian, lần khởi động lại muộn của \code{Q4} hoặc \code{data\_processor} sẽ mất biết trạng thái bơm cuối cùng. Log compaction giữ ít nhất một bản ghi mới nhất cho từng khóa \code{gh/zone} bất chấp tuổi của tin nhắn, vì vậy \code{Q6} đặt \code{failOnDataLoss=false} khi đọc topic này vì lỗ offset do dọn nén là hành vi bình thường.
+\end{itemize}
+
+\section{Thiết kế lưu trữ ba tầng (Redis / Cassandra / HDFS)}
+
+Hệ thống phân lớp lưu trữ rõ ràng theo độ nóng truy vấn và chi phí mỗi byte, tóm lược trong Bảng~\ref{tab:ch4-storage-tiers}.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{L{2.7cm}L{3.6cm}L{3.5cm}L{2.4cm}L{3.2cm}}
+\toprule
+\textbf{Tầng lưu trữ} & \textbf{Mục đích sử dụng} & \textbf{Truy vấn chính} & \textbf{Chu kỳ giữ (TTL)} & \textbf{Cơ chế tối ưu} \\
+\midrule
+\textbf{Nóng:} Redis 7 & Trạng thái mới nhất 111 luồng, quyền bơm, metric pipeline & Tra cứu O(1) theo key cho \code{/latest} (< 5~ms) & Không TTL dữ liệu đo; \code{pump:control} dùng \code{PEXPIREAT} & Script Lua đảm bảo \code{(event\_time, seq)} đơn điệu tăng \\
+\textbf{Ấm:} Cassandra 4.1 & Điểm đo thô, tổng hợp 1m, cảnh báo, thống kê ngày & Lọc theo vùng + cảm biến + dải \code{day} (< 25~ms) & 30d (raw/alerts), 90d (agg), 400d (daily), 7d (forecast) & Keyspace \code{iot}; khóa \code{day} giới hạn partition; nén TWCS \\
+\textbf{Lạnh:} HDFS 3.4 Parquet & Hồ dữ liệu bất biến, làm sạch \code{B0}, huấn luyện \code{B2/B3} & Quét cột hàng tuần / 30 ngày cho Spark SQL/MLlib & Bronze 365d; Silver vô thời hạn; tối thiểu giữ $\ge 30$d & Nén Snappy; \emph{partition pruning} \code{date=...}; \code{B0} gộp tệp nhỏ \\
+\bottomrule
+\end{tabular}
+\caption{Phân tầng lưu trữ ba lớp Nóng -- Ấm -- Lạnh trong hệ thống.}
+\label{tab:ch4-storage-tiers}
+\end{table}
+
+\subsection{Thiết kế Redis Keys}
+Bảng cấu trúc khóa chuẩn (\code{packages/contracts/redis\_keys.json} v1.3.0) gồm 7 mẫu key chính: \code{gh:\{gh\}:z:\{zone\}:latest:\{sensor\_type\}} và \code{gh:\{gh\}:water\_level:latest} (dạng Hash chứa \code{value, event\_time, status, quality, seq, boot\_id, served\_at}), \code{gh:\{gh\}:z:\{zone\}:pump:control} (giữ quyền ưu tiên kèm \code{PEXPIREAT}), \code{gh:\{gh\}:z:\{zone\}:actuator:pump:state}, tập \code{gh:\{gh\}:active\_zones}, nhật ký \code{cmd:\{command\_id\}}, và hash \code{pipeline:metrics:latest} chứa ảnh chụp thống kê cửa sổ trượt 60~s.
+
+\subsection{Thiết kế bảng Cassandra theo truy vấn (\emph{Query-First})}
+Mọi bảng trong keyspace \code{iot} (\code{packages/contracts/cql/schema.cql}) thiết kế khóa phân vùng (\emph{Partition Key}) bám sát đường truy vấn API và \emph{bucket} theo ngày nhằm khống chế kích thước mỗi partition tránh phân vùng nóng quá cỡ (\emph{wide partition}):
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{iot.sensor\_readings}: \code{PRIMARY KEY ((greenhouse\_id, zone\_id, sensor\_type, day), event\_time, message\_id)} với \code{CLUSTERING ORDER BY (event\_time DESC, message\_id ASC)} và \code{TimeWindowCompactionStrategy (1 DAYS)}. Một cảm biến nhanh chu kỳ 5~s (\code{temperature}, \code{humidity}, \code{light}) sinh tối đa $86.400 / 5 = \mathbf{17.280\text{ dòng/ngày/partition}}$ (nhờ chia theo \code{day} UTC, riêng \code{water\_flow} chu kỳ 2~s đạt tối đa $43.200\text{ dòng/ngày}$), vẫn dưới mức khuyến nghị phổ biến của Cassandra (dưới 100.000 dòng và 100~MB mỗi partition).
+  \item \code{iot.sensor\_agg\_1m}: \code{PRIMARY KEY ((greenhouse\_id, sensor\_type, day), window\_start, zone\_id)} tối ưu cho truy vấn so sánh các khu vực trong cùng một nhà kính.
+  \item \code{iot.alerts}: \code{PRIMARY KEY ((greenhouse\_id, day), event\_time, alert\_id)} tối ưu truy vấn trang Cảnh báo theo nhà kính và ngày.
+  \item \code{iot.sensor\_daily\_stats}: \code{PRIMARY KEY ((greenhouse\_id, sensor\_type), day, zone\_id)} nhóm theo ngày giờ địa phương (\code{Asia/Ho\_Chi\_Minh}) bởi vì toàn bộ trang thống kê ngày chỉ truy xuất 7--30 ngày gần nhất với 4--12 dòng/ngày.
+  \item \code{iot.soil\_moisture\_forecast}: \code{PRIMARY KEY ((greenhouse\_id, zone\_id), forecast\_time)} dành cho kết quả dự báo B3 (+30 phút, TTL 7 ngày); hiện chưa có tiến trình nào ghi vào bảng này (Mục~7.2).
+\end{itemize}
+
+\subsection{Thiết kế cấu trúc Data Lake HDFS (/iot)}
+Hình~\ref{fig:hdfs-tree} mô tả cấu trúc cây thư mục chuẩn trên HDFS theo hợp đồng \code{lake.json} v1.5.0. Các điểm tối ưu chính gồm: (i) đặt \code{date=...} ở phân vùng cấp một giúp tác vụ lô chỉ đọc đúng số ngày cần thiết (\emph{partition pruning}); (ii) khắc phục bài toán \emph{small files} (tệp nhỏ) ở \code{Q1} bằng cơ chế \code{coalesce/repartition} kết hợp tác vụ \code{B0} nén lại toàn bộ ngày đã khép thành ít tệp lớn sắp xếp theo \code{(zone\_id, sensor\_type, event\_time)}; và (iii) cô lập hoàn toàn dữ liệu sinh bù 30 ngày trong \code{/iot/backfills/\{run\_id\}/}.
+
+\begin{figure}[ht]
+\centering
+\begin{tcolorbox}[colback=slate100, colframe=navy, title=\sffamily\bfseries Cấu trúc cây thư mục HDFS Lakehouse (\code{hdfs://namenode:8020/iot}), boxrule=0.7pt, arc=3pt, left=6pt, right=6pt]
+\scriptsize\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}L{9.8cm}@{\hspace{0.5em}}L{5.6cm}@{}}
+\ttfamily\textbf{/iot/} & \\
+\ttfamily\hspace{1.0em}\textbf{bronze/} & \\
+\ttfamily\hspace{2.0em}sensor\_readings/date=YYYY-MM-DD/sensor\_type=.../*.parquet & \scriptsize (Q1: thô nguyên vẹn, giữ cả \code{invalid}) \\
+\ttfamily\hspace{2.0em}ground\_truth/date=YYYY-MM-DD/*.parquet & \scriptsize (Q6: nhãn lỗi \code{ground\_truth.v1}) \\
+\ttfamily\hspace{2.0em}irrigation\_events/date=YYYY-MM-DD/*.parquet & \scriptsize (Q6: lệnh/kết quả/trạng thái bơm) \\
+\ttfamily\hspace{1.0em}\textbf{silver/} & \\
+\ttfamily\hspace{2.0em}sensor\_readings/date=YYYY-MM-DD/*.parquet & \scriptsize (B0: \code{valid} + khử trùng \code{message\_id}) \\
+\ttfamily\hspace{2.0em}\_manifest.json & \scriptsize (B0: đếm bản ghi, trùng lặp, byte/ngày) \\
+\ttfamily\hspace{1.0em}\textbf{gold/} & \\
+\ttfamily\hspace{2.0em}hourly\_features/date=YYYY-MM-DD/*.parquet & \scriptsize (B2: đặc trưng trung bình theo giờ) \\
+\ttfamily\hspace{2.0em}correlation/day=YYYY-MM-DD/*.parquet & \scriptsize (B2: Pearson 10$\times$10 trượt 7 ngày) \\
+\ttfamily\hspace{2.0em}anomalies/day=YYYY-MM-DD/*.parquet & \scriptsize (B2: \code{zscore\_local}, \code{zscore\_level}, K-Means) \\
+\ttfamily\hspace{2.0em}anomaly\_evaluation/day=YYYY-MM-DD/*.parquet & \scriptsize (B2: Precision / Recall vs.\ ground truth) \\
+\ttfamily\hspace{2.0em}features\_5m/day=YYYY-MM-DD/*.parquet & \scriptsize (B3: lưới đặc trưng 5 phút + lag + bơm) \\
+\ttfamily\hspace{2.0em}\_reports/\{b2/day=YYYY-MM-DD.json, b3/latest.json\} & \scriptsize (B2, B3: báo cáo tổng hợp JSON) \\
+\ttfamily\hspace{1.0em}\textbf{models/} & \\
+\ttfamily\hspace{2.0em}soil\_moisture/\{version\}/\{pipeline/, report.json\} & \scriptsize (B3: mô hình Spark MLlib đã chọn) \\
+\ttfamily\hspace{1.0em}\textbf{checkpoints/} & \\
+\ttfamily\hspace{2.0em}\{q1\_bronze, q6\_ground\_truth, q6\_irrigation\_events\}/ & \scriptsize (Cùng HDFS với sink để đồng bộ) \\
+\ttfamily\hspace{1.0em}\textbf{backfills/} & \\
+\ttfamily\hspace{2.0em}\{run\_id\}/\{silver/, gold/, models/, \_manifest.json\} & \scriptsize (Cô lập hoàn toàn khỏi dữ liệu live) \\
+\end{tabular}
+\end{tcolorbox}
+\caption{Tổ chức cây thư mục Medallion Data Lake trên HDFS (\code{packages/contracts/lake.json}).}
+\label{fig:hdfs-tree}
+\end{figure}
+
+\section{Thiết kế độ tin cậy qua 5 chặng}
+
+Khả năng chịu lỗi đầu-cuối đạt được nhờ đồng bộ hóa cơ chế đệm, xác nhận và khử trùng ở từng chặng truyền tải như tóm tắt trong Bảng~\ref{tab:ch4-reliability}.
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{2.8cm}L{3.5cm}L{3.9cm}L{4.0cm}}
+\toprule
+\textbf{Chặng truyền} & \textbf{Cơ chế đệm / Lưu bền} & \textbf{Xác nhận \& Khử trùng} & \textbf{Hành vi khi sập tiến trình} \\
+\midrule
+1. Thiết bị $\to$ Mosquitto & Hàng đợi nội bộ + \code{max\_queued\_messages=10000} & MQTT QoS~1, \code{clean\_session=false}; gắn \code{message\_id} bất biến & Broker giữ tin cho session bền ($\approx 10$~phút ở 16,7~msg/s) \\
+\midrule
+2. Mosquitto $\to$ Bridge $\to$ Kafka & Bộ nhớ tracker (\code{inflight}) & Producer \code{acks=all}, \code{enable.\allowbreak idempotence=true}; chỉ \code{PUBACK} sau Kafka ACK & Bridge dừng không \code{PUBACK}; bật lại nhận lại gói chưa ACK, khử trùng sau \\
+\midrule
+3. Kafka $\to$ Spark \code{Q1--Q5} & Retention Kafka 7~ngày + Checkpoint WAL & \code{failOnDataLoss=true}; \code{Q2} upsert Cassandra; \code{Q5} Lua; \code{Q1} \code{\_spark\_metadata} & Khởi động lại tự đọc bù offset chưa commit (chứng minh ở \code{F3/E5} sau 40,6~s) \\
+\midrule
+4. Serving API (\code{data\_processor}) & Pool kết nối Redis/Cassandra & Timeout socket 3~s (\code{F6}), tự tái tạo \code{Cluster/Session} Cassandra (\code{F5}) & Trả HTTP \code{503} tức thì khi DB tắt; tự về \code{200} trong 14--18~s sau khi DB lên \\
+\midrule
+5. Vòng điều khiển bơm (Downlink) & Kafka \code{iot.\allowbreak actuator.\allowbreak commands} + Mosquitto bền + JSON state & Commit offset sau \code{PUBACK} của broker; thiết bị kiểm tra \code{expires\_at} \& ghi bền \code{command\_id} & Chết sau \code{PUBACK} phát lại cùng \code{command\_id}; thiết bị trả nguyên kết quả cũ (\code{F11}) \\
+\bottomrule
+\end{tabular}
+\caption{Ma trận độ tin cậy và chống mất dữ liệu qua 5 chặng từ biên tới phục vụ.}
+\label{tab:ch4-reliability}
+\end{table}
+
+\section{Các quyết định kiến trúc trọng yếu (ADRs)}
+
+Dự án lưu trữ 13 tài liệu Quyết định Kiến trúc (\code{docs/adr/0001..0013}). Dưới đây phân tích 6 quyết định có tác động lớn nhất theo cấu trúc: \emph{Vấn đề $\to$ Phương án $\to$ Chọn gì $\to$ Đánh đổi}.
+
+\subsection{ADR-0004: Execution Plan Spark Stateful cho Q3 và Q4}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Vấn đề:} Làm sao vừa tính trung bình cửa sổ 1 phút đúng khi có dữ liệu trễ/trùng (\code{Q3}), vừa theo dõi chuỗi thời gian cảnh báo theo trạng thái phức tạp (\code{Q4}, chống nháy, phát hiện im lặng và ghép chéo bơm) trên một ứng dụng Spark.
+  \item \textbf{Phương án:} (A) Viết dịch vụ Python/Kafka Streams riêng cho cảnh báo; (B) Dùng Spark SQL window thuần cho cả hai; (C) Kết hợp \code{Q3} dùng Watermark + \code{dropDuplicatesWithinWatermark} + Append mode, và \code{Q4} dùng \code{applyInPandasWithState} kèm ProcessingTime timeout.
+  \item \textbf{Chọn gì:} Phương án C, chuẩn hóa 4 luật thuần cảm biến + 2 luật chéo bơm có trễ đánh giá \code{PUMP\_EVAL\_DELAY\_S = 10 s} vì trạng thái bơm đi trên topic khác.
+  \item \textbf{Đánh đổi:} Đổi lại chi phí bộ nhớ JVM/Python worker trong \code{spark\_streaming} (phải đặt \code{mem\_limit = 4g} ở commit \code{4eb2470}), nhưng giữ toàn bộ logic cảnh báo bằng Python thuần dễ kiểm thử đơn vị độc lập khỏi Spark.
+\end{itemize}
+
+\subsection{ADR-0006: Thiết kế Data Lake HDFS và tách ứng dụng Spark Bronze (Q1)}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Vấn đề:} Chạy ghi Parquet dài hạn (Q1/Q6) chung JVM Spark với các luồng thời gian thực (\code{Q2--Q5}) dễ gây kéo chậm trigger 5~s hoặc làm sập dashboard khi HDFS bảo trì/dừng.
+  \item \textbf{Phương án:} (A) Gộp tất cả 7 query trong một container Spark; (B) Tách riêng \code{spark\_bronze} (\code{Q1}, \code{Q6}) chạy ở nhịp trigger 60~s / 5~phút với checkpoint nằm chung trên HDFS.
+  \item \textbf{Chọn gì:} Phương án B; dùng Spark file sink gốc có \code{\_spark\_metadata} và gom partition trước khi ghi (\code{coalesce}).
+  \item \textbf{Đánh đổi:} Tốn thêm $\approx 1,2\text{ GiB}$ RAM cho JVM thứ hai (\code{mem\_limit = 2g}), bù lại đã chứng minh trong kịch bản \code{F7} rằng ngay cả khi tắt hẳn Datanode 2 phút, các trang giám sát thời gian thực (\code{Q2--Q5}) hoàn toàn không bị gián đoạn.
+\end{itemize}
+
+\subsection{ADR-0007: Tác vụ B0 Silver và chuyển nguồn thống kê ngày B1 sang Silver}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Vấn đề:} \code{ADR-0005} ban đầu cho \code{B1} đọc từ bảng Cassandra \code{iot.sensor\_readings}, nhưng Cassandra chỉ giữ TTL 30 ngày và không lưu bản ghi hỏng để đối soát chất lượng.
+  \item \textbf{Phương án:} (A) Giữ B1 đọc Cassandra; (B) Thêm tác vụ \code{B0} khử trùng tuyệt đối từ Bronze sang Silver (\code{min\_by} theo thứ tự Kafka), đồng thời trỏ \code{B1} đọc từ Silver (giữ cờ \code{--source cassandra} cho dự phòng).
+  \item \textbf{Chọn gì:} Phương án B; dùng \code{partitionOverwriteMode=dynamic} ghi đè đúng phân vùng \code{date=} có thay đổi.
+  \item \textbf{Đánh đổi:} Tăng thêm 1 bước chạy lô ($\approx 24\text{--}31\text{ s}$/ngày ở chế độ demo), nhưng xóa bỏ triệt để sự sai lệch giữa Batch và Stream — thống kê ngày hoàn toàn tái lập được sau bất kỳ đợt backfill hay bản ghi trễ nào vượt quá watermark 2 phút.
+\end{itemize}
+
+\subsection{ADR-0011: Quy trình Backfill lịch sử tách biệt khỏi luồng Realtime}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Vấn đề:} Huấn luyện mô hình học máy \code{B3} cần dữ liệu nhiều tuần (14--30 ngày), nhưng nếu bơm dữ liệu quá khứ vào topic thật \code{iot.sensor.raw} sẽ làm bẩn biểu đồ realtime, bật hàng loạt cảnh báo giả và tràn bộ nhớ Spark watermark.
+  \item \textbf{Phương án:} (A) Phát nhanh qua đường chính và đánh dấu cờ lọc ở khắp nơi; (B) Tách kênh topic \code{backfill.\{run\_id\}.*} và không gian HDFS \code{/iot/backfills/\{run\_id\}/} riêng biệt.
+  \item \textbf{Chọn gì:} Phương án B; đọc bằng \code{startingOffsets=earliest} + \code{endingOffsets=latest}, chạy lần lượt chuỗi \code{backfill\_ingest $\to$ B0 $\to$ B2 $\to$ B3}.
+  \item \textbf{Đánh đổi:} Cần dọn topic backfill trên Kafka khi không còn dùng (như ghi nhận trong E4 có 2,29~GB dữ liệu test \code{bf-30d}), nhưng bảo vệ tuyệt đối luồng vận hành thực tế không bị nhiễu.
+\end{itemize}
+
+\subsection{ADR-0013: Điều phối Batch DAG kèm khóa \code{flock} thay cho Apache Airflow}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Vấn đề:} Cần điều phối phụ thuộc giữa \code{B0 $\to$ B1 $\to$ B2} hàng ngày, \code{B3} hàng tuần và dọn dữ liệu cũ (\code{retention}), đồng thời cấm hai tiến trình ghi đè lên cùng một phân vùng HDFS khi người vận hành chạy \code{rerun-day} thủ công.
+  \item \textbf{Phương án:} (A) Dựng cụm Airflow (webserver + scheduler + worker + PostgreSQL); (B) Viết bộ lập lịch Python nhẹ chạy trong container \code{spark\_batch} dùng khóa tệp hệ điều hành \code{fcntl.flock} trên volume \code{batch\_state}.
+  \item \textbf{Chọn gì:} Phương án B; lưu trạng thái hoàn tất từng ngày (\code{state.json}) và khóa độc quyền không chặn (\code{LOCK\_EX | LOCK\_NB}) với tùy chọn chờ khi chạy tay.
+  \item \textbf{Đánh đổi:} Không có giao diện web DAG đồ họa như Airflow, nhưng tiết kiệm ngay $\approx 1,5\text{--}2\text{ GiB}$ RAM quý giá để nhường tài nguyên cho cụm Spark và Cassandra trên máy 16~GiB RAM, trong khi vẫn hỗ trợ đầy đủ khóa chống đụng độ và retry từng bước.
+\end{itemize}
+
+\subsection{ADR-0003: Trọng tài ưu tiên điều khiển bơm và Idempotency}
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Vấn đề:} Người quản trị bấm tắt/bật bơm khẩn cấp trong khi bộ lập lịch định kỳ hoặc bộ tưới tự động cũng chuẩn bị phát lệnh; đồng thời thao tác bấm đúp hoặc lỗi mạng ở Frontend có thể gửi trùng lệnh HTTP.
+  \item \textbf{Phương án:} (A) Xử lý ai gửi sau thắng (last-write-wins); (B) Trọng tài tập trung tại \code{data\_processor} theo bậc ưu tiên \code{manual > schedule > auto}, giữ khóa có hạn tại Redis (\code{PEXPIREAT}) và bắt buộc header \code{Idempotency-Key}.
+  \item \textbf{Chọn gì:} Phương án B; lệnh thủ công giữ quyền mặc định 900~s, lệnh từ schedule/auto có ưu tiên thấp hơn nhận HTTP \code{409 Conflict} ngay tại API.
+  \item \textbf{Đánh đổi:} Phải đồng bộ giải phóng khóa Redis khi thiết bị phản hồi lỗi/quá hạn (\code{ActuatorFeedback}), nhưng bảo đảm tuyệt đối an toàn canh tác ngoài thực địa.
+\end{itemize}

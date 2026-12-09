@@ -1,0 +1,94 @@
+\chapter{Giới thiệu}
+
+\section{Bối cảnh và động lực}
+
+Trong nông nghiệp chính xác hiện đại, nhà kính thông minh không còn dừng ở việc đọc một vài giá trị nhiệt độ đơn lẻ rồi bật tắt thủ công. Một cơ sở canh tác quy mô trung bình bao gồm nhiều nhà kính chia thành nhiều tiểu khu vực (\emph{zone}), mỗi khu vực tích hợp dày đặc các cảm biến vi khí hậu (nhiệt độ không khí, độ ẩm không khí, cường độ ánh sáng, nồng độ $\text{CO}_2$), cảm biến giá thể/đất (nhiệt độ đất, độ ẩm đất, pH, độ dẫn điện EC), cùng cảm biến thủy lực dùng chung cho hệ thống tưới nhỏ giọt (mực nước bồn chứa cấp nhà kính và lưu lượng nước cấp khu vực). Bên cạnh luồng dữ liệu đo đạc phát sinh liên tục, hệ thống còn phải vận hành vòng điều khiển cơ cấu chấp hành (máy bơm tưới) theo ba nguồn tác động đồng thời: điều khiển thủ công từ người vận hành, lịch tưới định kỳ và gợi ý tự động.
+
+Nếu xây dựng theo mô hình phần mềm truyền thống — thiết bị gửi thẳng dữ liệu lên API hoặc một cơ sở dữ liệu quan hệ duy nhất, rồi ứng dụng web truy vấn trực tiếp bảng thô — hệ thống sớm gặp ba điểm nghẽn nghiêm trọng:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Xung đột tải đọc/ghi (\emph{OLTP vs.\ OLAP}):} Hàng triệu bản ghi chuỗi thời gian tích lũy nhanh chóng làm phình chỉ mục, khiến các truy vấn tổng hợp nhiều ngày hoặc huấn luyện mô hình dự báo tranh chấp tài nguyên I/O với luồng hiển thị thời gian thực vốn đòi hỏi phản hồi dưới vài chục mili-giây.
+  \item \textbf{Dễ mất hoặc sai lệch dữ liệu khi gián đoạn mạng:} Thiết bị IoT gửi bản ghi trùng lặp khi thử lại (\emph{retry}), gửi muộn sau sự cố mất kết nối (\emph{late data}), hoặc phát sinh dữ liệu hỏng do lỗi cảm biến. Nếu không tách rõ tầng thu thập bất biến (\emph{append-only log}) khỏi tầng phục vụ và tầng làm sạch, mọi sai sót trong logic xử lý sẽ phá hủy dữ liệu gốc không thể tái dựng.
+  \item \textbf{Thiếu hợp đồng dữ liệu thống nhất:} Khi mã nguồn mô phỏng, dịch vụ tiếp nhận, tác vụ Spark và giao diện web định nghĩa rời rạc tên cảm biến, đơn vị đo hay ngưỡng cảnh báo, hệ thống rất dễ phát sinh sai lệch âm thầm mỗi khi nâng cấp.
+\end{enumerate}
+
+Đề tài hướng tới giải quyết bài toán này bằng một nền tảng thu thập và xử lý dữ liệu lớn hoàn chỉnh theo \textbf{kiến trúc Lambda} kết hợp \textbf{hồ dữ liệu Medallion} trên cụm container Docker, nối thông suốt từ tầng biên cảm biến MQTT tới lưu trữ ba tầng, phân tích lô, học máy và giao diện giám sát vận hành trực tiếp.
+
+\section{Thách thức bài toán}
+
+Bảng~\ref{tab:ch1-challenges} tổng hợp năm thách thức kỹ thuật cốt lõi của bài toán nhà kính thông minh và ánh xạ tương ứng tới các quyết định thiết kế trong Chương~4.
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{L{3.2cm}L{5.6cm}L{5.2cm}}
+\toprule
+\textbf{Thách thức} & \textbf{Biểu hiện kỹ thuật trong nhà kính} & \textbf{Giải pháp kiến trúc (Chương~4)} \\
+\midrule
+Chu kỳ đa tần số và mất kết nối biên & 10 cảm biến gửi ở nhiều chu kỳ (2~s đến 60~s), chia hai phạm vi \code{zone} và \code{greenhouse}; mất mạng gây trùng lặp hoặc câm thiết bị. & Gán \code{message\_id} bất biến tại nguồn; bridge xác nhận \code{PUBACK} sau Kafka ACK; Q4 giữ trạng thái phát hiện im lặng theo \code{stale\_after\_s}. \\
+\midrule
+Dữ liệu đến muộn và bản ghi sai chuẩn & Gói tin đi trễ 30--300~s, sai định dạng JSON, lệch đơn vị hoặc vượt ngưỡng vật lý cần được giữ lại để kiểm toán nhưng không làm bẩn bảng phục vụ. & Tầng Bronze lưu nguyên bản gốc kèm nhãn \code{quality}/\code{error\_reason}; \code{Q3} dùng watermark 2 phút; \code{Q2/Q5} chỉ phục vụ bản ghi \code{valid}. \\
+\midrule
+Phân tách truy vấn nóng và phân tích lịch sử & Màn hình giám sát cần trạng thái tức thời (<50~ms), lịch sử giờ cần truy xuất theo vùng/cảm biến, còn huấn luyện ML cần quét 30 ngày. & Phân tầng nóng--ấm--lạnh: Redis (Lua đơn điệu) + Cassandra TWCS (khóa phân vùng có \code{day}) + HDFS Parquet (Silver/Gold). \\
+\midrule
+Điều khiển bơm an toàn khi mạng chập chờn & Nhiều nguồn cùng gửi lệnh tưới (thủ công, lịch, tự động); gửi lại lệnh mạng có thể gây tưới đè hoặc bật bơm quá hạn. & Trọng tài ưu tiên + \code{Idempotency-Key} tại \code{data\_processor}; topic lệnh kèm \code{expires\_at} và lưu vết trùng lặp bền ở thiết bị. \\
+\midrule
+Giới hạn phần cứng máy chủ đơn nút & Vận hành toàn stack 16 dịch vụ (Kafka, Spark, HDFS, Cassandra, Redis, Web/API) trên máy 15,45~GiB RAM không được xảy ra OOM. & Tách riêng Spark Streaming phục vụ (\code{Q2--Q5}) khỏi Spark Bronze (\code{Q1/Q6}), điều phối batch tuần tự theo khóa \code{flock}, đặt \code{mem\_limit} tường minh. \\
+\bottomrule
+\end{tabular}
+\caption{Tổng hợp thách thức bài toán và giải pháp thiết kế tương ứng.}
+\label{tab:ch1-challenges}
+\end{table}
+
+\section{Phát biểu bài toán}
+
+Cho mô hình hạ tầng canh tác mặc định gồm $G=3$ nhà kính (\code{gh01}--\code{gh03}), mỗi nhà kính gồm $Z=4$ khu vực (\code{z1}--\code{z4}) — tạo thành 12 khu vực canh tác — được giám sát bởi $S=10$ loại cảm biến gồm 9 cảm biến cấp khu vực và 1 cảm biến mực nước cấp nhà kính, tương ứng $3 \times (4 \times 9 + 1) = 111$ luồng đo liên tục, cùng 12 máy bơm tưới có khả năng điều khiển hai chiều.
+
+Hệ thống cần tiếp nhận luồng bản ghi định danh theo hợp đồng chuẩn \code{sensor\_event.v1} qua giao thức MQTT QoS~1, đồng thời xử lý các luồng phụ gồm trạng thái bơm, kết quả thực thi lệnh và nhãn lỗi mô phỏng (\emph{ground truth}), để bảo đảm đồng thời hai nhánh đầu ra:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Nhánh tốc độ cao (\emph{Speed Layer}):} Cập nhật trạng thái mới nhất tức thời không lùi theo thời gian; lưu chuỗi thời gian thô và tổng hợp cửa sổ 1 phút cho API truy vấn; phát hiện và đóng/mở tự động 6 luật cảnh báo theo trạng thái; và lưu trữ nguyên vẹn mọi bản tin xuống hồ dữ liệu thô.
+  \item \textbf{Nhánh xử lý lô (\emph{Batch Layer}):} Khử trùng dữ liệu theo \code{message\_id} sang tầng Silver; tổng hợp thống kê theo ngày địa phương (\code{Asia/Ho\_Chi\_Minh}); tính ma trận tương quan $10 \times 10$ và đối chiếu bộ phát hiện bất thường với nhãn chuẩn; đồng thời trích xuất đặc trưng 5 phút để huấn luyện và đánh giá mô hình dự báo độ ẩm đất sau 30 phút.
+\end{itemize}
+
+\section{Mục tiêu định lượng}
+
+Bảng~\ref{tab:ch1-goals} tổng hợp các chỉ tiêu định lượng để đối chiếu với kết quả đo tại Mục~6.6. Thông lượng, độ trễ và toàn vẹn dữ liệu lấy nguyên từ tài liệu thiết kế (\code{docs/design/bigdata-design.md}); các chỉ tiêu còn lại do nhóm bổ sung trong quá trình hiện thực để có tiêu chí kiểm chứng cho từng tầng (cột \emph{Nguồn}).
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{L{3.2cm}L{3.6cm}L{4.4cm}L{1.9cm}L{1.9cm}}
+\toprule
+\textbf{Chỉ tiêu} & \textbf{Mục tiêu} & \textbf{Cách kiểm chứng} & \textbf{Nguồn} & \textbf{Tham chiếu} \\
+\midrule
+Thông lượng tải bền vững & $\ge$ \textbf{5.000 msg/s} trên một máy & Benchmark \code{E1} (bậc tải 100$\to$5.000 msg/s, xác nhận 15 phút) & Thiết kế & Mục~6.2 \\
+Độ trễ cảm biến $\to$ dashboard & p95 $\le 10\text{ s}$ & Mẫu \code{/pipeline/metrics} 30 phút và \code{E2} & Thiết kế & Mục~6.2, 6.5 \\
+Toàn vẹn & 100\% bản ghi thô lên HDFS, không thất thoát qua các tầng & Đối chiếu Kafka $=$ Bronze và Silver $=$ Cassandra qua \code{E4}, \code{verify\_q1/q2/q6} & Thiết kế & Mục~6.2, 6.3 \\
+Độ trễ truy vấn API thô & p95 $< 50\text{ ms}$ (cửa sổ 1 giờ) & Benchmark \code{E4} (20 cửa sổ trên Cassandra) & Nhóm bổ sung & Mục~6.2 \\
+Phục hồi sự cố & $< 60\text{ s}$, không mất/lùi bản ghi & Kịch bản \code{F1--F11} (nhấn mạnh \code{SIGKILL} \code{F3/E5}) & Nhóm bổ sung & Mục~6.3 \\
+Quỹ tài nguyên vận hành & Không OOM trên máy 16~GiB RAM & Đo \code{Idle} (10 phút) và \code{Demo} (30 phút) & Nhóm bổ sung & Mục~6.5 \\
+Chất lượng phân tích & Đủ 4 phân tích; B2 đạt F1 cao, B3 tốt hơn persistence & Đối chiếu ground truth \code{B2}, kiểm thử 6 ngày cuối trên \code{bf-30d} & Thiết kế (4 phân tích), nhóm (tiêu chí) & Mục~6.4 \\
+\bottomrule
+\end{tabular}
+\caption{Bảng mục tiêu định lượng ban đầu dùng để đối chiếu ở Chương~6.}
+\label{tab:ch1-goals}
+\end{table}
+
+\section{Phạm vi và giả định}
+
+\textbf{Trong phạm vi thực hiện:} (i) Hợp đồng chuẩn hóa duy nhất trong \code{packages/contracts} (danh mục cảm biến, JSON Schema có sẵn trường mở rộng \code{source = simulator|replay|wokwi|device}, CQL, Redis keys, OpenAPI, Data Lake layout) kèm bộ kiểm thử tự động; (ii) Tầng sinh dữ liệu hiện thực bộ mô phỏng vật lý và chèn 8 dạng lỗi (\code{greenhouse\_sim}) cùng cơ chế sinh dữ liệu quá khứ \emph{backfill}; (iii) Cầu nối MQTT--Kafka hai chiều; (iv) Cụm 7 streaming queries trên hai ứng dụng Spark và 4 tác vụ batch (\code{B0--B3}) kèm scheduler khóa \code{flock}, retention và pipeline backfill 30 ngày; (v) API phục vụ trong \code{data\_processor} đi qua \code{api\_gateway} tới giao diện React \code{/bigdata}; (vi) Kịch bản đo tự động toàn bộ hiệu năng \code{E1--E5}, chịu lỗi \code{F1--F11} và tài nguyên.
+
+\textbf{Ngoài phạm vi hiện tại:} Hệ thống chạy trên cụm Docker một máy chủ nên hệ số sao chép (\emph{replication factor}) của Kafka, HDFS và Cassandra đặt bằng~1 (chịu lỗi tiến trình nhưng chưa chịu hỏng đĩa vật lý vĩnh viễn); kết quả dự báo B3 chưa được ghi vào bảng phục vụ và chưa có API đưa lên giao diện (Mục~7.2); và việc đánh giá thông lượng/phân tích sử dụng dữ liệu từ mô phỏng có kiểm soát thay cho cảm biến nông nghiệp thực địa dài ngày.
+
+\section{Cấu trúc báo cáo}
+
+Phần còn lại của báo cáo được tổ chức theo sáu chương và sáu phụ lục như sau:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Chương~2 — Cơ sở lý thuyết và công nghệ:} Phân tích bài toán dưới lăng kính 5V, đối sánh kiến trúc Lambda và Kappa, mô hình Medallion Lakehouse, ngữ nghĩa thời gian/cửa sổ/watermark trong xử lý luồng và phân tích từng công nghệ lõi được chọn.
+  \item \textbf{Chương~3 — Dữ liệu và yêu cầu hệ thống:} Mô tả phương trình vật lý của bộ mô phỏng, danh mục 10 cảm biến, lược đồ \code{sensor\_event.v1}/\code{raw\_envelope.v1}, tính toán quy mô lưu lượng, cơ chế chèn 8 dạng lỗi kèm ground truth và các yêu cầu chức năng/phi chức năng.
+  \item \textbf{Chương~4 — Kiến trúc và thiết kế hệ thống:} Trình bày sơ đồ kiến trúc Lambda tổng thể, luồng đi từng bước của bản ghi và vòng điều khiển bơm, thiết kế 8 Kafka topic, thiết kế lưu trữ 3 tầng Redis/Cassandra/HDFS, độ tin cậy qua 5 chặng và 6 quyết định kiến trúc (ADR).
+  \item \textbf{Chương~5 — Hiện thực các thành phần:} Chi tiết cài đặt 9 phân hệ chính kèm tham số vận hành, bảng query \code{Q1--Q6}, bảng luật cảnh báo, trích đoạn mã nguồn tiêu biểu và giao diện giám sát.
+  \item \textbf{Chương~6 — Triển khai, thực nghiệm và đánh giá:} Báo cáo toàn bộ kết quả triển khai, hiệu năng \code{E1--E5}, kiểm thử chịu lỗi \code{F1--F11}, chất lượng phân tích \code{B2--B3}, tài nguyên vận hành cùng các cập nhật sau mốc 08/12/2026 và đối chiếu mục tiêu Chương~1.
+  \item \textbf{Chương~7 — Kết luận và hướng phát triển:} Tổng kết kết quả đạt được, nhìn nhận thẳng thắn 7 hạn chế hiện hữu và lộ trình mở rộng.
+  \item \textbf{Phụ lục A--F:} Danh mục 10 cảm biến và ngưỡng cảnh báo đầy đủ, lược đồ JSON/CQL, bảng API, lệnh vận hành \code{make}, cây thư mục \code{bigdata/} và kịch bản trình diễn 10--15 phút.
+\end{itemize}
