@@ -7,6 +7,15 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Đăng nhập/TLS tới Cassandra cho mọi client (core, Spark, cassandra_init). Để trống = Cassandra local trong stack,
+# không auth, không TLS. CASSANDRA_SSL_CA_FILE là đường dẫn trong container: file CA phải được mount vào (overlay).
+x-cassandra-client-env: &cassandra-client-env
+  CASSANDRA_USERNAME: ${CASSANDRA_USERNAME:-}
+  CASSANDRA_PASSWORD: ${CASSANDRA_PASSWORD:-}
+  CASSANDRA_SSL: ${CASSANDRA_SSL:-false}
+  CASSANDRA_SSL_CA_FILE: ${CASSANDRA_SSL_CA_FILE:-}
+  CASSANDRA_SSL_CHECK_HOSTNAME: ${CASSANDRA_SSL_CHECK_HOSTNAME:-true}
+
 services:
   web:
     logging: *default-logging
@@ -80,6 +89,7 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: ${CORE_KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
       # Lịch sử (/api/bigdata/readings) đọc Cassandra iot.sensor_readings; vắng thì API đó trả 503.
       CASSANDRA_HOST: ${CORE_CASSANDRA_HOST:-cassandra}
+      <<: *cassandra-client-env
     depends_on:
       redis:
         condition: service_healthy
@@ -411,6 +421,7 @@ services:
         contracts: ./packages/contracts
     environment:
       CASSANDRA_HOST: cassandra
+      <<: *cassandra-client-env
     depends_on:
       cassandra:
         condition: service_healthy
@@ -545,6 +556,7 @@ services:
       GREENHOUSE_TZ: ${GREENHOUSE_TZ:-}  # trống: theo topology.timezone của catalog
       Q5_STARTING_OFFSETS: ${Q5_STARTING_OFFSETS:-latest}
       CASSANDRA_HOST: cassandra
+      <<: *cassandra-client-env
       Q2_STARTING_OFFSETS: ${Q2_STARTING_OFFSETS:-earliest}
       Q2_MAX_OFFSETS_PER_TRIGGER: ${Q2_MAX_OFFSETS_PER_TRIGGER:-50000}
     ports:
@@ -584,6 +596,7 @@ services:
       - batch_state:/var/lib/batch
     environment:
       CASSANDRA_HOST: cassandra
+      <<: *cassandra-client-env
       DAILY_STATS_INTERVAL_S: ${DAILY_STATS_INTERVAL_S:-900}
       DAILY_STATS_FINALIZE_AFTER: ${DAILY_STATS_FINALIZE_AFTER:-00:10}
       DAILY_STATS_SOURCE: ${DAILY_STATS_SOURCE:-silver}

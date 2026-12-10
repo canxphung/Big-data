@@ -14,6 +14,7 @@ from src.adapters.bigdata.actuator_feedback import ActuatorFeedback, FeedbackRun
 from src.adapters.bigdata.cassandra_daily_stats import CassandraDailyStatsRepository
 from src.adapters.bigdata.cassandra_history import CassandraAggregatesRepository, CassandraAlertsRepository
 from src.adapters.bigdata.cassandra_readings import CassandraReadingsRepository
+from src.adapters.bigdata.cassandra_security import cluster_security_options, describe as describe_security
 from src.adapters.bigdata.pump_commands import PumpCommandService, producer_config
 from src.adapters.bigdata.redis_latest_repository import RedisLatestRepository
 from src.adapters.bigdata.device_adapter import BigDataDeviceAdapter
@@ -210,6 +211,12 @@ class ServiceFactory:
             from cassandra.policies import ConstantReconnectionPolicy, RoundRobinPolicy
             from cassandra.query import dict_factory
 
+            try:
+                security = cluster_security_options()
+            except (ValueError, OSError) as exc:  # cấu hình sai: không kết nối, kể cả bằng plaintext
+                self._cassandra_retry_at = now + float(os.getenv("CASSANDRA_RETRY_COOLDOWN_S", "5"))
+                logger.error("Cấu hình Cassandra sai: %s", exc)
+                raise DependencyUnavailable(f"Cấu hình Cassandra sai: {exc}") from exc
             cluster = None
             try:
                 # Mặc định của driver là exponential tới 600 s: Cassandra tắt 2 phút thì lần thử kế tiếp có thể cách
@@ -217,7 +224,8 @@ class ServiceFactory:
                 cluster = Cluster([host], port=int(os.getenv("CASSANDRA_PORT", "9042")), connect_timeout=5,
                                   control_connection_timeout=5, load_balancing_policy=RoundRobinPolicy(),
                                   reconnection_policy=ConstantReconnectionPolicy(
-                                      delay=float(os.getenv("CASSANDRA_RECONNECT_DELAY_S", "2")), max_attempts=None))
+                                      delay=float(os.getenv("CASSANDRA_RECONNECT_DELAY_S", "2")), max_attempts=None),
+                                  **security)
                 session = cluster.connect()
             except Exception as exc:  # noqa: BLE001 - NoHostAvailable, DNS...
                 self._cassandra_retry_at = now + float(os.getenv("CASSANDRA_RETRY_COOLDOWN_S", "5"))
@@ -231,7 +239,7 @@ class ServiceFactory:
             session.default_timeout = 10
             self.services['cassandra_session'] = session
             self._cassandra_retry_at = 0.0
-            logger.info("Đã kết nối Cassandra %s", host)
+            logger.info("Đã kết nối Cassandra %s (%s)", host, describe_security(security))
             return session
 
     @staticmethod

@@ -185,7 +185,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
 
     from pyspark.sql import SparkSession
 
-    from common import lake
+    from common import cassandra_conf, lake
     from common.catalog import load_catalog
 
     parser = argparse.ArgumentParser(description="B1 daily stats → iot.sensor_daily_stats")
@@ -201,12 +201,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     today = datetime.now(ZoneInfo(tz)).date()
     days = sorted({parse_day(value, today) for value in args.date or ["today"]})
     keyspace = os.environ.get("CASSANDRA_KEYSPACE", "iot")
-    spark = (SparkSession.builder.appName("greenhouse-daily-stats")
-             .config("spark.sql.session.timeZone", "UTC")
-             .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4"))
-             .config("spark.cassandra.connection.host", os.environ.get("CASSANDRA_HOST", "cassandra"))
-             .config("spark.cassandra.connection.port", os.environ.get("CASSANDRA_PORT", "9042"))
-             .getOrCreate())
+    builder = (SparkSession.builder.appName("greenhouse-daily-stats")
+               .config("spark.sql.session.timeZone", "UTC")
+               .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4")))
+    spark = cassandra_conf.configure(builder).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     try:
         for day in days:

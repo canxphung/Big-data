@@ -307,6 +307,8 @@ HDFS UI: `http://localhost:${HDFS_UI_PUBLISH_PORT:-9870}` (Utilities → Browse 
 | `CHECKPOINT_DIR` | `/checkpoints` | Thư mục checkpoint |
 | `Q5_ENABLED`, `Q2_ENABLED` | `true` | Bật/tắt từng query |
 | `CASSANDRA_HOST`/`PORT`, `CASSANDRA_KEYSPACE`, `CASSANDRA_READINGS_TABLE` | `cassandra`/`9042`, `iot`, `sensor_readings` | Đích của Q2 |
+| `CASSANDRA_USERNAME`/`PASSWORD` | trống | PasswordAuthenticator; đặt cả hai hoặc bỏ trống cả hai. Dùng chung cho Q2–Q4, B1, B2 ([common/cassandra_conf.py](common/cassandra_conf.py)) |
+| `CASSANDRA_SSL`, `CASSANDRA_SSL_CA_FILE` | `false`, trống | TLS tới Cassandra. CA dạng PEM được đổi sang truststore JKS bằng `keytool` lúc tạo SparkSession; trống = kho CA của JVM. Connector 3.5.1 không kiểm hostname (chỉ kiểm CA) và mặc định chỉ có cipher CBC đã bị JDK 11 tắt, nên code đặt sẵn danh sách TLS 1.3/ECDHE-GCM |
 | `Q2_STARTING_OFFSETS` | `earliest` | Lần chạy đầu của Q2 |
 | `Q2_MAX_OFFSETS_PER_TRIGGER` | `50000` | Kích thước batch tối đa khi đọc bù |
 | `Q2_FAIL_ON_DATA_LOSS` | `true` | Dừng khi offset đã hết retention (Q3 dùng chung) |

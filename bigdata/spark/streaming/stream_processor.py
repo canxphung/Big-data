@@ -139,14 +139,15 @@ def config_from_env(catalog: dict, env: Mapping[str, str] = os.environ) -> Confi
 def build_spark(cfg: Config):
     from pyspark.sql import SparkSession
 
-    spark = (SparkSession.builder.appName("greenhouse-stream-processor")
-             .config("spark.sql.session.timeZone", "UTC")
-             .config("spark.sql.shuffle.partitions", str(cfg.shuffle_partitions))
-             .config("spark.sql.streaming.stopGracefullyOnShutdown", "true")
-             .config("spark.scheduler.mode", "FAIR")
-             .config("spark.cassandra.connection.host", cfg.cassandra_host)
-             .config("spark.cassandra.connection.port", str(cfg.cassandra_port))
-             .getOrCreate())
+    from common import cassandra_conf
+
+    builder = (SparkSession.builder.appName("greenhouse-stream-processor")
+               .config("spark.sql.session.timeZone", "UTC")
+               .config("spark.sql.shuffle.partitions", str(cfg.shuffle_partitions))
+               .config("spark.sql.streaming.stopGracefullyOnShutdown", "true")
+               .config("spark.scheduler.mode", "FAIR"))
+    # Host/port lấy từ Config; đăng nhập và TLS từ env CASSANDRA_* (common/cassandra_conf.py).
+    spark = cassandra_conf.configure(builder, host=cfg.cassandra_host, port=cfg.cassandra_port).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
 
