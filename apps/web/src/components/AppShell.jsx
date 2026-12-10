@@ -24,7 +24,7 @@ import { AdminGate, PermissionGate } from "../contexts/AuthContext";
 import { useAuth } from "../contexts/authContextStore";
 import { usePolling } from "../hooks/usePolling";
 import { getAlerts, getCatalog, getZones } from "../utils/bigdataService";
-import { PERMISSIONS } from "../utils/constants";
+import { AI_ENABLED, PERMISSIONS } from "../utils/constants";
 import { formatAlertMessage, formatRuleLabel } from "../pages/Zones/zoneFormat";
 import NotificationButton from "./NotificationButton";
 import BrandLogo from "./ui/BrandLogo";
@@ -54,13 +54,13 @@ const NAV_GROUPS = [
     label: "Phân tích",
     items: [
       { name: "Báo cáo", path: "/reports", icon: FileText, permission: PERMISSIONS.VIEW_REPORTS },
-      ...(import.meta.env.VITE_AI_ENABLED === "false"
-        ? []
-        : [
+      ...(AI_ENABLED
+        ? [
             { name: "Trợ lý AI", path: "/ai-chat", icon: Bot, permission: PERMISSIONS.VIEW_DASHBOARD },
             { name: "Khuyến nghị AI", path: "/ai-recommendations", icon: Lightbulb, permission: PERMISSIONS.VIEW_REPORTS },
             { name: "Phân tích AI", path: "/advanced-analytics", icon: TrendingUp, permission: PERMISSIONS.VIEW_REPORTS },
-          ]),
+          ]
+        : []),
     ],
   },
   {

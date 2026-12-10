@@ -4,6 +4,8 @@ MODE ?= bigdata
 # service thực sự đổi mới bị tạo lại.
 export BUILDX_NO_DEFAULT_ATTESTATIONS ?= 1
 AI ?= 0
+# Web chỉ có 3 trang AI khi bật profile ai; ai_service tắt thì các trang đó chỉ báo lỗi. AI là công tắc duy nhất.
+export VITE_AI_ENABLED := $(if $(filter 1,$(AI)),true,false)
 PIPELINE ?= 0
 SERVER ?= 0
 DEV_SMALL ?= 0

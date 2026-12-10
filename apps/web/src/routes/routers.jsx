@@ -8,6 +8,7 @@ import SignUp from "../pages/SignUp/SignUp";
 import Unauthorized from "../pages/Authentication/Unauthorized";
 import NotFound from "../pages/Authentication/NotFound";
 import { AdminOnlyRoute, AuthLayout, ProtectedRoute } from "./RouteGuards";
+import { AI_ENABLED } from "../utils/constants";
 
 const About = lazy(() => import("../pages/FAQ/About"));
 const Reports = lazy(() => import("../pages/Reports/Reports"));
@@ -15,9 +16,10 @@ const Schedule = lazy(() => import("../pages/Schedule/Schedule"));
 const User = lazy(() => import("../pages/Authentication/User"));
 const Admin = lazy(() => import("../pages/Authentication/Admin"));
 const ConfigDevice = lazy(() => import("../pages/Configdevice/ConfigDevice"));
-const AIRecommendations = lazy(() => import("../pages/AI/AIRecommendations"));
-const AIChat = lazy(() => import("../pages/AI/AIChat"));
-const AdvancedAnalytics = lazy(() => import("../pages/AI/AdvancedAnalytics"));
+// Trang AI chỉ có khi build với VITE_AI_ENABLED=true (utils/constants.js); tắt thì /ai-* rơi vào NotFound.
+const AIRecommendations = AI_ENABLED ? lazy(() => import("../pages/AI/AIRecommendations")) : null;
+const AIChat = AI_ENABLED ? lazy(() => import("../pages/AI/AIChat")) : null;
+const AdvancedAnalytics = AI_ENABLED ? lazy(() => import("../pages/AI/AdvancedAnalytics")) : null;
 const ZonesDashboard = lazy(() => import("../pages/Zones/ZonesDashboard"));
 const ZoneDetail = lazy(() => import("../pages/Zones/ZoneDetail"));
 const AlertsPage = lazy(() => import("../pages/Zones/AlertsPage"));
@@ -99,18 +101,13 @@ export const router = createBrowserRouter([
                 path: "/config-device",
                 element: <ConfigDevice />,
               },
-              {
-                path: "/ai-recommendations",
-                element: <AIRecommendations />,
-              },
-              {
-                path: "/ai-chat",
-                element: <AIChat />,
-              },
-              {
-                path: "/advanced-analytics",
-                element: <AdvancedAnalytics />,
-              },
+              ...(AI_ENABLED
+                ? [
+                    { path: "/ai-recommendations", element: <AIRecommendations /> },
+                    { path: "/ai-chat", element: <AIChat /> },
+                    { path: "/advanced-analytics", element: <AdvancedAnalytics /> },
+                  ]
+                : []),
               {
                 element: <AdminOnlyRoute />,
                 children: [

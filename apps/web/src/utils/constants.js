@@ -3,6 +3,11 @@ import { CHART_SERIES } from "./chartTheme";
 
 export const API_BASE_URL = (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.VITE_API_BASE_URL) || "http://localhost:8000/api/v1"; // Gateway URL (mặc định port 8000)
 
+// 3 trang AI (Trợ lý, Khuyến nghị, Phân tích) gọi ai_service, chỉ chạy khi bật profile `ai`. Mặc định tắt: menu và
+// route không có, gõ thẳng /ai-* ra 404. `make up AI=1` build web với VITE_AI_ENABLED=true; chạy `npm run dev` thì
+// đặt trong apps/web/.env. Vite thay giá trị lúc build, nên đổi cờ phải build lại web.
+export const AI_ENABLED = import.meta.env.VITE_AI_ENABLED === "true";
+
 // Service prefixes theo API Gateway routing
 export const USER_AUTH_PREFIX = "";  // Gateway đã xử lý prefix
 export const CORE_OPERATIONS_PREFIX = "";  // Gateway đã xử lý prefix

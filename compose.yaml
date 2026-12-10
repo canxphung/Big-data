@@ -16,6 +16,7 @@ services:
       context: ./apps/web
       args:
         VITE_API_BASE_URL: /api/v1
+        VITE_AI_ENABLED: ${VITE_AI_ENABLED:-false}  # `make up AI=1` đặt true: hiện 3 trang AI
     ports:
       - "127.0.0.1:${WEB_PUBLISH_PORT:-5173}:80"
     depends_on:

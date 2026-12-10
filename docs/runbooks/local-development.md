@@ -54,8 +54,10 @@ Gateway và web chờ backend healthy; AI không nằm trong dependency bắt bu
   10 × 8, tần suất ×5; `SIM_PROFILE=load` là 50 × 10, tần suất ×10. Ba biến để trống ở đầu lệnh là cần
   thiết nếu `.env` cũ còn topology/tần suất riêng, vì giá trị riêng thắng preset. Chỉ bật medium/load
   khi chạy benchmark riêng, không cùng batch.
-- `make up MODE=bigdata AI=1`: bật thêm profile AI/PostgreSQL. Resolver Python đã được kiểm
-  bằng build thật; kết quả smoke nền không bao gồm AI và chưa thay cho kiểm chứng API AI end-to-end.
+- `make up MODE=bigdata AI=1`: bật thêm profile AI/PostgreSQL và build web với `VITE_AI_ENABLED=true` để hiện
+  3 trang AI (Trợ lý, Khuyến nghị, Phân tích). Không có `AI=1` thì web ẩn chúng: không có menu, gõ thẳng `/ai-*`
+  ra 404. Resolver Python đã được kiểm bằng build thật; kết quả smoke nền không bao gồm AI và chưa thay cho kiểm
+  chứng API AI end-to-end.
 - `make up MODE=tools`: chỉ MongoDB/Redis, dùng `docker compose exec` để truy cập.
 - `make up MODE=pipeline`: chỉ pipeline Big Data (Mosquitto, Kafka KRaft, tạo topic,
   bridge MQTT ↔ Kafka, simulator, Spark Q1–Q6, HDFS/Cassandra/Redis và batch scheduler).
