@@ -351,6 +351,33 @@ services:
     networks: [iot_network]
     restart: unless-stopped
 
+  # Replay Intel Berkeley Lab 2004 (greenhouse_sim/intel_lab.py) qua MQTT như thiết bị, source=replay. Dữ liệu tải bằng
+  # `make intel-lab-data`; chạy bằng `make replay-intel-lab`. Mặc định gh11–gh13, chạy song song simulator gh01–gh03.
+  # Image của simulator (build ở service simulator); chạy xong thì dừng, không restart.
+  replay_intel_lab:
+    logging: *default-logging
+    profiles: [replay]
+    image: da_cnpm_242-simulator:local
+    entrypoint: [python, -m, greenhouse_sim.intel_lab]
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      REPLAY_FILE: /datasets/intel_lab/data.txt.gz
+      REPLAY_SPEED: ${REPLAY_SPEED:-6}
+      REPLAY_MOTES: ${REPLAY_MOTES:-}
+      REPLAY_GREENHOUSE_START: ${REPLAY_GREENHOUSE_START:-11}
+      REPLAY_FROM: ${REPLAY_FROM:-}
+      REPLAY_TO: ${REPLAY_TO:-}
+    volumes:
+      - ./.cache/datasets/intel_lab:/datasets/intel_lab:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      mqtt_bridge:
+        condition: service_healthy
+    networks: [iot_network]
+    restart: "no"
+
   cassandra:
     logging: *default-logging
     profiles: [pipeline]

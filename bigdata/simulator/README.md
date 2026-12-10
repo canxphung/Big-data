@@ -179,13 +179,60 @@ make backfill-b2 RUN_ID=bf-14d                                                  
 
 Chi tiết và số đo: [ADR-0011](../../docs/adr/0011-backfill.md).
 
+## Replay Intel Berkeley Lab (dữ liệu cảm biến thật)
+
+`greenhouse_sim/intel_lab.py` phát lại bộ dữ liệu
+[Intel Berkeley Research Lab](https://db.csail.mit.edu/labdata/labdata.html) (54 mote, 28/2–3/4/2004, 2,3 triệu dòng
+nhiệt độ/độ ẩm/ánh sáng) qua MQTT như thiết bị thật: đúng `sensor_event.v1`, `source: "replay"`,
+`dataset_id: "intel-lab-2004"`. Bridge, Kafka, Spark, core xử lý như mọi nguồn khác. Khi công bố kết quả dùng bộ này,
+ghi nguồn theo trang MIT.
+
+```bash
+make intel-lab-data          # tải data.txt.gz (34 MB) vào .cache/datasets/intel_lab, kiểm sha256; đã có thì bỏ qua
+make replay-intel-lab        # cần stack pipeline đang chạy; mặc định 12 mote → gh11–gh13 × z1–z4, ×6
+make replay-intel-lab SPEED=20 MOTES=all FROM=2004-03-01 TO_TIME=2004-03-08
+make replay-intel-lab-stop
+docker compose --profile replay logs -f replay_intel_lab   # mốc replay, tiến độ mỗi phút
+
+# Xem nhanh không cần broker
+cd bigdata/simulator
+python3 -m greenhouse_sim.intel_lab --file ../../.cache/datasets/intel_lab/data.txt.gz --dry-run --speed 600 --duration 5
+```
+
+Biến môi trường của service `replay_intel_lab`: `REPLAY_SPEED`, `REPLAY_MOTES` (danh sách, `all`, hoặc trống),
+`REPLAY_GREENHOUSE_START` (mặc định 11), `REPLAY_FROM`/`REPLAY_TO` (giờ lab), `REPLAY_FILE`.
+
+Chính sách (chi tiết trong docstring của module):
+
+- Mỗi mote là một zone, bắt đầu từ gh11 để không trộn với simulator gh01–gh03. Chỉ có temperature, humidity, light;
+  voltage không có trong catalog nên không gửi. Zone replay không có bơm: lệnh bơm từ web tới các zone này không có ack.
+- Phát theo timestamp toàn cục: epoch của mote bị đếm lại từ đầu (khoảng 29/3) nên thứ tự trong file không dùng được;
+  `seq` do replay tự đếm.
+- `event_time` = giờ thật lúc phát, `wall_start + (t_gốc − t_đầu) / speed`; tra ngược giờ gốc từ dòng log
+  `mốc replay`. Chậm hơn lịch quá 30 s (`--max-lag`) thì dời mốc tới hiện tại, không xả dồn bản tin trễ.
+- Giá trị gửi nguyên văn, không làm sạch. Chỉ bỏ dòng không đọc được, mote ngoài 1–54 và NaN.
+
+Pipeline sẽ thấy gì (12 mote mặc định, ×6: khoảng 138 giờ chạy, 4,3 bản tin/s, đo trên file thật):
+
+- 15,9 % nhiệt độ > 80 °C và 11,5 % độ ẩm ngoài 0–100 % (mote yếu pin) → `quality = invalid`, `out_of_range`: không
+  vào Cassandra/aggregate, có alert `out_of_range`.
+- Độ ẩm phòng lab thường dưới 40 % (44 % bản ghi) và ánh sáng dưới 50 lux (25 %) → alert `threshold`. Luật ánh sáng xét
+  giờ địa phương của `event_time` (giờ thật), không phải giờ lab, nên đêm của lab có thể rơi vào 07:00–17:00.
+- Dữ liệu gốc mất gói: 5,8 % khoảng cách giữa hai bản ghi liên tiếp của một mote vượt 90 s giờ lab, tức vượt
+  `stale_after_s` = 15 s ở ×6, ước khoảng 300 lần/giờ `device_silent` trên 12 mote. Tăng `SPEED` sẽ thưa hơn (×20:
+  0,6 %, khoảng 106 lần/giờ). Dưới ×3 thì khoảng thường lệ 31 s cũng vượt 15 s.
+- Web hiện gh11–gh13 (core lấy danh sách zone từ Redis `gh:*:active_zones`); các cảm biến khác của zone trống.
+
 ## Test
 
 ```bash
 make test-bigdata   # python3 -m unittest discover -s bigdata/tests -v
+make test-spark     # gồm test_spark_intel_lab.py: bản tin replay qua bronze và parse
+make test-unit      # gồm test_fetch_intel_lab.py: tải dữ liệu, kiểm sha256
 ```
 
 ## Chưa làm
 
-- Chạy benchmark medium/load trên stack thật; CLI replay dataset ngoài (Intel Lab).
+- Chạy benchmark medium/load trên stack thật.
+- Replay Intel Lab mới chạy dry-run trên file thật, chưa chạy trên stack thật.
 - Trạng thái vật lý (độ ẩm đất, bồn) khởi tạo lại mỗi lần restart.

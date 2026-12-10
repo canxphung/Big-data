@@ -11,7 +11,7 @@ SERVER ?= 0
 DEV_SMALL ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status
+.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop
 
 help:
 	@echo "Available commands:"
@@ -48,6 +48,9 @@ help:
 	@echo "  make backfill RUN_ID=bf-1d START=YYYY-MM-DD [DAYS=1 GREENHOUSES= ZONES= SEED=42 FAULTS=on]"
 	@echo "                       - Sinh lịch sử vào topic backfill.<run_id>.*, nạp vào /iot/backfills/<run_id> (bronze, silver), đối chiếu manifest"
 	@echo "  make backfill-b2 RUN_ID=... - B2 cho mọi ngày của lượt backfill, báo cáo precision/recall gộp"
+	@echo "  make intel-lab-data - Tải data.txt.gz của Intel Berkeley Lab vào .cache/datasets/intel_lab (kiểm sha256)"
+	@echo "  make replay-intel-lab [SPEED=6 MOTES=31,29,...|all FROM=2004-03-01 TO_TIME=...] - Phát Intel Lab qua MQTT"
+	@echo "                       (source=replay, gh11-gh13; cần stack pipeline đang chạy). Dừng: make replay-intel-lab-stop"
 	@echo "  make b3 RUN_ID=... | make b3 [TO=yesterday WINDOW=14] - B3 dự báo độ ẩm đất 30 phút, so persistence/LR/RF/GBT"
 	@echo "  make down            - Stop local Docker Compose services"
 
@@ -164,6 +167,21 @@ backfill:
 backfill-b2:
 	@test -n "$(RUN_ID)" || { echo "cần RUN_ID=..."; exit 2; }
 	$(BATCH_RUN) $(LOCKED) backfill-b2 -- python3 /opt/app/batch/correlation_anomaly.py --backfill $(RUN_ID)
+
+# Replay Intel Berkeley Lab (bigdata/simulator/greenhouse_sim/intel_lab.py): tải dữ liệu (kiểm sha256) rồi phát qua
+# MQTT như thiết bị, source=replay. Cần stack pipeline; mặc định gh11–gh13 chạy song song simulator gh01–gh03.
+REPLAY_COMPOSE = docker compose -f compose.yaml --profile pipeline --profile replay
+intel-lab-data:
+	python3 scripts/fetch_intel_lab.py --dest .cache/datasets/intel_lab
+
+replay-intel-lab: intel-lab-data
+	$(REPLAY_COMPOSE) build simulator
+	REPLAY_SPEED=$(or $(SPEED),$(REPLAY_SPEED),6) REPLAY_MOTES=$(MOTES) REPLAY_FROM=$(FROM) REPLAY_TO=$(TO_TIME) \
+		$(REPLAY_COMPOSE) up -d --no-deps --force-recreate replay_intel_lab
+	@echo "Theo dõi: $(REPLAY_COMPOSE) logs -f replay_intel_lab   Dừng: make replay-intel-lab-stop"
+
+replay-intel-lab-stop:
+	$(REPLAY_COMPOSE) stop replay_intel_lab
 
 # B3 (ADR-0012): scheduler chạy hằng tuần trên lake realtime; chạy tay trên lượt backfill (mọi ngày của lượt) hoặc
 # WINDOW ngày silver realtime tới TO. SerialGC: cấu trúc của G1 tốn thêm ~117 MB ngoài heap, đủ đẩy RAM đỉnh của RF
