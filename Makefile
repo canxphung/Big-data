@@ -11,11 +11,13 @@ SERVER ?= 0
 DEV_SMALL ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop
+.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop env-push env-pull env-check
 
 help:
 	@echo "Available commands:"
 	@echo "  make bootstrap       - Create local .env files from .env.example if missing"
+	@echo "  make env-push|env-pull|env-check [INFISICAL_ENV=dev|staging|prod ONLY=root,auth FORCE=1]"
+	@echo "                       - Lưu/kéo/so các file .env với Infisical (scripts/infisical_env.py)"
 	@echo "  make doctor          - Check runtime, required env via Compose, ports, disk and live endpoints"
 	@echo "  make manifest        - Capture Python/Node/Go/Spark/Java/Scala, images and connector hashes"
 	@echo "  make test-contracts  - Run contract & catalog invariant tests"
@@ -56,6 +58,19 @@ help:
 
 bootstrap:
 	./scripts/bootstrap.sh
+
+# Infisical là nơi lưu chuẩn của các file .env (scripts/infisical_env.py). Đăng nhập: INFISICAL_TOKEN, machine identity
+# trong INFISICAL_CREDENTIALS (mặc định ~/.config/greenhouse/infisical.env, chmod 600), hoặc phiên `infisical login`.
+INFISICAL_ENV ?= dev
+INFISICAL_ARGS = --env $(INFISICAL_ENV) $(if $(ONLY),--only $(ONLY)) $(if $(filter 1,$(FORCE)),--force)
+env-push:
+	python3 scripts/infisical_env.py push $(INFISICAL_ARGS)
+
+env-pull:
+	python3 scripts/infisical_env.py pull $(INFISICAL_ARGS)
+
+env-check:
+	python3 scripts/infisical_env.py check --env $(INFISICAL_ENV) $(if $(ONLY),--only $(ONLY))
 
 doctor:
 	python3 scripts/doctor.py --mode $(MODE)

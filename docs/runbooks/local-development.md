@@ -19,6 +19,11 @@ nếu thiếu hoặc yếu, bootstrap sinh mới và dùng chung cho `.env` gố
 Compose báo lỗi ngay nếu thiếu `JWT_SECRET` hoặc `MONGO_PASSWORD`; gateway và auth từ chối
 khởi động nếu secret ngắn hơn 32 ký tự hoặc là chuỗi mẫu.
 
+Muốn dùng chung env giữa các máy, lưu chúng trên Infisical (environment `dev`): `infisical login`, đặt
+`INFISICAL_PROJECT_ID` (hoặc chạy `infisical init`), rồi `make env-push` ở máy đã có env và `make env-pull` ở máy khác.
+`make env-check` so tên khóa, không in giá trị. Chi tiết và cách dùng trên server:
+[server-deployment.md](server-deployment.md#lưu-env-trên-infisical).
+
 Người dùng tự đăng ký có role `user` và chỉ xem được. Bật bơm, sửa lịch và cấu hình cần role
 trong `CORE_WRITE_ROLES` (mặc định `admin,manager`). Tạo admin bằng
 `docker compose --profile bigdata exec -e ADMIN_EMAIL=… -e ADMIN_PASSWORD=… user_auth_service npm run create-admin`.

@@ -28,13 +28,61 @@ hỗ trợ (A08, gate G5).
 ```bash
 git clone <repo> && cd <repo>
 make bootstrap            # tạo .env, sinh JWT_SECRET, MONGO_PASSWORD, POSTGRES_PASSWORD (không in ra màn hình)
-echo "DOMAIN=greenhouse.example.com" >> .env
+grep -q '^DOMAIN=' .env && sed -i 's/^DOMAIN=.*/DOMAIN=greenhouse.example.com/' .env \
+  || echo "DOMAIN=greenhouse.example.com" >> .env   # .env tạo từ example mới đã có dòng DOMAIN=
 make up MODE=bigdata PIPELINE=1 SERVER=1
 ```
 
 Lần đầu phải build image Spark và Hadoop nên mất khá lâu. `MONGO_PASSWORD` chỉ có hiệu lực khi volume
 `mongodb_data` được tạo lần đầu: trên server mới dùng giá trị bootstrap sinh, **không mang `.env` hay volume local**
 (mật khẩu mặc định cũ `password`) lên server.
+
+## Lưu env trên Infisical
+
+Infisical là nơi lưu chuẩn của 6 file `.env` (gốc, gateway, auth, core, ai, web). Mỗi file là một folder (`/`,
+`/api-gateway`, `/auth`, `/core-operations`, `/ai`, `/web`) trong environment `prod`. Server chỉ đọc. Script:
+[`scripts/infisical_env.py`](../../scripts/infisical_env.py), cần [Infisical CLI](https://infisical.com/docs/cli/overview).
+
+Chuẩn bị một lần:
+
+1. Trên Infisical: tạo project, lấy Project ID. Tạo machine identity `greenhouse-server`, bật Universal Auth, tạo client
+   secret, thêm identity vào project với role **Viewer**.
+2. Trên server, lưu thông tin đăng nhập ngoài repo (script từ chối file mà người khác đọc được):
+
+   ```bash
+   install -d -m 700 ~/.config/greenhouse
+   install -m 600 /dev/null ~/.config/greenhouse/infisical.env
+   cat >> ~/.config/greenhouse/infisical.env <<'EOF'
+   INFISICAL_PROJECT_ID=...
+   INFISICAL_UNIVERSAL_AUTH_CLIENT_ID=...
+   INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET=...
+   # INFISICAL_DOMAIN=https://eu.infisical.com   (EU Cloud hoặc self-host; bỏ trống nếu dùng US Cloud)
+   EOF
+   ```
+
+Lần đầu, khi Infisical chưa có gì: chạy `make bootstrap` và sửa `.env` như mục Cài đặt, tạm nâng identity lên role
+**Member**, đẩy lên, rồi hạ về **Viewer**:
+
+```bash
+make env-push INFISICAL_ENV=prod
+```
+
+Server mới, cài lại, hoặc sau khi sửa giá trị trên Infisical:
+
+```bash
+make env-pull INFISICAL_ENV=prod     # file local khác Infisical thì dừng và liệt kê tên khóa; đúng ý thì thêm FORCE=1
+make up MODE=bigdata PIPELINE=1 SERVER=1
+```
+
+`make env-check INFISICAL_ENV=prod` so tên khóa giữa file local, Infisical và `.env.example`, không in giá trị. Lưu ý:
+
+- Infisical không nhận giá trị rỗng, nên khóa rỗng (như `CASSANDRA_USERNAME=`) không được đẩy lên. Khi pull, khóa đó
+  lấy giá trị trong `.env.example`, thường cũng rỗng.
+- `pull` dựng file từ `.env.example` nên giữ thứ tự và chú thích; khóa không có trong example được ghi ở cuối file.
+- Đổi `MONGO_PASSWORD`/`POSTGRES_PASSWORD` trên Infisical không đổi mật khẩu trong database đã khởi tạo; hai bên phải
+  khớp với volume đang chạy.
+- Client secret của identity là secret duy nhất nằm trên server ngoài các file `.env`. Nghi lộ thì thu hồi và tạo lại
+  trên Infisical.
 
 Tạo tài khoản admin (người dùng tự đăng ký chỉ có quyền xem):
 
