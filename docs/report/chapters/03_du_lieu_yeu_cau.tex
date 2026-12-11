@@ -2,15 +2,14 @@
 
 \section{Nguồn dữ liệu và mô hình vật lý}
 
-Hợp đồng dữ liệu \code{sensor\_event.v1} và \code{raw\_envelope.v1} được thiết kế mở để tiếp nhận nhiều nguồn thiết bị qua trường \code{source} (\code{simulator | replay | wokwi | device}) và \code{ingest\_channel} (\code{mqtt | replay | backfill}). Trong phạm vi mã nguồn hiện tại đã triển khai ba luồng cấp dữ liệu thực thi:
+Hợp đồng bản tin của hệ thống hỗ trợ tiếp nhận dữ liệu từ nhiều nguồn khác nhau (có trường phân biệt nguồn phát như bộ mô phỏng, bộ phát lại dữ liệu thật hay thiết bị phần cứng ngoài thực địa). Trong phạm vi hiện thực đã triển khai ba luồng cấp dữ liệu hoạt động:
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Bộ mô phỏng vật lý thời gian thực (\code{greenhouse\_sim}):} Tự động sinh chuỗi thời gian gắn kết vật lý cho $G \times Z$ khu vực và cơ cấu bơm qua MQTT QoS~1 (\code{source=simulator}, \code{ingest\_channel=mqtt}), cho phép điều chỉnh quy mô từ 10 luồng (\code{dev}) tới hàng nghìn luồng (\code{load}) và chèn 8 dạng lỗi kèm nhãn chuẩn.
-  \item \textbf{Bộ sinh dữ liệu lịch sử cô lập (\code{greenhouse\_sim.backfill}):} Dùng chung mô hình vật lý và bộ sinh lỗi theo \code{seed} xác định nhưng chạy ngoại tuyến ở tốc độ cao trực tiếp vào topic \code{backfill.<run\_id>.*} (\code{ingest\_channel=backfill}), tạo được các tập dữ liệu chuẩn hóa 1--30 ngày (như \code{bf-30d} dài 43,15 triệu bản ghi) phục vụ huấn luyện mô hình \code{B3}.
-  \item \textbf{Bộ phát lại dữ liệu cảm biến thật Intel Berkeley Lab (\code{greenhouse\_sim.intel\_lab}):} Tải và kiểm chứng \code{SHA-256} tập dữ liệu 54 mote tại phòng thí nghiệm Intel Berkeley (\code{data.txt.gz}, 2,31 triệu dòng năm 2004 qua \code{scripts/fetch\_intel\_lab.py}), sắp xếp theo mốc thời gian toàn cục bất chấp vòng lặp \code{epoch} của mote, ánh xạ mặc định 12 mote sang \code{gh11--gh13} để không trộn lẫn với \code{gh01--gh03}, phát lại các chỉ số \code{temperature}, \code{humidity}, \code{light} qua MQTT (\code{source=replay}, \code{dataset\_id=intel-lab-2004}) và giữ nguyên cả các giá trị lỗi ngoài dải vật lý của mote yếu pin để kiểm chứng cơ chế gắn nhãn \code{out\_of\_range}.
+  \item \textbf{Bộ mô phỏng vật lý thời gian thực:} Sinh chuỗi thời gian gắn kết vật lý cho $G \times Z$ khu vực và cơ cấu bơm qua MQTT QoS~1, cho phép mở rộng quy mô từ vài chục luồng phát triển lên hàng nghìn luồng đo tải, đồng thời hỗ trợ chèn 8 dạng lỗi có nhãn chuẩn.
+  \item \textbf{Bộ sinh dữ liệu lịch sử cô lập (\emph{backfill}):} Dùng chung mô hình vật lý và bộ sinh lỗi theo hạt giống ngẫu nhiên xác định nhưng chạy ngoại tuyến ở tốc độ cao vào kênh Kafka riêng, tạo các tập dữ liệu 14 ngày hoặc 30 ngày phục vụ kiểm thử phân tích lô và huấn luyện học máy.
+  \item \textbf{Bộ phát lại dữ liệu cảm biến thật Intel Berkeley Lab:} Đọc tệp dữ liệu thực địa từ 54 nút cảm biến không dây \emph{Mica2Dot} của phòng thí nghiệm Intel Berkeley năm 2004 \cite{intel2004}, sắp xếp lại theo mốc thời gian toàn cục và phát qua MQTT trên dải nhà kính tách biệt (\code{gh11--gh13}) để kiểm chứng cơ chế phát hiện lỗi ngoài dải vật lý và mất gói thực tế.
 \end{enumerate}
-\emph{Lưu ý phạm vi:} Luồng \code{replay} đã hoàn tất mã nguồn, kiểm thử đơn vị/Spark và dry-run trên tệp thật (chưa chạy trên stack Docker đầy đủ); riêng nguồn mở rộng còn lại là firmware ESP32 trên Wokwi kết nối broker hybrid (\code{wokwi}) mới có trường tương thích trong hợp đồng v1.1 và nằm ở danh mục chưa triển khai (\code{A08-04 NOT\_RUN}) tại Chương~7.
 
-Trong \code{bigdata/simulator/greenhouse\_sim/model.py}, trạng thái môi trường của từng khu vực tiến triển liên tục theo chu kỳ ngày đêm tại múi giờ \code{Asia/Ho\_Chi\_Minh}. Mô hình ánh sáng nhân tạo ($L_{\max} = 9.000\text{ lux}$), nhiệt độ không khí ($T_{\text{night}} = 22^\circ\text{C}$, $T_{\text{day}} = 32^\circ\text{C}$, hằng số thời gian $\tau_T = 900\text{ s}$) và cân bằng độ ẩm đất $\theta$ chịu đồng thời quá trình bốc thoát hơi nước $E_T$ và lưu lượng tưới $I$:
+Trong mô hình vật lý của bộ mô phỏng, trạng thái vi khí hậu từng khu vực tiến triển theo chu kỳ ngày đêm tại múi giờ địa phương (\code{Asia/Ho\_Chi\_Minh}). Cường độ ánh sáng ($L_{\max} = 9.000\text{ lux}$), nhiệt độ không khí ($T_{\text{night}} = 22^\circ\text{C}$, $T_{\text{day}} = 32^\circ\text{C}$) và cân bằng độ ẩm đất $\theta$ chịu đồng thời quá trình bốc thoát hơi nước $E_T$ và lưu lượng tưới $I_{\text{pump}}$:
 \begin{equation}
   L = L_{\max} \cdot s(t) \cdot c_{\text{cloud}} \cdot k_{\text{zone}}, \qquad
   T_{\text{target}} = T_{\text{night}} + (T_{\text{day}} - T_{\text{night}})\frac{L}{L_{\max}} + \Delta T_{\text{zone}},
@@ -21,77 +20,71 @@ Trong \code{bigdata/simulator/greenhouse\_sim/model.py}, trạng thái môi trư
   \theta_{t+\Delta t} &= \operatorname{clamp}\!\left(\theta_t - E_T + I_{\text{pump}},\, 0,\, 100\right),
   \label{eq:sim-soil-moisture}
 \end{align}
-trong đó $K_{ET} = 1{,}5\text{ \%/giờ}$ và tốc độ bù ẩm khi bơm bật là $R_{\text{pump}} = 1{,}5\text{ \%/phút}$. Độ ẩm không khí tỷ lệ nghịch với nhiệt độ không khí quanh mức 65--85\%, nồng độ $\text{CO}_2$ giảm ban ngày do quang hợp và tăng ban đêm do hô hấp thực vật, qua đó tạo ra các mối tương quan vật lý rõ rệt mà tầng lô (\code{B2}, \code{B3}) sẽ học và kiểm chứng ở Chương~6. Mỗi phép đo còn cộng thêm nhiễu Gaussian $\mathcal{N}(0, \sigma_s^2)$ (ví dụ $\sigma_T = 0{,}1^\circ\text{C}$, $\sigma_{\theta} = 0{,}3\%$, $\sigma_{\text{CO}_2} = 8\text{ ppm}$).
+trong đó $K_{ET} = 1{,}5\text{ \%/giờ}$ và tốc độ bù ẩm khi bơm bật là $1{,}5\text{ \%/phút}$. Độ ẩm không khí biến thiên nghịch chiều với nhiệt độ quanh mức 65--85\%, nồng độ $\text{CO}_2$ giảm vào ban ngày do quang hợp và tăng vào ban đêm do hô hấp thực vật; mỗi phép đo còn cộng thêm nhiễu Gaussian đặc trưng cho từng loại cảm biến.
 
-\section{Các tập dữ liệu sử dụng trong đề tài (Datasets)}
+\section{Các tập dữ liệu sử dụng trong đề tài}
 
-Hệ thống sử dụng kết hợp các tập dữ liệu tổng hợp có kiểm soát (phục vụ kiểm định định lượng có nhãn chuẩn \emph{ground truth} và huấn luyện học máy) cùng tập dữ liệu cảm biến thực tế bên ngoài. Bảng~\ref{tab:ch3-datasets} tổng hợp bốn tập dữ liệu chính cùng vai trò tương ứng trong toàn bộ đồ án.
+Hệ thống kết hợp các tập dữ liệu tổng hợp có kiểm soát (có sẵn nhãn chuẩn để chấm điểm bất thường và huấn luyện mô hình dự báo) với tập dữ liệu cảm biến thật ngoài phòng thí nghiệm. Bảng~\ref{tab:ch3-datasets} tổng hợp bốn tập dữ liệu chính cùng mục đích sử dụng tương ứng.
 
 \begin{table}[ht]
 \centering\small\setlength{\tabcolsep}{3.5pt}
 \renewcommand{\arraystretch}{1.24}
-\begin{tabular}{L{2.5cm}L{3.2cm}L{3.3cm}L{2.8cm}L{3.2cm}}
+\begin{tabular}{L{2.5cm}L{3.2cm}L{3.4cm}L{2.8cm}L{3.1cm}}
 \toprule
-\textbf{Tập dữ liệu} & \textbf{Nguồn \& Khoảng thời gian} & \textbf{Quy mô bản ghi} & \textbf{Tỉ lệ lỗi / Nhãn} & \textbf{Mục đích sử dụng} \\
+\textbf{Tập dữ liệu} & \textbf{Nguồn \& Thời gian} & \textbf{Quy mô bản ghi} & \textbf{Lỗi / Nhãn chuẩn} & \textbf{Mục đích sử dụng} \\
 \midrule
-\code{demo} (realtime) & \code{greenhouse\_sim} ($3\times 4$, 111 luồng, liên tục) & $\approx 16{,}70\text{ msg/s}$ ($\approx 1{,}44\text{ triệu}$/ngày; E4: \code{1.424.172}) & Chèn 8 dạng lỗi + nhãn \code{ground\_truth} & Giám sát trực tuyến, \code{E2}, \code{E4}, kiểm thử F1--F11 \\
-\code{bf-14d} (backfill) & \code{greenhouse\_sim.\allowbreak backfill}, 17--30/11 (\code{seed=42}) & \code{20.253.920} bản thô $\to$ \code{20.140.896} Silver (\code{1,06 GB}) & \code{334.132} nhãn (late, dup, spike, malformed, stuck, dropout) & Kiểm định thuật toán phát hiện bất thường \code{B2} quy mô lớn \\
-\code{bf-30d} (backfill) & \code{greenhouse\_sim.\allowbreak backfill}, 01--30/10 (\code{seed=42}) & \code{43.389.770} bản thô $\to$ \code{43.148.159} Silver (\code{2,3 GB}) $\to$ \code{102.168} mẫu 5m & \code{713.848} nhãn chuẩn đầy đủ & Huấn luyện và đánh giá mô hình dự báo \code{B3} (19/5/6 ngày) \\
-\code{intel-lab-\allowbreak 2004} (thực tế) & Intel Berkeley Lab \cite{intel2004}, 28/02--03/04/2004 & \code{2.313.682} dòng (54 mote $\to$ \code{6.909.128} tin); mặc định 12 mote: \code{711.874} dòng (\code{2.135.468} tin) & Lỗi phần cứng thật: \code{15,93\%} nhiệt độ và \code{11,51\%} độ ẩm ngoài dải (12 mote) & Kiểm chứng replay MQTT, lọc \code{invalid}/\code{out\_of\_range} và mất gói thực tế \\
+Tập trực tuyến (\code{demo}) & Mô phỏng vật lý ($3\times 4$, 111 luồng, liên tục) & $\approx 16{,}70\text{ msg/s}$ ($\approx 1{,}44\text{ triệu}$/ngày; ngày 06/12: 1.424.172) & Chèn 8 dạng lỗi + nhãn chuẩn kèm theo & Giám sát trực tuyến, \textbf{E2}, \textbf{E4}, kiểm thử chịu lỗi \textbf{F1--F11} \\
+Tập 14 ngày (\code{bf-14d}) & Sinh lịch sử ngoại tuyến, 17--30/11 & 20.253.920 bản thô $\to$ 20.140.896 Silver (1,06~GB) & 334.132 nhãn lỗi (trễ, trùng, gai, kẹt, mất tín hiệu) & Kiểm định phát hiện bất thường \textbf{B2} quy mô lớn \\
+Tập 30 ngày (\code{bf-30d}) & Sinh lịch sử ngoại tuyến, 01--30/10 & 43.389.770 bản thô $\to$ 43.148.159 Silver (2,30~GB) $\to$ 102.168 mẫu 5 phút & 713.848 nhãn chuẩn đầy đủ & Huấn luyện và đánh giá mô hình dự báo \textbf{B3} (19/5/6 ngày) \\
+\code{intel-lab-\allowbreak 2004} & Intel Berkeley Lab \cite{intel2004}, 28/02--03/04/2004 & 2.313.682 dòng gốc (54 nút); tập con 12 nút: 711.874 dòng (2.135.468 tin) & Lỗi phần cứng thật: 15,93\% nhiệt độ và 11,51\% độ ẩm ngoài dải & Kiểm chứng phát lại MQTT, lọc bản ghi lỗi và mất gói thực tế \\
 \bottomrule
 \end{tabular}
-\caption{Tổng hợp các tập dữ liệu tổng hợp và thực tế sử dụng trong hệ thống.}
+\caption{Tổng hợp bốn tập dữ liệu tổng hợp và thực tế sử dụng trong đề tài.}
 \label{tab:ch3-datasets}
 \end{table}
 
-\textbf{Chi tiết tập dữ liệu thực tế Intel Berkeley Research Lab (\code{intel-lab-2004}):}
-Tập dữ liệu thu thập từ 54 nút cảm biến không dây \emph{Mica2Dot} gắn trong phòng thí nghiệm Intel Berkeley từ ngày 28/02 đến 03/04/2004 \cite{intel2004}, lưu tại \code{.cache/datasets/intel\_lab/data.txt.gz} (\code{34.422.518} byte nén gzip, đã đối chiếu \code{SHA-256 = d99288...7225} qua \code{scripts/fetch\_intel\_lab.py}). Mỗi dòng thô gồm 8 trường cách nhau bằng khoảng trắng: \code{date}, \code{time}, \code{epoch}, \code{moteid}, \code{temperature} ($^\circ\text{C}$), \code{humidity} (\%~RH), \code{light} (lux) và \code{voltage} (V). Do \code{voltage} không nằm trong danh mục 10 cảm biến của hệ thống nên mô-đun \code{greenhouse\_sim/intel\_lab.py} chỉ trích xuất 3 đại lượng (\code{temperature}, \code{humidity}, \code{light}) thành bản tin \code{sensor\_event.v1} (\code{source="replay"}, \code{dataset\_id="intel-lab-2004"}); các vùng replay không có bơm nên không tham gia kiểm thử vòng điều khiển.
-
-Phân tích trực tiếp trên tệp \code{data.txt.gz} cho thấy những đặc tính thực tế quan trọng buộc bộ replay phải xử lý tường minh:
+\textbf{Đặc tính thực tế của tập dữ liệu Intel Berkeley Lab:}
+Tệp nén nguồn (\code{data.txt.gz}, dung lượng khoảng 34,4~MB, được kiểm tra toàn vẹn qua mã băm SHA-256) ghi nhận chuỗi đo nhiệt độ, độ ẩm không khí, ánh sáng và điện áp từ 54 nút cảm biến trong khoảng 35,7 ngày. Bộ phát lại trích xuất ba đại lượng phù hợp với danh mục hệ thống (nhiệt độ, độ ẩm, ánh sáng) thành bản tin chuẩn hóa và ghi nhận ba đặc trưng thực địa quan trọng:
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Toàn vẹn dòng và hiện tượng lặp \code{epoch}:} Trên tổng số \code{2.313.682} dòng thô của toàn tập (khoảng 35,7 ngày), bộ nạp loại bỏ \code{9.866} dòng có \code{moteid} ngoài 1--54 và \code{526} dòng thiếu cột, giữ lại \code{2.303.290} dòng (\code{2.303.290} mẫu nhiệt độ, \code{2.302.919} độ ẩm, \code{2.302.919} ánh sáng). Vì bộ đếm \code{epoch} của một số mote bị reset về 0 quanh ngày 29/03/2004 làm thứ tự dòng gốc trộn hai đợt cách nhau 30 ngày, \code{intel\_lab.py} nạp và sắp xếp theo mốc thời gian toàn cục, đồng thời tự sinh \code{seq} và \code{message\_id = uuid5(...)}.
-  \item \textbf{Dữ liệu hỏng tự nhiên do suy giảm pin mote:} Toàn tập 54 mote chứa \code{390.827} mẫu nhiệt độ (\code{16,97\%}) vượt ngoài $[-40, 80]^\circ\text{C}$ và \code{299.084} mẫu độ ẩm (\code{12,99\%}) ngoài $[0, 100]\%$. Với cấu hình mặc định 12 mote có mật độ cao nhất (mote \code{31, 29, 23, ..., 45} ánh xạ sang \code{gh11--gh13} $\times$ \code{z1--z4} để tách biệt khỏi \code{gh01--gh03}), dữ liệu giữ lại \code{711.874} dòng tạo thành \code{2.135.468} bản tin (trong đó \code{113.427} nhiệt độ = \code{15,93\%} và \code{81.938} độ ẩm = \code{11,51\%} ngoài \code{valid\_range}). Các giá trị này được phát nguyên văn không tiền xử lý để kiểm chứng cơ chế gắn nhãn \code{quality=invalid} và cảnh báo \code{out\_of\_range}.
-  \item \textbf{Đặc trưng môi trường và mất gói thực địa:} Khác với vi khí hậu nhà kính lý tưởng, trên tập 12 mote mặc định môi trường phòng lab có độ ẩm nằm trong $[0, 40)\%$ chiếm \code{43,90\%} tổng mẫu độ ẩm (\code{312.449/711.797}, tương ứng \code{55,41\%} nếu tính cả giá trị âm ngoài dải), ánh sáng $< 50\text{ lux}$ chiếm \code{24,85\%} (\code{176.897/711.797}) và \code{5,83\%} khoảng cách giữa hai bản ghi liên tiếp của cùng mote (\code{41.501/711.862}) vượt quá \code{90 s} giờ lab (tương ứng $> 15\text{ s}$ \code{stale\_after\_s} khi phát ở tốc độ \code{SPEED=6}, nhịp $\approx 4{,}3\text{ msg/s}$ trong $\approx 138{,}4$ giờ chạy). Để tránh xả dồn gói tin khi máy ngủ hoặc nghẽn, đồng hồ replay ánh xạ tuyến tính $t_{\text{event}} = t_{\text{wall}} + (t_{\text{gốc}} - t_{\text{đầu}}) / \text{speed}$ và tự dời mốc (\code{rebase}) nếu trễ quá \code{30 s}.
+  \item \textbf{Làm sạch dòng lỗi và sắp xếp lại thứ tự thời gian:} Trong hơn 2,31 triệu dòng thô, bộ nạp loại bỏ khoảng 10,4 nghìn dòng sai cấu trúc hoặc mã nút ngoài dải 1--54, giữ lại 2.303.290 dòng hợp lệ. Do bộ đếm chu kỳ nội bộ của một số nút cảm biến bị đặt lại về 0 vào cuối tháng 3/2004 khiến thứ tự dòng gốc bị xáo trộn, bộ phát lại phải sắp xếp toàn bộ dữ liệu theo dấu thời gian toàn cục trước khi phát.
+  \item \textbf{Dữ liệu hỏng tự nhiên do suy giảm pin:} Toàn bộ 54 nút có tới 16,97\% mẫu nhiệt độ vượt ngoài $[-40, 80]^\circ\text{C}$ và 12,99\% mẫu độ ẩm ngoài $[0, 100]\%$. Với cấu hình mặc định lấy 12 nút mật độ cao nhất (ánh xạ sang nhóm nhà kính tách biệt \code{gh11--gh13}), tập dữ liệu tạo thành 2.135.468 bản tin với 15,93\% mẫu nhiệt độ và 11,51\% mẫu độ ẩm nằm ngoài dải hợp lệ. Các giá trị này được phát nguyên văn để kiểm chứng cơ chế gắn nhãn không hợp lệ và mở cảnh báo ngoài ngưỡng.
+  \item \textbf{Khoảng trống mất gói ngoài thực địa:} Trên tập con 12 nút, môi trường phòng thí nghiệm khô và tối hơn nhà kính thực (43,90\% mẫu độ ẩm dưới 40\% và 24,85\% mẫu ánh sáng dưới 50~lux). Đặc biệt, có 5,83\% khoảng cách giữa hai lần đo liên tiếp của cùng một cảm biến vượt quá 90~s theo thời gian gốc. Khi phát nhanh gấp 6 lần (tốc độ trung bình khoảng 4,3 bản ghi/giây trong khoảng 138,4 giờ chạy), khoảng trống 90~s này rút xuống hơn 15~s ngoài đồng hồ thực — chạm đúng ngưỡng phát hiện mất tín hiệu của cảm biến nhanh. Bộ phát lại cũng tự động dời mốc thời gian đồng bộ nếu bị trễ quá 30~s để tránh xả dồn gói tin sau khi máy tạm nghỉ.
 \end{itemize}
 
-\section{Danh mục 10 cảm biến và mô hình tô-pô}
+\section{Mô hình tô-pô và phân nhóm 10 loại cảm biến}
 
-Nguồn sự thật duy nhất (\emph{single source of truth}) định nghĩa tô-pô và danh mục cảm biến nằm tại \code{packages/contracts/sensor\_catalog.json} (được sinh tự động từ \code{build\_catalog.py}). Mặc định, tô-pô gồm $G=3$ nhà kính $\times$ $Z=4$ khu vực/nhà kính với 9 cảm biến cấp khu vực (\code{scope=zone}) và 1 cảm biến mực nước dùng chung cho cả nhà kính (\code{scope=greenhouse}, ánh xạ khóa lưu trữ \code{zone\_id = "\_greenhouse"}). Tổng số luồng cảm biến liên tục là:
+Danh mục chuẩn hóa quy định mô hình mặc định gồm $G=3$ nhà kính $\times$ $Z=4$ khu vực/nhà kính, theo dõi 9 cảm biến gắn tại từng khu vực và 1 cảm biến mực nước bồn chứa dùng chung cho cả nhà kính. Tổng số luồng cảm biến liên tục là:
 \[
   N_{\text{streams}} = G \times \left(Z \times 9 + 1\right) = 3 \times (4 \times 9 + 1) = 111\text{ luồng}.
 \]
 
-Bảng~\ref{tab:ch3-sensors} tóm tắt thông số kỹ thuật của 10 loại cảm biến; toàn bộ ngưỡng cảnh báo (\code{normal}, \code{critical}) và tham số suy biến được trình bày đầy đủ tại Phụ lục~A.
+Để tránh lặp lại bảng thông số chi tiết ở Phụ lục~A, Bảng~\ref{tab:ch3-sensor-groups} phân 10 loại cảm biến thành ba nhóm theo nhịp phát và phạm vi đo; toàn bộ ngưỡng hợp lệ, ngưỡng bình thường, ngưỡng nguy hiểm và thời gian chờ mất tín hiệu của từng cảm biến được trình bày đầy đủ tại Bảng~\ref{tab:app-sensors} (Phụ lục~A).
 
-{\small\setlength{\tabcolsep}{4pt}
-\begin{longtable}{L{3.1cm}C{1.4cm}C{2.0cm}R{1.4cm}R{1.4cm}C{2.4cm}C{2.4cm}}
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.24}
+\begin{tabular}{L{3.2cm}L{4.8cm}C{2.0cm}C{2.2cm}L{3.0cm}}
 \toprule
-\textbf{Loại cảm biến} & \textbf{Đơn vị} & \textbf{Phạm vi} & \textbf{Chu kỳ} & \textbf{Stale} & \textbf{Khoảng hợp lệ} & \textbf{Khoảng chuẩn} \\
+\textbf{Nhóm cảm biến} & \textbf{Các chỉ số đo} & \textbf{Chu kỳ gửi} & \textbf{Ngưỡng mất tin} & \textbf{Phạm vi đo} \\
 \midrule
-\endhead
-\code{temperature} & $^\circ\text{C}$ & \code{zone} & 5~s & 15~s & $[-40,\, 80]$ & $[15,\, 35]$ \\
-\code{humidity} & \% & \code{zone} & 5~s & 15~s & $[0,\, 100]$ & $[40,\, 80]$ \\
-\code{light} & lux & \code{zone} & 5~s & 15~s & $[0,\, 65535]$ & $[200,\, 10000]^{*}$ \\
-\code{soil\_moisture} & \% & \code{zone} & 10~s & 30~s & $[0,\, 100]$ & $[30,\, 80]$ \\
-\code{co2} & ppm & \code{zone} & 10~s & 30~s & $[0,\, 5000]$ & $[350,\, 1500]$ \\
-\code{soil\_temperature} & $^\circ\text{C}$ & \code{zone} & 30~s & 90~s & $[-55,\, 125]$ & $[15,\, 30]$ \\
-\code{soil\_ph} & pH & \code{zone} & 60~s & 180~s & $[0,\, 14]$ & $[5{,}5,\, 7{,}5]$ \\
-\code{soil\_ec} & mS/cm & \code{zone} & 60~s & 180~s & $[0,\, 20]$ & $[0{,}8,\, 3{,}0]$ \\
-\code{water\_level} & \% & \code{greenhouse} & 10~s & 30~s & $[0,\, 100]$ & $[30,\, \text{—}]$ \\
-\code{water\_flow} & L/min & \code{zone} & 2~s & 15~s & $[0,\, 30]$ & Luật chéo bơm \\
+Thủy lực \& Vi khí hậu nhanh & Lưu lượng nước (2~s), nhiệt độ, độ ẩm không khí, ánh sáng (5~s) & 2--5~s & 15~s & Từng khu vực \\
+Sinh trưởng \& Bồn chứa & Độ ẩm đất, $\text{CO}_2$ (khu vực); mực nước bồn (nhà kính) & 10~s & 30~s & Khu vực / Nhà kính \\
+Giá thể / Đất chậm & Nhiệt độ đất (30~s), độ pH đất, độ dẫn điện EC (60~s) & 30--60~s & 90--180~s & Từng khu vực \\
 \bottomrule
-\caption{Danh mục 10 loại cảm biến trích từ \code{sensor\_catalog.json} (*ánh sáng chỉ xét 07:00--17:00 giờ địa phương).}
-\label{tab:ch3-sensors}
-\end{longtable}
-}
+\end{tabular}
+\caption{Phân nhóm 10 loại cảm biến theo chu kỳ gửi (chi tiết ngưỡng xem Bảng~\ref{tab:app-sensors}, Phụ lục~A).}
+\label{tab:ch3-sensor-groups}
+\end{table}
 
 \section{Lược đồ bản ghi và hợp đồng dữ liệu}
 
-Toàn bộ giao tiếp xuyên tầng tuân thủ hợp đồng JSON Schema trong \code{packages/contracts/schemas/}. Khi xuất phát từ thiết bị/mô phỏng, bản tin đo mang lược đồ \code{sensor\_event.v1} gồm các trường bắt buộc: \code{schema\_version=1}, \code{message\_id} (ổn định qua mọi lần thử lại), \code{device\_id}, \code{greenhouse\_id}, \code{zone\_id} (rỗng/\code{null} nếu \code{scope=greenhouse}), \code{scope}, \code{sensor\_type}, \code{value}, \code{unit}, \code{event\_time} (ISO-8601 UTC dạng \code{yyyy-MM-ddTHH:mm:ss.SSSZ}), \code{seq}, \code{boot\_id} và trường tùy chọn \code{source} (\code{simulator} | \code{replay} | \code{wokwi} | \code{device}).
+Mọi giao tiếp xuyên tầng tuân thủ hợp đồng JSON Schema thống nhất:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Bản tin gốc từ thiết bị (\code{sensor\_event.v1}):} Gồm phiên bản lược đồ, mã định danh thông điệp ổn định qua mọi lần thử lại (dùng để khử trùng), mã thiết bị, mã nhà kính/khu vực, phạm vi đo, loại cảm biến, giá trị, đơn vị, dấu thời gian sự kiện theo chuẩn UTC, số thứ tự gói và mã phiên khởi động thiết bị.
+  \item \textbf{Vỏ bọc thu nhận (\code{raw\_envelope.v1}):} Tại cầu nối thu nhận, nội dung nguyên bản từ MQTT (kể cả chuỗi JSON hỏng hoặc lỗi mã hóa ký tự) được giữ nguyên và bọc thêm thời điểm tiếp nhận, kênh thu nhận, chủ đề MQTT gốc, cờ trùng lặp và thông tin lỗi giải mã nếu có.
+\end{itemize}
 
-Khi qua \code{mqtt\_bridge}, payload nguyên bản (kể cả chuỗi JSON bị cắt cụt hay byte hỏng UTF-8) không bị sửa đổi mà được gói trong \code{raw\_envelope.v1} gồm \code{envelope\_version=1}, \code{ingest\_time}, \code{ingest\_channel}, \code{bridge\_id}, \code{mqtt\_topic}, \code{qos}, \code{retain}, \code{dup}, \code{payload\_encoding} (\code{text} | \code{base64}), \code{payload} và \code{parse\_error}. Đoạn mẫu trích từ bộ fixture chuẩn \code{sensor\_events.json}:
-
-\begin{codebox}{Ví dụ hai bản ghi chuẩn từ \code{packages/contracts/fixtures/sensor\_events.json} (dòng 2--3)}
+\begin{codebox}{Ví dụ hai bản ghi chuẩn (khu vực và dùng chung nhà kính)}
 \begin{CodeBlock}
 {"id": "valid_zone", "event": {"schema_version": 1, "message_id": "m-0001",
   "device_id": "gh01-z2-soil_moisture", "greenhouse_id": "gh01", "zone_id": "z2",
@@ -107,65 +100,64 @@ Khi qua \code{mqtt\_bridge}, payload nguyên bản (kể cả chuỗi JSON bị 
 
 \section{Quy mô dữ liệu và ước tính dung lượng}
 
-Từ chu kỳ gửi $p_s$ của 10 cảm biến (Bảng~\ref{tab:ch3-sensors}), tần suất phát danh nghĩa của một khu vực là $\sum_{s \in \text{zone}} 1/p_s = 3 \times \frac{1}{5} + 2 \times \frac{1}{10} + \frac{1}{30} + 2 \times \frac{1}{60} + \frac{1}{2} = 1{,}3667\text{ msg/s}$, cộng $0{,}1\text{ msg/s}$ từ cảm biến mực nước cấp nhà kính. Kết hợp tham số \code{publish\_scale} trong \code{greenhouse\_sim/\_\_main\_\_.py}, Bảng~\ref{tab:ch3-scale} cho thấy quy mô lưu lượng và khối lượng bản ghi mỗi ngày theo từng hồ sơ tải, đối chiếu với kích thước đo thực nghiệm (\code{276,98 B} trên Kafka, \code{57,63 B} trên Silver Snappy tại E4).
+Từ chu kỳ gửi $p_s$ của 10 cảm biến, tần suất phát danh nghĩa của một khu vực là $\sum_{s \in \text{zone}} 1/p_s = 3 \times \frac{1}{5} + 2 \times \frac{1}{10} + \frac{1}{30} + 2 \times \frac{1}{60} + \frac{1}{2} = 1{,}3667\text{ msg/s}$, cộng thêm $0{,}1\text{ msg/s}$ từ cảm biến mực nước dùng chung mỗi nhà kính. Để mở rộng tải kiểm thử mà không làm phình số lượng kết nối đồng thời, bộ mô phỏng sử dụng ký hiệu tô-pô ba chiều $G \times Z \times k$, trong đó $G$ là số nhà kính, $Z$ là số khu vực mỗi nhà kính và $k$ là \textbf{hệ số tăng tốc tần suất gửi} (rút ngắn chu kỳ phát đi $k$ lần). Bảng~\ref{tab:ch3-scale} tóm tắt lưu lượng danh nghĩa và ước tính dung lượng lưu trữ sạch theo ngày cho các cấu hình tải (ước tính theo kích thước trung bình $\approx 58\text{ B/bản ghi}$ ở định dạng nén cột Parquet).
 
 \begin{table}[ht]
-\centering
+\centering\small\setlength{\tabcolsep}{3.5pt}
 \renewcommand{\arraystretch}{1.25}
-\begin{tabular}{L{2.5cm}C{1.8cm}C{1.6cm}R{2.1cm}R{2.5cm}R{3.2cm}}
+\begin{tabular}{L{2.5cm}C{2.4cm}C{1.8cm}R{2.2cm}R{2.7cm}R{2.8cm}}
 \toprule
-\textbf{Hồ sơ tải} & \textbf{Cấu hình ($G \times Z$)} & \textbf{Số luồng} & \textbf{Tốc độ (msg/s)} & \textbf{Bản ghi / ngày} & \textbf{Dung lượng Silver / 7 ngày} \\
+\textbf{Hồ sơ tải} & \textbf{Tô-pô ($G\times Z\times k$)} & \textbf{Số luồng} & \textbf{Tốc độ (msg/s)} & \textbf{Bản ghi / ngày} & \textbf{Ước tính Silver / 7 ngày} \\
 \midrule
-\code{dev} & $1 \times 1$ ($\times 1$) & 10 & 1,47 & 126.720 & $\approx 51\text{ MB}$ \\
-\code{demo} (mặc định) & $3 \times 4$ ($\times 1$) & 111 & 16,70 & 1.442.880 & $\approx 582\text{ MB}$ ($\approx 2{,}80\text{ GB}$ Kafka) \\
-\code{medium} & $10 \times 8$ ($\times 5$) & 730 & 551,67 & 47.664.000 & $\approx 19{,}2\text{ GB}$ \\
-\code{load} & $50 \times 10$ ($\times 10$) & 4.550 & 6.883,33 & 594.720.000 & $\approx 239{,}9\text{ GB}$ \\
-Bench \code{r2000} & $30 \times 6$ ($\times 8$) & 1.650 & 1.992,00 & 172.108.800 & $\approx 69{,}4\text{ GB}$ \\
+Phát triển (\code{dev}) & $1 \times 1 \times 1$ & 10 & 1,47 & 126.720 & $\approx 51\text{ MB}$ \\
+Mặc định (\code{demo}) & $3 \times 4 \times 1$ & 111 & 16,70 & 1.442.880 & $\approx 586\text{ MB}$ \\
+Trung bình (\code{medium}) & $10 \times 8 \times 5$ & 730 & 551,67 & 47.664.000 & $\approx 19{,}4\text{ GB}$ \\
+Chịu tải (\code{load}) & $50 \times 10 \times 10$ & 4.550 & 6.883,33 & 594.720.000 & $\approx 241{,}5\text{ GB}$ \\
+Thử nghiệm \code{r2000} & $30 \times 6 \times 8$ & 1.650 & 1.992,00 & 172.108.800 & $\approx 69{,}9\text{ GB}$ \\
 \bottomrule
 \end{tabular}
-\caption{Quy mô lưu lượng và dự tính dung lượng lưu trữ cho các hồ sơ cấu hình.}
+\caption{Quy mô lưu lượng và dự tính dung lượng lưu trữ cho các cấu hình tải.}
 \label{tab:ch3-scale}
 \end{table}
 
-\section{Chất lượng dữ liệu, cơ chế chèn lỗi và Ground Truth}
+\section{Chất lượng dữ liệu, cơ chế chèn lỗi và nhãn chuẩn}
 
-Để kiểm chứng định lượng khả năng phát hiện lỗi và chất lượng thuật toán (\code{Q4}, \code{B0}, \code{B2}) một cách lặp lại được, phân hệ \code{faults.py} (\code{ADR-0008}) triển khai \textbf{8 dạng lỗi} dùng bộ sinh số ngẫu nhiên độc lập \code{\{seed\}:faults} (do đó bật/tắt lỗi không làm thay đổi quỹ đạo vật lý nền), phân thành hai nhóm kích hoạt cả qua xác suất ngẫu nhiên lẫn lệnh MQTT trực tiếp \code{sim/fault/inject}:
-
+Để kiểm chứng định lượng khả năng lọc lỗi và thuật toán phát hiện bất thường một cách lặp lại được, bộ mô phỏng tách riêng bộ sinh số ngẫu nhiên cho nhiễu lỗi (nhờ đó bật/tắt lỗi không làm thay đổi quỹ đạo vật lý nền) và hỗ trợ chèn \textbf{8 dạng lỗi} kèm bản ghi nhãn chuẩn độc lập:
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{4 lỗi điểm (\emph{Point Faults}):}
+  \item \textbf{4 lỗi điểm rời rạc:}
     \begin{itemize}
-      \item \code{spike} (mặc định \code{0,001}): cộng/trừ $\pm 5\sigma_s$ (90\% giữ trong \code{valid\_range} để kiểm thử \code{B2} \code{zscore\_local}; 10\% cố ý vượt \code{valid\_range} tạo \code{extreme spike} để \code{Q4} mở cảnh báo \code{out\_of\_range}).
-      \item \code{duplicate} (mặc định \code{0,005}): phát lại cùng \code{message\_id} sau trễ ngẫu nhiên 0--10~s để kiểm chứng cơ chế khử trùng \code{Q3}/\code{B0}.
-      \item \code{late} (mặc định \code{0,01}): trì hoãn phát bản tin từ 30--300~s (vượt qua watermark 120~s của \code{Q3} ở một phần bản ghi) nhưng giữ nguyên \code{event\_time}.
-      \item \code{malformed} (mặc định \code{0,0005}): chia đều thành cắt cụt JSON (\code{invalid\_json}), thiếu trường bắt buộc (\code{invalid\_schema}) và sai đơn vị đo như \code{°F} thay vì \code{°C} (\code{unit\_mismatch}).
+      \item \emph{Gai đột biến (spike, tỷ lệ 0,001):} cộng/trừ $\pm 5\sigma_s$ (90\% nằm trong khoảng hợp lệ để kiểm thử thuật toán phát hiện bất thường ở tầng lô; 10\% cố ý vượt khoảng hợp lệ để kích hoạt cảnh báo thời gian thực).
+      \item \emph{Trùng lặp (duplicate, tỷ lệ 0,005):} phát lại cùng mã thông điệp sau độ trễ 0--10~s để kiểm thử khử trùng.
+      \item \emph{Đến muộn (late, tỷ lệ 0,01):} giữ nguyên dấu thời gian đo nhưng trì hoãn gửi từ 30--300~s (vượt qua ngưỡng watermark 2 phút ở một phần bản ghi).
+      \item \emph{Sai định dạng (malformed, tỷ lệ 0,0005):} chia đều thành cắt cụt JSON, thiếu trường bắt buộc hoặc sai đơn vị đo (ví dụ độ F thay vì độ C).
     \end{itemize}
-  \item \textbf{4 lỗi kéo dài (\emph{Episode Faults}):}
+  \item \textbf{4 lỗi kéo dài theo đợt:}
     \begin{itemize}
-      \item \code{stuck} (mặc định 1 lần/ngày/zone, 900~s): khóa giá trị cảm biến đứng yên để kích hoạt luật \code{stuck\_sensor} (cửa sổ 10 phút $\ge 10$ mẫu).
-      \item \code{dropout} (mặc định 1 lần/ngày/node, 120--300~s): ngắt kết nối toàn bộ một nút để kiểm chứng cảnh báo \code{device\_silent} và gắn nhãn cũ (\code{is\_stale=true}).
-      \item \code{pump\_fault} (kích hoạt qua lệnh hoặc tùy chọn, 300~s): bơm báo \code{ON} nhưng \code{water\_flow} giữ bằng~0 $\to$ luật \code{pump\_no\_flow}.
-      \item \code{leak} (kích hoạt qua lệnh hoặc tùy chọn, 300~s): bơm đang \code{OFF} nhưng \code{water\_flow = 1,2 L/min} ($> 0{,}5\text{ L/min}$) $\to$ luật \code{leak}.
+      \item \emph{Kẹt giá trị (stuck, 900~s):} khóa giá trị cảm biến đứng yên để kiểm tra luật phát hiện cảm biến kẹt.
+      \item \emph{Ngắt kết nối nút (dropout, 120--300~s):} dừng gửi toàn bộ cảm biến của một nút để kiểm chứng cảnh báo mất tín hiệu và gắn cờ dữ liệu cũ.
+      \item \emph{Lỗi bơm không có nước (300~s):} bơm báo đang bật nhưng lưu lượng giữ bằng 0.
+      \item \emph{Rò rỉ đường ống (300~s):} bơm đang tắt nhưng lưu lượng vẫn dương ($1{,}2\text{ L/min} > 0{,}5\text{ L/min}$).
     \end{itemize}
 \end{enumerate}
 
-Mỗi sự kiện lỗi phát đi một bản ghi \code{ground\_truth.v1} trên topic MQTT \code{sim/ground\_truth} $\to$ Kafka \code{iot.sim.ground\_truth} $\to$ HDFS \code{bronze/ground\_truth} (\code{Q6}), đóng vai trò nhãn chuẩn cho đánh giá Precision/Recall tại \code{B2}. Song song đó, tầng \code{\_validate} (\code{transforms.py}) kiểm tra 10 điều kiện từ chối gồm: \code{invalid\_envelope}, lỗi từ \code{parse\_error} (\code{invalid\_json}/\code{invalid\_utf8}/\code{payload\_too\_large}), \code{invalid\_schema}, \code{unsupported\_schema\_version}, \code{unknown\_sensor\_type}, \code{scope\_mismatch}, \code{unit\_mismatch}, \code{out\_of\_range}, \code{naive\_timestamp}/\code{invalid\_timestamp} và \code{future\_event} (trội hơn quá 60~s).
+Song song với cơ chế tạo lỗi, bộ kiểm tra hợp lệ dùng chung cho cả nhánh luồng và nhánh lô thực hiện 10 bước kiểm soát: kiểm tra cấu trúc vỏ bọc, giải mã JSON/UTF-8 và giới hạn kích thước gói tin, kiểm tra đầy đủ trường và phiên bản lược đồ, đối chiếu loại cảm biến, phạm vi đo và đơn vị chuẩn trong danh mục, kiểm tra khoảng giá trị vật lý hợp lệ, và xác thực dấu thời gian hợp lệ (không thiếu múi giờ, không vượt quá thời điểm hiện tại hơn 60~s).
 
 \section{Yêu cầu chức năng}
 
 Hệ thống đáp ứng sáu nhóm yêu cầu chức năng chính:
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Thu thập và giám sát đa khu vực theo thời gian thực:} Hiển thị lưới 12 khu vực kèm chỉ số trực tuyến/\emph{stale}, thẻ chi tiết 10 cảm biến (tích hợp mực nước cấp nhà kính) cập nhật tự động mỗi 5~s.
-  \item \textbf{Phát hiện và quản lý vòng đời cảnh báo:} Tự động mở, nâng mức, giữ ổn định (\emph{anti-flap} 3 mẫu) và tự đóng sự cố khi cảm biến phục hồi qua 6 luật nghiệp vụ, hỗ trợ truy vấn lọc theo nhà kính/luật/trạng thái.
-  \item \textbf{Điều khiển bơm hai chiều có trọng tài ưu tiên và idempotency:} Thực thi lệnh bật/tắt có thời hạn (\code{expires\_at}), bảo vệ quyền thủ công (mặc định giữ 900~s) trước lịch tưới/tự động, phân quyền RBAC ở Gateway và chống lặp qua \code{Idempotency-Key}.
-  \item \textbf{Truy vấn lịch sử đa tầng và thống kê ngày:} Xem lại điểm đo thô (30 ngày), tổng hợp 1 phút (90 ngày) từ Cassandra và biểu đồ thống kê ngày (\code{completeness}, \code{pct\_in\_range}, \code{p95}) do \code{B1} tổng hợp từ Silver.
-  \item \textbf{Phân tích lô, tương quan và học máy:} Khử trùng dữ liệu toàn ngày (\code{B0}), sinh ma trận tương quan 10$\times$10 và đánh giá phát hiện bất thường (\code{B2}), nạp bù dữ liệu lịch sử cô lập 1--30 ngày (\emph{backfill}) và huấn luyện mô hình dự báo độ ẩm đất +30 phút (\code{B3}).
-  \item \textbf{Quan sát sức khỏe pipeline:} Cung cấp thông số thông lượng, độ trễ ingest/E2E (\code{p50}, \code{p95}), độ trễ từng query Spark và trạng thái DAG/khóa batch cho người vận hành.
+  \item \textbf{Giám sát đa khu vực theo thời gian thực:} Hiển thị lưới 12 khu vực kèm trạng thái trực tuyến hoặc mất tín hiệu và đồ thị chi tiết 10 cảm biến làm mới tự động mỗi 5~s.
+  \item \textbf{Phát hiện và quản lý vòng đời cảnh báo:} Tự động mở, nâng mức, chống nhiễu biên (yêu cầu 3 mẫu liên tiếp) và tự đóng sự cố khi cảm biến hồi phục theo 6 luật nghiệp vụ.
+  \item \textbf{Truy vấn lịch sử đa tầng và thống kê ngày:} Tra cứu chuỗi điểm đo thô (30 ngày), tổng hợp 1 phút (90 ngày) và thống kê tuân thủ ngưỡng theo ngày địa phương.
+  \item \textbf{Làm sạch, phân tích tương quan và dự báo học máy:} Khử trùng toàn ngày sang tầng Silver, tính ma trận tương quan $10 \times 10$, đánh giá thuật toán phát hiện bất thường và huấn luyện mô hình dự báo độ ẩm đất trước 30 phút.
+  \item \textbf{Điều khiển bơm hai chiều an toàn:} Thực thi lệnh bật/tắt có thời hạn hiệu lực, trọng tài ưu tiên giữa điều khiển thủ công, lịch định kỳ và tự động, kèm cơ chế chống thực thi trùng.
+  \item \textbf{Quan sát sức khỏe đường ống dữ liệu:} Theo dõi thông lượng, độ trễ thu thập, độ trễ đầu-cuối, tồn đọng phân vùng và trạng thái điều phối tác vụ lô.
 \end{enumerate}
 
 \section{Yêu cầu phi chức năng}
 
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Độ tin cậy và tính toàn vẹn dữ liệu:} Không mất bản ghi hợp lệ khi bridge, Kafka, Spark hoặc datanode gặp sự cố dừng đột ngột; sai lệch giữa Kafka $\leftrightarrow$ Bronze và Silver $\leftrightarrow$ Cassandra bằng~0; không cho phép trạng thái mới nhất trong Redis bị lùi ngược bởi dữ liệu đến trễ.
-  \item \textbf{Độ trễ và thông lượng:} Độ trễ \code{E2E p95} ở tải demo không quá 10~s (mục tiêu thiết kế), qua đó luôn thấp hơn \code{stale\_after\_s = 15 s}; truy vấn API lịch sử 1 giờ đạt p95 dưới 50~ms; hệ thống chịu tải bền vững hàng nghìn bản tin/giây và tự khôi phục backlog sau \code{SIGKILL} dưới 60~s.
-  \item \textbf{Hiệu quả tài nguyên và khả năng bảo trì:} Vận hành ổn định toàn bộ 16 container trong quỹ $\approx 11\text{--}12\text{ GiB}$ trên máy phát triển 16~GiB RAM (và VM triển khai thực tế), điều khiển toàn bộ vòng đời bằng \code{Makefile}, không lộ mật khẩu/secret ra mã nguồn hay log kiểm thử.
+  \item \textbf{Độ tin cậy và tính toàn vẹn dữ liệu:} Không thất thoát bản ghi hợp lệ khi cầu nối, Kafka, Spark hay DataNode dừng đột ngột; số lượng bản ghi sạch giữa các chặng lưu trữ khớp tuyệt đối; trạng thái mới nhất trong bộ nhớ đệm không bị lùi ngược bởi gói tin đến trễ.
+  \item \textbf{Độ trễ và thông lượng:} Độ trễ đầu-cuối ở cấu hình mặc định đạt $\text{p95} \le 10\text{ s}$; truy vấn API lịch sử cửa sổ 1 giờ đạt $\text{p95} < 50\text{ ms}$; hệ thống hướng tới mục tiêu chịu tải nhiều nghìn bản tin/giây và tự phục hồi tồn đọng sau dừng đột ngột dưới 60~s.
+  \item \textbf{Hiệu quả tài nguyên trên máy chủ đơn nút:} Toàn bộ cụm dịch vụ vận hành ổn định trong quỹ bộ nhớ máy chủ 16~GiB RAM mà không tràn bộ nhớ, hỗ trợ dựng lại và kiểm chứng tự động thông qua các lệnh hợp nhất.
 \end{itemize}

@@ -47,12 +47,12 @@ S.~Madden, \emph{Intel Lab Data (Intel Berkeley Research Lab Sensor Dataset, 54 
 \chapter{Danh mục 10 cảm biến và ngưỡng cảnh báo đầy đủ}
 \label{app:sensors}
 
-Bảng~\ref{tab:app-sensors} trình bày đầy đủ đặc tả của 10 loại cảm biến được trích xuất nguyên văn từ \code{packages/contracts/sensor\_catalog.json}. Lưu ý: trạng thái \code{critical} xét ngoài khoảng mở, \code{warning} xét ngoài khoảng đóng \code{[normal\_min, normal\_max]}.
+Bảng~\ref{tab:app-sensors} trình bày đầy đủ đặc tả của 10 loại cảm biến được trích từ danh mục chuẩn hóa của hệ thống. Lưu ý: trạng thái nguy hiểm (\emph{critical}) xét ngoài khoảng mở, cảnh báo (\emph{warning}) xét ngoài khoảng đóng bình thường.
 
 {\footnotesize\setlength{\tabcolsep}{3.5pt}
 \begin{longtable}{L{2.9cm}C{1.2cm}C{1.8cm}R{1.1cm}R{1.2cm}C{2.0cm}C{2.1cm}C{2.2cm}}
 \toprule
-\textbf{Cảm biến} & \textbf{Đơn vị} & \textbf{Phạm vi} & \textbf{Chu kỳ} & \textbf{Stale} & \textbf{Hợp lệ} & \textbf{Bình thường} & \textbf{Nguy hiểm ($< / >$)} \\
+\textbf{Cảm biến} & \textbf{Đơn vị} & \textbf{Phạm vi} & \textbf{Chu kỳ} & \textbf{Mất tin} & \textbf{Hợp lệ} & \textbf{Bình thường} & \textbf{Nguy hiểm ($< / >$)} \\
 \midrule
 \endhead
 \code{temperature} & $^\circ\text{C}$ & \code{zone} & 5~s & 15~s & $[-40, 80]$ & $[15, 35]$ & $<10$ / $>40$ \\
@@ -66,19 +66,19 @@ Bảng~\ref{tab:app-sensors} trình bày đầy đủ đặc tả của 10 loạ
 \code{water\_level} & \% & \code{greenhouse} & 10~s & 30~s & $[0, 100]$ & $[30, \text{—}]$ & $<15$ / — \\
 \code{water\_flow} & L/min & \code{zone} & 2~s & 15~s & $[0, 30]$ & \multicolumn{2}{L{4.0cm}}{Luật chéo bơm (\code{>0,5} lúc OFF / \code{<0,5} sau 30s ON)} \\
 \bottomrule
-\caption{Thông số đầy đủ 10 cảm biến từ \code{sensor\_catalog.json} (*ánh sáng áp dụng khung giờ 07:00--17:00).}
+\caption{Thông số đầy đủ 10 cảm biến (*ánh sáng áp dụng khung giờ 07:00--17:00 giờ địa phương).}
 \label{tab:app-sensors}
 \end{longtable}
 }
 
 %===============================================================================
-\chapter{Tóm lược lược đồ JSON, bảng Cassandra và khóa Redis}
+\chapter{Lược đồ bảng Cassandra và khóa Redis}
 \label{app:schemas}
 
 \section*{B.1. Keyspace và 5 bảng Cassandra}
-Đặc tả trích từ \code{packages/contracts/cql/schema.cql}:
+Đặc tả cấu trúc bảng hướng truy vấn trên keyspace \code{iot} (phục vụ cả nhánh tốc độ và nhánh lô):
 
-\begin{codebox}{CQL DDL tóm lược keyspace \code{iot} (5 bảng phục vụ Speed \& Batch Layer)}
+\begin{codebox}{CQL DDL tóm lược keyspace \code{iot}}
 \begin{CodeBlock}
 CREATE KEYSPACE IF NOT EXISTS iot
   WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};
@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS iot.sensor_daily_stats (
 ) WITH CLUSTERING ORDER BY (day DESC, zone_id ASC)
   AND default_time_to_live = 34560000;
 
--- 5. Dự báo độ ẩm đất +30 phút (dành cho B3, TTL 7 ngày; chưa có tiến trình ghi)
+-- 5. Dự báo độ ẩm đất +30 phút (dành cho B3, TTL 7 ngày; chưa kích hoạt tiến trình ghi)
 CREATE TABLE IF NOT EXISTS iot.soil_moisture_forecast (
   greenhouse_id text, zone_id text, forecast_time timestamp, target_time timestamp,
   predicted double, model_version text,
@@ -131,23 +131,23 @@ CREATE TABLE IF NOT EXISTS iot.soil_moisture_forecast (
 \end{CodeBlock}
 \end{codebox}
 
-\section*{B.2. Mẫu khóa Redis (\code{redis\_keys.json} v1.3.0)}
+\section*{B.2. Các mẫu khóa Redis chính}
 
 {\footnotesize\setlength{\tabcolsep}{3.5pt}
 \begin{longtable}{L{6.1cm}C{1.1cm}L{3.3cm}L{4.5cm}}
 \toprule
-\textbf{Mẫu khóa (\emph{Pattern})} & \textbf{Kiểu} & \textbf{Người ghi} & \textbf{Chính sách TTL \& Ghi} \\
+\textbf{Mẫu khóa} & \textbf{Kiểu} & \textbf{Thành phần ghi} & \textbf{Chính sách lưu giữ} \\
 \midrule
 \endhead
-\code{gh:\{gh\}:z:\{zone\}:latest:\{sensor\}} & \code{hash} & Spark \code{Q5} (\code{valid}) & Không TTL; \code{stale\_after\_s}; script Lua tăng đơn điệu \\
-\code{gh:\{gh\}:water\_level:latest} & \code{hash} & Spark \code{Q5} (\code{valid}) & Không TTL; \code{stale\_after\_s=30s}; script Lua đơn điệu \\
-\code{gh:\{gh\}:active\_zones} & \code{set} & \code{data\_processor} / \code{Q5} & Danh sách zone đang hoạt động của nhà kính \\
-\code{gh:\{gh\}:z:\{zone\}:actuator:pump:state} & \code{hash} & \code{mqtt\_bridge} / feedback & Trạng thái bơm gần nhất thiết bị xác nhận \\
-\code{gh:\{gh\}:z:\{zone\}:pump:control} & \code{hash} & \code{PumpCommandService} & \code{PEXPIREAT}: thủ công 900~s, tự hủy khi lỗi/quá hạn \\
-\code{cmd:\{command\_id\}} & \code{hash} & \code{data\_processor} & Lưu vết lệnh bơm phục vụ idempotency và tra cứu \\
-\code{pipeline:metrics:latest} & \code{hash} & Spark driver (10~s) & Không TTL; coi là cũ nếu \code{updated\_at > 30 s} \\
+\code{gh:\{gh\}:z:\{zone\}:latest:\{sensor\}} & \code{hash} & Spark \textbf{Q5} & Không TTL; kiểm tra mất tín hiệu; Lua tăng đơn điệu \\
+\code{gh:\{gh\}:water\_level:latest} & \code{hash} & Spark \textbf{Q5} & Không TTL; ngưỡng mất tín hiệu 30~s; Lua đơn điệu \\
+\code{gh:\{gh\}:active\_zones} & \code{set} & API / Spark \textbf{Q5} & Tập khu vực đang hoạt động của từng nhà kính \\
+\code{gh:\{gh\}:z:\{zone\}:actuator:pump:state} & \code{hash} & Cầu nối uplink & Trạng thái bơm gần nhất do thiết bị xác nhận \\
+\code{gh:\{gh\}:z:\{zone\}:pump:control} & \code{hash} & Dịch vụ API & Khóa giữ quyền có hạn (\code{PEXPIREAT}), hủy khi lỗi/hết hạn \\
+\code{cmd:\{command\_id\}} & \code{hash} & Dịch vụ API & Lưu vết thực thi lệnh phục vụ chống lặp \\
+\code{pipeline:metrics:latest} & \code{hash} & Spark driver (10~s) & Không TTL; đánh dấu cũ nếu quá 30~s chưa cập nhật \\
 \bottomrule
-\caption{Các mẫu khóa Redis chính trong hệ thống.}
+\caption{Bảng mẫu khóa Redis phục vụ truy vấn nóng và trạng thái đường ống.}
 \end{longtable}
 }
 
@@ -155,74 +155,72 @@ CREATE TABLE IF NOT EXISTS iot.soil_moisture_forecast (
 \chapter{Tham số chi tiết các API Big Data}
 \label{app:api}
 
-Các đường dẫn tại Bảng~\ref{tab:ch5-api} đi qua \code{api\_gateway} tại cổng \code{8000} dưới tiền tố \code{/api/v1/...} (đính kèm JWT Bearer token xác thực qua \code{user\_auth\_service}) hoặc truy vấn trực tiếp nội bộ \code{data\_processor} ở cổng \code{8001} dưới tiền tố \code{/api/bigdata/...}.
+Các điểm cuối REST phục vụ dữ liệu lớn (Bảng~\ref{tab:ch5-api}) nhận truy vấn từ giao diện giám sát theo nhóm tham số sau:
 \begin{itemize}[leftmargin=1.5em]
-  \item \code{/readings}: Hỗ trợ tham số \code{gh}, \code{zone} (chấp nhận \code{\_greenhouse} nội bộ, trả \code{null} ở \code{water\_level}), \code{sensor\_type}, \code{from}, \code{to}, \code{limit}.
-  \item \code{/aggregates} và \code{/daily-stats}: Trả chuỗi tổng hợp 1 phút hoặc thống kê ngày phục vụ biểu đồ so sánh zone và thanh độ đủ dữ liệu (\code{completeness}).
-  \item \code{/alerts}: Lọc theo \code{gh}, \code{rule}, \code{status=active|all}; đóng/mở tự động từ \code{Q4}.
-  \item \code{/zones/\{gh\}/\{zone\}/pump/\{action\}}: Chấp nhận \code{action=on|off}, kèm \code{duration\_s} và header bắt buộc \code{Idempotency-Key}; trả HTTP \code{202} nếu hợp lệ, \code{403} nếu thiếu quyền \code{admin/manager}, và \code{409} nếu xung đột quyền giữ cao hơn.
+  \item \code{/readings}: Lọc theo nhà kính, khu vực (hỗ trợ khóa nội bộ dùng chung cho mực nước), loại cảm biến, khoảng thời gian \code{from/to} và giới hạn số bản ghi.
+  \item \code{/aggregates} và \code{/daily-stats}: Trả chuỗi tổng hợp 1 phút (\textbf{Q3}) hoặc bảng thống kê ngày (\textbf{B1}) phục vụ biểu đồ so sánh khu vực và độ đầy đủ dữ liệu.
+  \item \code{/alerts}: Lọc lịch sử cảnh báo (\textbf{Q4}) theo nhà kính, loại luật và trạng thái đang mở hoặc tất cả.
+  \item \code{/zones/\{gh\}/\{zone\}/pump/\{action\}}: Nhận lệnh bật/tắt kèm thời lượng và khóa chống lặp, áp dụng trọng tài ưu tiên trước khi đẩy vào Kafka.
 \end{itemize}
 
 %===============================================================================
-\chapter{Danh mục lệnh vận hành và kiểm thử (\code{Makefile})}
+\chapter{Danh mục lệnh vận hành và kiểm thử}
 \label{app:makefile}
 
-Bảng~\ref{tab:app-makefile} liệt kê các mục tiêu \code{make} chính dùng xuyên suốt quá trình phát triển, đo kiểm và trình diễn.
+Bảng~\ref{tab:app-makefile} liệt kê các mục tiêu \code{make} chính phục vụ khởi chạy, đo kiểm và vận hành đường ống dữ liệu lớn.
 
 \begin{table}[ht]
 \centering\small
 \renewcommand{\arraystretch}{1.15}
-\begin{tabular}{L{4.8cm}L{9.4cm}}
+\begin{tabular}{L{5.0cm}L{9.2cm}}
 \toprule
-\textbf{Lệnh \code{make}} & \textbf{Công dụng} \\
+\textbf{Lệnh \code{make}} & \textbf{Công dụng chính} \\
 \midrule
-\code{make bootstrap} & Sinh \code{.env} từ 6 tệp \code{.env.example} chuẩn, tạo ngẫu nhiên \code{JWT\_SECRET}, \code{MONGO\_PASSWORD}, \code{POSTGRES\_PASSWORD}. \\
-\code{make env-push / env-pull / env-check} & Đồng bộ, kéo hoặc so khóa 6 tệp \code{.env} với Infisical CLI (\code{scripts/infisical\_env.py}). \\
-\code{make doctor} & Kiểm tra máy chủ, Docker, dung lượng, cổng và sức khỏe HTTP/TCP các dịch vụ. \\
-\code{make up MODE=bigdata PIPELINE=1} & Khởi động toàn bộ 16 container web, gateway, auth, core và pipeline (thêm \code{AI=1} bật 3 trang AI). \\
-\code{make down} & Dừng container an toàn \textbf{nhưng giữ nguyên volume} (không chạy \code{down -v}). \\
-\code{make test-all} & Chạy kiểm thử offline: contracts (19), unit (145), bigdata (268), core scripts (14), Go tests. \\
-\code{make smoke} & Kiểm thử khói đầu-cuối (7 bước từ MQTT đến Web API) trên môi trường cô lập. \\
-\code{make fault-matrix CASE=ALL} & Chạy bộ chịu lỗi F1--F10 trên stack cô lập (\code{make fault-downlink} cho F11). \\
-\code{make bench EXPERIMENT=ALL} & Chạy bộ đo hiệu năng tự động E1--E4 và xuất báo cáo CSV/JSON. \\
-\code{make verify-bronze LAST=5000} & Đối chiếu 5.000 bản ghi cuối Kafka \code{iot.sensor.raw} $\leftrightarrow$ HDFS Bronze (cùng \code{verify-archive}). \\
-\code{make batch} / \code{make batch-status} & Kích hoạt một chu kỳ batch hoặc xem trạng thái khóa \code{flock}, \code{B0--B3}, \code{retention}. \\
-\code{make backfill} / \code{make b3} & Sinh dữ liệu lịch sử cô lập vào \code{backfills/} và huấn luyện mô hình độ ẩm đất B3. \\
-\code{make intel-lab-data} / \code{replay-intel-lab} & Tải \code{data.txt.gz} (\code{SHA-256}) và phát lại Intel Berkeley Lab qua MQTT vào \code{gh11--gh13}. \\
+\code{make doctor} & Kiểm tra điều kiện máy chủ, container, cổng dịch vụ và sức khỏe đường ống. \\
+\code{make up MODE=bigdata PIPELINE=1} & Khởi động toàn bộ cụm container vận hành và đường ống dữ liệu lớn. \\
+\code{make down} & Dừng các container an toàn nhưng giữ nguyên các volume dữ liệu. \\
+\code{make test-all} & Chạy bộ kiểm thử đơn vị và kiểm thử hợp đồng dữ liệu ngoại tuyến. \\
+\code{make smoke} & Kiểm thử khói đầu-cuối từ tầng thu nhận MQTT tới API phục vụ trên cụm cô lập. \\
+\code{make fault-matrix CASE=ALL} & Thực thi tự động các kịch bản kiểm thử chịu lỗi \textbf{F1--F10} (\code{fault-downlink} cho \textbf{F11}). \\
+\code{make bench EXPERIMENT=ALL} & Chạy bộ thực nghiệm đo hiệu năng \textbf{E1--E4} và xuất báo cáo số liệu. \\
+\code{make verify-bronze / verify-archive} & Đối chiếu số bản ghi và vị trí offset giữa Kafka và hồ dữ liệu HDFS Bronze. \\
+\code{make batch} / \code{make batch-status} & Kích hoạt một chu kỳ xử lý lô hoặc kiểm tra trạng thái khóa và lịch sử \textbf{B0--B3}. \\
+\code{make backfill} / \code{make b3} & Sinh dữ liệu lịch sử vào kênh cô lập và huấn luyện mô hình dự báo \textbf{B3}. \\
+\code{make intel-lab-data / replay-intel-lab} & Tải dữ liệu Intel Berkeley Lab (kiểm tra SHA-256) và phát lại qua MQTT. \\
 \bottomrule
 \end{tabular}
-\caption{Bảng tra cứu nhanh các lệnh vận hành chuẩn hóa trong \code{Makefile}.}
+\caption{Bảng tra cứu nhanh các lệnh vận hành đường ống dữ liệu lớn.}
 \label{tab:app-makefile}
 \end{table}
 
 %===============================================================================
-\chapter{Cấu trúc cây thư mục phân hệ \code{bigdata/}}
+\chapter{Cấu trúc cây thư mục phân hệ dữ liệu lớn}
 \label{app:tree}
 
-\begin{tcolorbox}[colback=slate100, colframe=navy, title=\sffamily\bfseries Cấu trúc mã nguồn phân hệ \code{bigdata/} (đối chiếu từ cây thư mục thực tế), boxrule=0.6pt, arc=3pt, left=6pt, right=6pt]
+\begin{tcolorbox}[colback=slate100, colframe=navy, title=\sffamily\bfseries Cấu trúc mã nguồn phân hệ \code{bigdata/}, boxrule=0.6pt, arc=3pt, left=6pt, right=6pt]
 \footnotesize\renewcommand{\arraystretch}{1.18}
 \begin{tabular}{@{}L{5.8cm}@{\hspace{0.5em}}L{9.6cm}@{}}
 \ttfamily\textbf{bigdata/} & \\
 \ttfamily\hspace{1.0em}\textbf{ingestion/mqtt\_bridge/} & \scriptsize Cầu nối MQTT $\leftrightarrow$ Kafka (\code{uplink.py, downlink.py, envelope.py, acks.py, backfill.py, verify.py}) \\
-\ttfamily\hspace{1.0em}\textbf{simulator/greenhouse\_sim/} & \scriptsize Mô phỏng vật lý, lỗi \& replay (\code{model.py, faults.py, simulation.py, runner.py, backfill.py, intel\_lab.py, state\_store.py}) \\
+\ttfamily\hspace{1.0em}\textbf{simulator/greenhouse\_sim/} & \scriptsize Mô phỏng vật lý, lỗi \& phát lại (\code{model.py, faults.py, simulation.py, runner.py, backfill.py, intel\_lab.py, state\_store.py}) \\
 \ttfamily\hspace{1.0em}\textbf{spark/} & \\
-\ttfamily\hspace{2.0em}\textbf{common/} & \scriptsize Schema, transform \& Cassandra conf (\code{transforms.py, catalog.py, lake.py, schemas.py, cassandra\_conf.py}) \\
-\ttfamily\hspace{2.0em}\textbf{streaming/} & \scriptsize 7 streaming queries (\code{stream\_processor.py, bronze\_stream.py, alert\_rules.py, pipeline\_metrics.py, redis\_latest.py}) \\
+\ttfamily\hspace{2.0em}\textbf{common/} & \scriptsize Schema và hàm biến đổi dùng chung (\code{transforms.py, catalog.py, lake.py, schemas.py}) \\
+\ttfamily\hspace{2.0em}\textbf{streaming/} & \scriptsize 7 luồng xử lý liên tục (\code{stream\_processor.py, bronze\_stream.py, alert\_rules.py, pipeline\_metrics.py, redis\_latest.py}) \\
 \ttfamily\hspace{2.0em}\textbf{batch/} & \scriptsize Tác vụ lô \& DAG (\code{compact\_and\_clean.py, daily\_stats.py, correlation\_anomaly.py, train\_soil\_moisture.py, scheduler.py, joblock.py, retention.py, backfill\_ingest.py}) \\
-\ttfamily\hspace{1.0em}\textbf{storage/cassandra/} & \scriptsize Tài liệu quản trị keyspace \code{iot} và TWCS \\
-\ttfamily\hspace{1.0em}\textbf{tests/} & \scriptsize 23 tập kiểm thử đơn vị \& tích hợp (\code{test\_alert\_rules.py, test\_batch\_b0..b3.py, test\_bridge.py, test\_cassandra\_conf.py, test\_intel\_lab\_replay.py, test\_spark\_intel\_lab.py, test\_spark\_watermark.py, ...}) \\
+\ttfamily\hspace{1.0em}\textbf{storage/cassandra/} & \scriptsize Cấu hình keyspace \code{iot} và chiến lược nén TWCS \\
+\ttfamily\hspace{1.0em}\textbf{tests/} & \scriptsize Bộ kiểm thử đơn vị và tích hợp cho mô phỏng, cầu nối, Spark và \textbf{B0--B3} \\
 \end{tabular}
 \end{tcolorbox}
 
 %===============================================================================
-\chapter{Tóm lược kịch bản trình diễn trực tiếp 10--15 phút}
+\chapter{Tóm lược kịch bản trình diễn trực tiếp}
 \label{app:demo}
 
-Toàn bộ kịch bản trình diễn đã được chạy thử thực tế từ checkout sạch (\code{docs/reports/demo-script.md}, project \code{gh-clean-20261208}):
+Kịch bản trình diễn hệ thống trong khoảng 10--15 phút gồm năm bước nối tiếp:
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Phút 00:00--02:30 — Khởi động \& Kiểm tra sức khỏe:} Chạy \code{make doctor} (\code{0 FAIL}), xác nhận \code{/api/v1/health} HTTP 200 và \code{/api/bigdata/pipeline/metrics} đạt \code{ingest\_rate\_1m} 14--17~msg/s, \code{lag=0} trên cả 7 query.
-  \item \textbf{Phút 02:30--05:30 — Giám sát 12 khu vực trên Web UI:} Đăng nhập bằng tài khoản admin tạo qua \code{npm run create-admin}, quan sát lưới 12 khu vực, mở \code{gh01/z1} đối chiếu 9 cảm biến + \code{water\_level}, đồ thị \code{Q3} 1 phút và giải thích chu kỳ làm mới 5~s khớp \code{TRIGGER\_INTERVAL}.
-  \item \textbf{Phút 05:30--09:00 — Tiêm lỗi trực tiếp qua MQTT \& Tự phục hồi Q4:} Gửi \code{mosquitto\_pub} tới \code{sim/fault/inject} tạo một gai \code{spike extreme} ở \code{gh01/z4} (cảnh báo \code{out\_of\_range} mở sau $\approx 8,2\text{ s}$) và một đợt ngắt kết nối \code{dropout} 30~s ở \code{gh03/z2} (chuyển \code{is\_stale=true}, mở \code{device\_silent} sau $\approx 22,4\text{ s}$ và tự động đóng hoàn toàn ở mốc $\approx 46,6\text{ s}$ khi có tin trở lại).
-  \item \textbf{Phút 09:00--12:00 — Điều khiển bơm RBAC \& Idempotency:} Thực hiện bật bơm \code{gh01/z1} (HTTP \code{202}), quan sát lưu lượng tăng từ \code{0 L/min} và bơm chuyển \code{on} trong 1--3~s; kiểm chứng tài khoản thường bị chặn \code{403} và bấm lặp không tạo xung đột.
-  \item \textbf{Phút 12:00--14:30 — Kiểm toán Hồ dữ liệu HDFS \& Trạng thái Batch:} Chạy \code{make verify-bronze LAST=5000} ($\approx 15,3\text{ s}$, 0 lệch), \code{make verify-archive} ($\approx 14,6\text{ s}$, 0 lệch) và \code{make batch-status} ($\approx 1,1\text{ s}$) xem trạng thái các bước \code{B0--B3} và \code{retention}.
+  \item \textbf{Khởi động và kiểm tra sức khỏe:} Kiểm tra trạng thái các dịch vụ qua \code{make doctor} và chỉ số đường ống (\code{/api/bigdata/pipeline/metrics}) xác nhận tốc độ thu nhận quanh 14--17~msg/s và tồn đọng cả 7 luồng Spark bằng 0.
+  \item \textbf{Giám sát 12 khu vực theo thời gian thực:} Quan sát lưới 12 khu vực, mở chi tiết một khu vực để đối chiếu 10 chỉ số cảm biến, đồ thị tổng hợp 1 phút (\textbf{Q3}) và chu kỳ làm mới mỗi 5~s.
+  \item \textbf{Tiêm lỗi trực tiếp và tự phục hồi cảnh báo:} Kích hoạt một gai lỗi vượt dải (mở cảnh báo sau khoảng 8,2~s) và một đợt ngắt kết nối 30~s (đánh dấu dữ liệu cũ, mở cảnh báo mất tín hiệu sau khoảng 22,4~s và tự động đóng sau khi có dữ liệu trở lại ở mốc khoảng 46,6~s).
+  \item \textbf{Điều khiển bơm và chống lặp:} Gửi lệnh bật bơm từ giao diện và quan sát giá trị lưu lượng tăng tương ứng trên đồ thị sau 1--3~s; kiểm chứng lệnh lặp lại cùng khóa không gây bật trùng.
+  \item \textbf{Kiểm toán hồ dữ liệu và trạng thái lô:} Chạy lệnh đối chiếu trực tiếp Kafka với HDFS Bronze (0 bản ghi sai lệch) và xem trạng thái điều phối chu kỳ \textbf{B0--B3}.
 \end{enumerate}
