@@ -1,272 +1,102 @@
-# Hướng Dẫn Cài Đặt & Chạy Hệ Thống Web Quản Lý Nhà Kính
+# Hệ Thống Quản Lý Nhà Kính IoT & Big Data
 
-## Chạy bằng Docker
+Nền tảng giám sát và điều khiển nhà kính thông minh gồm giao diện web, các microservice API và pipeline Big Data xử lý luồng/theo lô.
 
-Yêu cầu Docker Engine với Compose >= 2.24.4 và BuildKit. Từ root repo:
+## Kiến trúc & Bố cục repo
 
-```bash
-make bootstrap               # chỉ tạo env còn thiếu, không in secret
-make doctor                  # runtime, env, cổng, disk và kết nối đang có
-make up MODE=bigdata PIPELINE=1
-```
+- **Pipeline IoT & Big Data:** `simulator` → Mosquitto (MQTT) → `mqtt_bridge` → Kafka → Spark (`spark_streaming`, `spark_bronze`, `spark_batch`) → Redis / Cassandra / HDFS.
+- **Tầng ứng dụng:** Web (`apps/web`) → API Gateway (`services/api-gateway`) → Auth (`services/auth`, MongoDB) & Core Operations (`services/core-operations`, Redis/Kafka/Cassandra), tùy chọn AI Service (`services/ai`, PostgreSQL).
 
-Web: http://localhost:5173; gateway: http://localhost:8000; core: http://localhost:8001.
-`MODE=bigdata` chạy web/gateway/auth/core/MongoDB/Redis, không cần AI hay credential cloud nào.
-`PIPELINE=1` bật simulator → MQTT → Kafka → Spark → HDFS/Cassandra/Redis và batch scheduler.
-Nếu chỉ phát triển pipeline, dùng `make up MODE=pipeline`; nếu chỉ cần stack web/API, bỏ `PIPELINE=1`.
-Nếu cổng đã được dùng, đổi `WEB_PUBLISH_PORT`, `GATEWAY_PUBLISH_PORT`, `CORE_PUBLISH_PORT`
-trong `.env`; web Docker gọi API qua cùng origin. Vì `compose.yaml` đặt cố định `name: da_cnpm_242`,
-nếu chạy thêm bản checkout khác trên cùng máy (cần bộ volume riêng), đặt `COMPOSE_PROJECT_NAME=<tên_khác>`
-trước khi chạy `make up`/`make doctor`/`make down` để không dùng chung volume `mongodb_data` với mật khẩu cũ.
-Để mở khóa nút điều khiển bơm trên `/bigdata` hoặc API ghi qua gateway, tạo tài khoản admin sau khi `up`
-bằng `docker compose --profile bigdata exec -e ADMIN_EMAIL=… -e ADMIN_PASSWORD=… user_auth_service npm run create-admin` (xem [runbook local](docs/runbooks/local-development.md)).
+| Thư mục | Vai trò |
+| --- | --- |
+| [`apps/web`](apps/web) | Giao diện React 19 + Vite (dashboard `/bigdata`, điều khiển bơm, báo cáo) |
+| [`services/api-gateway`](services/api-gateway) | Gateway Go: định tuyến `/api/v1/*`, xác thực JWT, phân quyền API ghi |
+| [`services/auth`](services/auth) | Node.js + MongoDB: đăng ký, đăng nhập, refresh token, quản lý role |
+| [`services/core-operations`](services/core-operations) | Python FastAPI: đọc telemetry/lịch sử, điều khiển bơm, lịch tưới |
+| [`services/ai`](services/ai) | Python FastAPI + PostgreSQL: trợ lý, khuyến nghị, phân tích (bật qua `AI=1`) |
+| [`bigdata`](bigdata) | Bộ sinh dữ liệu (`simulator`), bridge MQTT↔Kafka (`ingestion`), Spark streaming/batch (`spark`) |
+| [`packages/contracts`](packages/contracts) | Nguồn chuẩn catalog cảm biến (`sensor_catalog.json`), JSON schema, CQL, Redis keys, OpenAPI |
+| [`infra`](infra) | Cấu hình & Dockerfile cho Caddy, Mosquitto, Kafka, Cassandra, HDFS, Spark và compose overlay |
+| [`docs`](docs) | Thiết kế, ADR, kịch bản demo, báo cáo và runbook vận hành |
 
-```bash
-make smoke                   # project/volume test riêng: đăng nhập/API và Redis recovery
-make logs
-make down                    # dừng container, giữ toàn bộ volume
-```
+## Chạy nhanh bằng Docker
 
-### Pipeline, batch và backfill
-
-Trang `/bigdata` đọc dữ liệu thật qua API. Pipeline gồm Q1 bronze trên HDFS, Q2 raw trên
-Cassandra, Q3 aggregate một phút, Q4 alerts, Q5 latest trên Redis và Q6 archive ground truth/lịch
-sử tưới. `iot.sensor.deadletter` và `iot.irrigation.events` chưa có producer; forecast serving/API
-cũng chưa triển khai, nên hệ thống không trả dự báo giả. Đề xuất contract đang chờ A00 tại
-[forecast-dlq-irrigation-events](docs/agents/proposals/forecast-dlq-irrigation-events.md).
+Yêu cầu **Docker Engine** với **Compose >= 2.24.4** (BuildKit). Nếu không dùng `make`, xem lệnh `docker compose` thuần trong [runbook local](docs/runbooks/local-development.md).
 
 ```bash
-make batch-status
-make verify-bronze LAST=50000
-make verify-archive
-make rerun-day DATE=2026-12-05
-make batch JOB=daily DATE=2026-12-05
-make batch JOB=compact DATE=2026-12-05
-make batch JOB=anomaly DATE=2026-12-05
-
-# Backfill nhỏ trước; topic và lake path tách khỏi realtime:
-make backfill RUN_ID=bf-1d-small START=2026-11-16 DAYS=1 GREENHOUSES=1 ZONES=2
-make backfill-b2 RUN_ID=bf-1d-small
-make b3 RUN_ID=bf-1d-small
-
-# B3 trên lake realtime cần ít nhất 14 ngày có dữ liệu:
-make b3 TO=yesterday WINDOW=14
+make bootstrap                     # tạo các file .env còn thiếu từ *.example và tự sinh secret
+make doctor                        # kiểm tra runtime, env, cổng và kết nối
+make up MODE=bigdata PIPELINE=1    # dựng và chạy web/API + toàn bộ pipeline Big Data
 ```
 
-B0 → B1 → B2 chạy theo DAG; B3 học và đánh giá model 30 phút nhưng chưa phục vụ forecast.
-Mọi job batch chạy tay phải đi qua các lệnh `make` trên để dùng chung khóa với scheduler. Không
-gọi `spark-submit` trực tiếp và không sửa `state.json` ngoài `scheduler.py run -- ...`. Chỉ chạy
-một JVM batch (giới hạn 2 GB); không chạy benchmark cùng batch/backfill/B3.
+### Tùy chọn chạy
 
-Mỗi chu kỳ B1 (15 phút), B0 tìm dữ liệu trễ: ngày đã qua có bản ghi trễ thì B1 tính lại; ngày B2 đã
-xong mà một ngày UTC **đã khép** chạm tới nó bị ghi lại thì B2 chạy lại ngày đó một lần (thường một
-lần mỗi sáng sau 07:00, khi ngày UTC chạm hôm qua khép lại). Lỗi job nằm trong log, `make batch-status`
-và `history.jsonl`; đặt `BATCH_ALERT_WEBHOOK_URL` nếu muốn webhook cảnh báo. Retention chạy sau
-`RETENTION_RUN_AFTER` (mặc định 03:00): bronze mặc định 365 ngày, silver `0` nghĩa là giữ vĩnh viễn
-theo contract; giá trị khác 0 phải ≥ 30 ngày. Chạy tay qua `make batch JOB=retention`; chỉnh
-`BRONZE_RETENTION_DAYS`/`SILVER_RETENTION_DAYS` có chủ đích vì thao tác xóa partition thật.
+| Lệnh | Mô tả |
+| --- | --- |
+| `make up MODE=bigdata` | Chỉ chạy web, gateway, auth, core, MongoDB, Redis (không pipeline, không AI) |
+| `make up MODE=bigdata PIPELINE=1` | Chạy stack web/API + pipeline IoT đầy đủ (mặc định 3 nhà kính × 4 zone) |
+| `make up MODE=bigdata PIPELINE=1 DEV_SMALL=1` | Như trên nhưng thu gọn simulator còn 1 nhà kính × 1 zone |
+| `make up MODE=bigdata PIPELINE=1 AI=1` | Bật thêm AI Service, PostgreSQL và 3 trang AI trên web |
+| `make up MODE=pipeline` | Chỉ chạy pipeline Big Data (không bật web/gateway/auth/core) |
+| `make up MODE=bigdata PIPELINE=1 SERVER=1` | Triển khai server với Caddy HTTPS tự động cho `DOMAIN` |
 
-### Backup Redis document store và crash test
+### Địa chỉ mặc định & Tài khoản quản trị
 
-Cấu hình/lịch/lịch sử của core nằm trong cây `core:document_store:v1`. Backup dưới đây không
-`FLUSHDB` và không đụng các key cache/command khác:
+| Dịch vụ | Địa chỉ | Biến đổi cổng trong `.env` |
+| --- | --- | --- |
+| Web UI | `http://localhost:5173` | `WEB_PUBLISH_PORT` |
+| API Gateway | `http://localhost:8000` | `GATEWAY_PUBLISH_PORT` |
+| Core Operations | `http://localhost:8001` | `CORE_PUBLISH_PORT` |
+| Spark Streaming / Bronze UI | `http://localhost:4040` / `4041` | `SPARK_UI_PUBLISH_PORT` / `SPARK_BRONZE_UI_PUBLISH_PORT` |
+| HDFS NameNode UI | `http://localhost:9870` | `HDFS_UI_PUBLISH_PORT` |
+
+Người dùng tự đăng ký có role `user` (chỉ xem). Để mở khóa điều khiển bơm trên `/bigdata` và các API ghi, tạo tài khoản admin sau khi stack đã lên:
 
 ```bash
-mkdir -p artifacts/backups
-docker compose --profile bigdata exec data_processor \
-  python -m src.infrastructure.database.redis_document_store_backup backup /tmp/core-document.json
-docker compose cp data_processor:/tmp/core-document.json artifacts/backups/core-document.json
-
-# Restore mặc định từ chối nếu cây document hiện đang có dữ liệu:
-docker compose cp artifacts/backups/core-document.json data_processor:/tmp/core-document.json
-docker compose --profile bigdata exec data_processor \
-  python -m src.infrastructure.database.redis_document_store_backup restore /tmp/core-document.json
+docker compose --profile bigdata exec -e ADMIN_EMAIL=admin@example.com -e ADMIN_PASSWORD='<mật_khẩu_12+_ký_tự>' \
+  user_auth_service npm run create-admin
 ```
-
-File backup chứa dữ liệu vận hành, có checksum và quyền 0600 khi tạo trực tiếp trên host; giữ ngoài
-Git. Chỉ dùng `--force` khi chủ đích thay toàn bộ cây document. Backup RDB/MongoDB và rollback xem
-[runbook local](docs/runbooks/local-development.md).
-
-Crash test downlink tạo Compose project và volume riêng, kill ngay sau MQTT PUBACK nhưng trước
-Kafka commit, rồi kiểm tra cùng command ID được gửi lại và thiết bị trả nguyên kết quả:
 
 ```bash
-python3 scripts/fault_downlink.py    # build image hiện tại; thêm --no-build nếu image đúng source
-# Evidence: artifacts/fault/<run-id>/report.json; không xóa volume.
+make logs    # theo dõi log của stack đang chọn
+make down    # dừng toàn bộ container (giữ nguyên volume dữ liệu)
 ```
 
-Lệnh tương đương khi thiếu Make, cấu hình AI và danh sách địa chỉ service được ghi ở
-[runbook local](docs/runbooks/local-development.md). Chi tiết transform và cấu hình Spark nằm ở
-[bigdata/spark/README.md](bigdata/spark/README.md).
+> **Lưu ý:**
+> - `compose.yaml` đặt cố định `name: da_cnpm_242`. Nếu chạy thêm bản clone khác trên cùng máy, export `COMPOSE_PROJECT_NAME=<tên_khác>` trước khi chạy `make up`/`make doctor`/`make down` để tránh dùng chung volume `mongodb_data` cũ.
+> - Không dùng `docker compose down -v` nếu muốn giữ dữ liệu trong volume.
 
-## Giới thiệu
+## Pipeline, Batch & Kiểm thử
 
-Hệ thống Web Quản Lý Nhà Kính là một nền tảng nông nghiệp thông minh được phát triển theo kiến trúc microservices. Mục tiêu của hệ thống là hỗ trợ người nông dân và tổ chức nông nghiệp trong việc giám sát và điều khiển điều kiện môi trường trồng trọt như nhiệt độ, độ ẩm, ánh sáng và độ ẩm đất. 
+Mọi job batch chạy tay phải đi qua `make` để dùng chung khóa với `spark_batch` scheduler (không gọi `spark-submit` trực tiếp và không sửa `state.json` ngoài `scheduler.py`).
 
-Các thành phần chính của hệ thống bao gồm API Gateway, dịch vụ xác thực người dùng, dịch vụ xử lý dữ liệu cảm biến, dịch vụ trí tuệ nhân tạo hỗ trợ phân tích môi trường và tư vấn chăm sóc cây trồng, và giao diện người dùng được phát triển bằng React. 
+| Tác vụ | Lệnh | Ghi chú |
+| --- | --- | --- |
+| Trạng thái batch | `make batch-status` | Xem khóa, trạng thái scheduler và lịch sử job |
+| Đối chiếu dữ liệu | `make verify-bronze LAST=50000` · `make verify-archive` | Đối chiếu Kafka với bronze (`Q1`) và archive (`Q6`) |
+| Chạy lại batch | `make rerun-day DATE=2026-12-05` · `make batch JOB=compact\|daily\|anomaly DATE=...` · `make batch JOB=retention` | Chạy DAG `B0 → B1 → B2` hoặc từng job lẻ |
+| Backfill & B3 | `make backfill RUN_ID=bf-1d START=2026-11-16 DAYS=1 GREENHOUSES=1 ZONES=2` · `make backfill-b2 RUN_ID=...` · `make b3 RUN_ID=...` | Topic/path tách khỏi dữ liệu realtime; chạy `make b3` trên lake realtime cần ≥ 14 ngày dữ liệu |
+| Replay dữ liệu thật | `make intel-lab-data` · `make replay-intel-lab` · `make replay-intel-lab-stop` | Phát bộ dữ liệu Intel Berkeley Lab qua MQTT |
+| Kiểm thử | `make test-all` · `make test-contracts` · `make test-bigdata` · `make test-spark` · `make smoke` · `make fault-downlink` | `test-all` chạy mọi suite offline; `smoke` và `fault-downlink` dùng Compose project/volume cô lập |
 
-Mỗi thành phần được triển khai bằng một ngôn ngữ lập trình phù hợp (Go, Node.js, Python, JavaScript) và giao tiếp với nhau qua API chuẩn REST hoặc hàng đợi thông điệp. Hệ thống có khả năng mở rộng cao, dễ bảo trì và có thể triển khai trên nền tảng đám mây hoặc máy chủ cục bộ.
+*Giới hạn hiện tại:* `iot.sensor.deadletter` và `iot.irrigation.events` chưa có producer; model dự báo độ ẩm đất `B3` mới dừng ở train/đánh giá, chưa phục vụ API dự báo (xem đề xuất [forecast-dlq-irrigation-events](docs/agents/proposals/forecast-dlq-irrigation-events.md)).
 
----
+## Chạy thủ công ngoài Docker (Dev)
 
-## Yêu cầu hệ thống
+Chạy `make bootstrap` (hoặc copy `*.env.example` → `.env` trong từng thư mục) trước khi khởi chạy từng service. Core chỉ hỗ trợ đường Big Data (bắt buộc có Redis; thêm Kafka/Cassandra khi dùng bơm và lịch sử; chế độ Adafruit IO/Firebase cũ đã bị xóa).
 
-- Git
-- Python 3.10+
-- Node.js v18+
-- Go 1.21+
-- MongoDB
-- Redis
+| Thành phần | Stack | Thư mục | Cổng mặc định | Lệnh chạy |
+| --- | --- | --- | --- | --- |
+| API Gateway | Go 1.23+ | `services/api-gateway` | `8000` | `go run ./cmd/server/main.go` |
+| Auth Service | Node.js 22+ | `services/auth` | `3001` | `npm install && npm start` |
+| Core Operations | Python 3.10+ | `services/core-operations` | `8000` *(đặt `API_PORT=8001` khi chạy cùng Gateway)* | `pip install -r requirements.txt && python main.py` |
+| AI Service | Python 3.10+ | `services/ai` | `8080` | `pip install -r requirements.txt && python main.py` |
+| Frontend Web | React + Vite | `apps/web` | `5173` | `npm install && npm run dev` |
 
-## Kiến trúc hệ thống Web
+## Tài liệu chi tiết
 
-Hệ thống được chia làm 5 thành phần chính:
-
-1. **API Gateway** - Viết bằng Go
-2. **User & Authentication Service** - Viết bằng Node.js
-3. **Core Operations Service** - Viết bằng Python
-4. **Greenhouse AI Service** - Viết bằng Python
-5. **Frontend Web (UI)** - Viết bằng React + Vite
-
----
-
-## 1. Cài đặt & chạy API Gateway (Go)
-
-### Cấu trúc thư mục:
-```
-services/api-gateway/
-├── cmd/
-│   └── server/
-│       └── main.go
-├── go.mod
-└── ...
-```
-
-### Cài đặt:
-```bash
-cd services/api-gateway
-# (Tuỳ chọn) cập nhật module
-go mod tidy
-```
-
-### Chạy server:
-```bash
-go run ./cmd/server/main.go
-```
-
----
-
-## 2. Cài đặt & chạy User & Authentication Service (Node.js)
-
-### Cấu trúc thư mục:
-```
-services/auth/
-├── src/
-├── package.json
-└── ...
-```
-
-### Cài đặt:
-```bash
-cd services/auth
-npm install
-```
-
-### Chạy server:
-```bash
-npm run start
-```
-
----
-
-## 3. Cài đặt & chạy Core Operations Service (Python)
-
-### Cấu trúc thư mục:
-```
-services/core-operations/
-├── main.py
-├── requirements.txt
-└── ...
-```
-
-### Cài đặt môi trường ảo và thư viện:
-```bash
-cd services/core-operations
-python -m venv venv
-source venv/bin/activate  # Linux/macOS
-venv\Scripts\activate     # Windows
-pip install -r requirements.txt
-```
-
-### Chạy server:
-```bash
-python main.py
-```
-
----
-
-## 4. Cài đặt & chạy Greenhouse AI Service (Python)
-
-### Cấu trúc thư mục:
-```
-services/ai/
-├── main.py
-├── requirements.txt
-└── ...
-```
-
-### Cài đặt môi trường ảo và thư viện:
-```bash
-cd services/ai
-python -m venv venv
-source venv/bin/activate  # Linux/macOS
-venv\Scripts\activate     # Windows
-pip install -r requirements.txt
-```
-
-### Chạy server:
-```bash
-python main.py
-```
-
----
-
-## 5. Cài đặt & chạy Frontend Web (React + Vite)
-
-### Cấu trúc thư mục:
-```
-apps/web/
-├── index.html
-├── package.json
-├── vite.config.js
-└── src/
-    └── main.jsx
-```
-
-### Cài đặt:
-```bash
-cd apps/web
-npm install
-```
-
-### Chạy frontend:
-```bash
-npm run dev
-```
-
-> Truy cập địa chỉ hiển thị (mặc định http://localhost:5173/) để kiểm tra giao diện web.
-
----
-
-## Tổng kết
-
-| Service                  | Ngôn ngữ     | Câu lệnh chạy                         |
-|-------------------------|--------------|--------------------------------------|
-| API Gateway             | Go           | `go run ./cmd/server/main.go`        |
-| Auth Service            | Node.js      | `npm run start`                      |
-| Core Operations Service | Python       | `python main.py`                     |
-| AI Service              | Python       | `python main.py`                     |
-| Frontend UI             | React + Vite | `npm run dev`                        |
-
-> Khi chạy từng service ngoài Docker, dùng file `.env.example` tương ứng.
-> Core chỉ có đường Big Data: Redis bắt buộc, Kafka/Cassandra khi bật pipeline. Chế độ Adafruit IO/Firebase cũ đã bị xóa.
+- **Phát triển local, biến môi trường, backup/restore & rollback:** [docs/runbooks/local-development.md](docs/runbooks/local-development.md)
+- **Triển khai lên server cloud (HTTPS/Caddy & Infisical):** [docs/runbooks/server-deployment.md](docs/runbooks/server-deployment.md)
+- **Kịch bản demo & kiểm chứng checkout sạch:** [docs/reports/demo-script.md](docs/reports/demo-script.md)
+- **Chi tiết pipeline Big Data:** [bigdata/spark/README.md](bigdata/spark/README.md) · [bigdata/ingestion/README.md](bigdata/ingestion/README.md) · [bigdata/simulator/README.md](bigdata/simulator/README.md)
+- **Thiết kế tổng thể & Kế hoạch nâng cấp:** [docs/design/bigdata-design.md](docs/design/bigdata-design.md) · [docs/PROJECT_UPGRADE_PLAN.md](docs/PROJECT_UPGRADE_PLAN.md)

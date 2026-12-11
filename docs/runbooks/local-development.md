@@ -253,3 +253,22 @@ make down
 Backup MongoDB lấy bằng công cụ database, không copy nóng file volume. Giữ
 backup ngoài Git. Rollback code/image về bản đã ghi nhận và dùng đúng version
 tương thích với volume/backup; không đổi project name hoặc xóa volume để sửa lỗi.
+
+### Backup/restore Redis document store của core
+
+Cấu hình, lịch tưới và lịch sử của `data_processor` nằm trong cây `core:document_store:v1`.
+Lệnh dưới đây chỉ sao lưu/khôi phục đúng cây này, không `FLUSHDB` và không đụng các key cache/command khác:
+
+```bash
+mkdir -p artifacts/backups
+docker compose --profile bigdata exec data_processor \
+  python -m src.infrastructure.database.redis_document_store_backup backup /tmp/core-document.json
+docker compose cp data_processor:/tmp/core-document.json artifacts/backups/core-document.json
+
+# Restore mặc định từ chối nếu cây document hiện đang có dữ liệu (chỉ dùng --force khi chủ đích thay toàn bộ):
+docker compose cp artifacts/backups/core-document.json data_processor:/tmp/core-document.json
+docker compose --profile bigdata exec data_processor \
+  python -m src.infrastructure.database.redis_document_store_backup restore /tmp/core-document.json
+```
+
+File backup có checksum SHA-256 và quyền `0600` khi tạo trực tiếp trên host; giữ ngoài Git.
