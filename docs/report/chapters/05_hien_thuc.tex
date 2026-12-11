@@ -61,7 +61,7 @@ Bảng~\ref{tab:ch5-spark-params} tổng hợp các tham số cấu hình vận 
 \textbf{Tham số} & \textbf{Cấu hình hiện hành} & \textbf{Ý nghĩa và đối chiếu thiết kế} \\
 \midrule
 Ứng dụng xử lý luồng (\textbf{Q2--Q5}) & \code{local[4]}, driver 1.536~MiB, trần RAM container \textbf{4~GiB} & Đáp ứng ổn định tới tải 2.000 msg/s; nâng từ 3~GiB (mức đo khi benchmark \textbf{E1--E5}) để tạo khoảng đệm an toàn. \\
-Ứng dụng ghi thô (\textbf{Q1, Q6a, Q6b}) & \code{local[2]}, driver 1~GiB, trần RAM container \textbf{2~GiB} & Cô lập hoàn toàn khỏi luồng thời gian thực; nâng từ 1,5~GiB sau khi đo tải dài hạn chạm 83,4\%. \\
+Ứng dụng ghi thô (\textbf{Q1, Q6a, Q6b}) & \code{local[2]}, driver 1~GiB, trần RAM container \textbf{2~GiB} & Cô lập hoàn toàn khỏi luồng thời gian thực; nâng từ 1,5~GiB sau khi bài \textbf{E1} (2.000~msg/s, 15 phút) chạm 83,4\% trần RAM. \\
 Số phân vùng shuffle & 4 phân vùng & Giảm từ đề xuất 12 phân vùng để tránh dư thừa chi phí điều phối trên \code{local[4]}. \\
 Kho lưu trạng thái & Bộ nhớ JVM mặc định & Với khoảng 4.400 dòng trạng thái của \textbf{Q3/Q4}, heap mặc định đủ nhẹ chưa cần dùng RocksDB. \\
 Chu kỳ kích hoạt (\textbf{Q2--Q5}) & 5~s & Cân bằng độ trễ đầu-cuối (p95 $\approx 7{,}08\text{ s}$) và mức tiêu thụ CPU ($\approx 80{,}7\%$). \\
@@ -259,7 +259,7 @@ return Pipeline(stages=stages)
 \end{CodeBlock}
 \end{codebox}
 
-\section{Điều phối Batch DAG, khóa \code{flock}, Retention và Backfill}
+\section{Điều phối tác vụ lô: DAG, khóa \code{flock}, dọn dữ liệu cũ và nạp bù}
 
 \textbf{Chức năng:} Tiến trình điều phối chạy trong container xử lý lô kích hoạt tuần tự các tác vụ Spark độc lập theo đồ thị phụ thuộc ở Hình~\ref{fig:batch-dag}: mỗi 15 phút chạy \textbf{B0} $\to$ \textbf{B1} (tạm) cho ngày hiện tại; sau 00:10 giờ địa phương chốt số liệu ngày hôm qua và sau 01:00 chạy \textbf{B2}; mỗi Thứ Hai lúc 02:00 huấn luyện lại \textbf{B3} trên cửa sổ 14 ngày; và sau 03:00 chạy dọn phân vùng Bronze quá 365 ngày (giữ Silver dài hạn với chốt an toàn tối thiểu 30 ngày).
 
@@ -287,7 +287,7 @@ return Pipeline(stages=stages)
 \label{fig:batch-dag}
 \end{figure}
 
-Mọi lượt chạy tự động lẫn chạy tay đều đi qua cùng một khóa tệp hệ điều hành POSIX (\code{fcntl.flock}), đảm bảo không bao giờ có hai tiến trình Spark cùng ghi đè một phân vùng HDFS hay trạng thái lịch sử.
+Mọi lượt chạy tự động lẫn chạy tay đều đi qua cùng một khóa tệp hệ điều hành POSIX (\code{fcntl.flock}), đảm bảo không bao giờ có hai tiến trình Spark cùng ghi đè một phân vùng HDFS hay trạng thái lịch sử. Luồng nạp bù dữ liệu lịch sử (\emph{backfill}) cũng đi qua khóa này nhưng ghi vào topic Kafka và thư mục HDFS cô lập riêng, rồi chạy tuần tự \textbf{B0} $\to$ \textbf{B2} $\to$ \textbf{B3} trên dữ liệu đó (thiết kế ở Mục~\ref{sec:adr-backfill}).
 
 \section{API phục vụ và Giao diện giám sát}
 

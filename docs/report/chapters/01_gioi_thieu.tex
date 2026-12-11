@@ -74,8 +74,8 @@ Cho mô hình hạ tầng canh tác mặc định gồm $G=3$ nhà kính, mỗi 
 
 Hệ thống tiếp nhận luồng bản đo cảm biến theo hợp đồng chuẩn hóa qua MQTT QoS~1 cùng các luồng phụ gồm trạng thái bơm, kết quả thực thi lệnh và nhãn lỗi mô phỏng phục vụ đánh giá, nhằm bảo đảm đồng thời hai nhánh đầu ra (các ký hiệu \textbf{Q} và \textbf{B} được định nghĩa trong Bảng~\ref{tab:symbol-map}):
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Nhánh tốc độ cao (\emph{Speed Layer}):} Cập nhật trạng thái mới nhất không bị lùi ngược thời gian (\textbf{Q5}); lưu lịch sử điểm đo thô (\textbf{Q2}) và tổng hợp theo cửa sổ 1 phút (\textbf{Q3}); đánh giá trạng thái liên tục để đóng/mở 6 luật cảnh báo (\textbf{Q4}); đồng thời ghi nguyên vẹn mọi bản tin cảm biến (\textbf{Q1}) và nhãn/sự kiện tưới (\textbf{Q6a, Q6b}) xuống hồ dữ liệu thô.
-  \item \textbf{Nhánh xử lý lô (\emph{Batch Layer}):} Khử trùng dữ liệu toàn ngày sang tầng sạch Silver (\textbf{B0}); tổng hợp thống kê theo ngày địa phương (\textbf{B1}); tính ma trận tương quan $10 \times 10$ và đối chiếu thuật toán phát hiện bất thường với nhãn chuẩn (\textbf{B2}); đồng thời trích xuất đặc trưng 5 phút để huấn luyện và đánh giá mô hình dự báo độ ẩm đất sau 30 phút (\textbf{B3}).
+  \item \textbf{Nhánh tốc độ cao (\emph{Speed Layer}):} Cập nhật trạng thái mới nhất không bị lùi ngược thời gian (\textbf{Q5}); lưu lịch sử điểm đo thô (\textbf{Q2}) và tổng hợp theo cửa sổ 1 phút (\textbf{Q3}); đánh giá trạng thái liên tục để đóng/mở 6 luật cảnh báo (\textbf{Q4}).
+  \item \textbf{Nhánh xử lý lô (\emph{Batch Layer}):} Ghi nguyên vẹn mọi bản tin cảm biến (\textbf{Q1}) và nhãn/sự kiện tưới (\textbf{Q6a, Q6b}) xuống tầng thô Bronze; khử trùng dữ liệu toàn ngày sang tầng sạch Silver (\textbf{B0}); tổng hợp thống kê theo ngày địa phương (\textbf{B1}); tính ma trận tương quan $10 \times 10$ và đối chiếu thuật toán phát hiện bất thường với nhãn chuẩn (\textbf{B2}); đồng thời trích xuất đặc trưng 5 phút để huấn luyện và đánh giá mô hình dự báo độ ẩm đất sau 30 phút (\textbf{B3}).
 \end{itemize}
 
 \section{Mục tiêu định lượng}

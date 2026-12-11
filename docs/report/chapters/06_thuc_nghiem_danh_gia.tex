@@ -111,10 +111,10 @@ Bài đo thực hiện trên cấu hình mặc định ($3\times 4$, 16,7~msg/s)
 \end{figure}
 
 \subsection{E3 — Khả năng mở rộng luồng xử lý (\code{local[2]} vs.\ \code{local[4]})}
-Thực nghiệm đo trên mức tải cao ~2.000~msg/s với 6 phân vùng Kafka nhằm kiểm tra biên an toàn thời gian xử lý so với chu kỳ kích hoạt 5.000~ms. Chuyển từ 2 luồng xử lý sang 4 luồng xử lý giúp rút ngắn thời gian trung bình mỗi đợt của luồng ghi Cassandra (\textbf{Q2}) từ 3.746~ms (đỉnh 5.461~ms) xuống còn 2.630~ms (đỉnh 3.239~ms, giảm \textbf{29,8\%}), và rút ngắn luồng cảnh báo (\textbf{Q4}) từ 4.844~ms (đỉnh 6.267~ms) xuống 3.693~ms (đỉnh 4.783~ms, giảm \textbf{23,8\%}), đưa toàn bộ các đợt xử lý về dưới ngưỡng 5.000~ms. Phép thử thay đổi số phân vùng Kafka sang 3 và 12 chưa được thực hiện trong phạm vi hiện tại.
+Thực nghiệm đo trên mức tải cao khoảng 2.000~msg/s với 6 phân vùng Kafka nhằm kiểm tra biên an toàn thời gian xử lý so với chu kỳ kích hoạt 5.000~ms. Chuyển từ 2 luồng xử lý sang 4 luồng xử lý giúp rút ngắn thời gian trung bình mỗi đợt của luồng ghi Cassandra (\textbf{Q2}) từ 3.746~ms (đỉnh 5.461~ms) xuống còn 2.630~ms (đỉnh 3.239~ms, giảm \textbf{29,8\%}), và rút ngắn luồng cảnh báo (\textbf{Q4}) từ 4.844~ms (đỉnh 6.267~ms) xuống 3.693~ms (đỉnh 4.783~ms, giảm \textbf{23,8\%}), đưa toàn bộ các đợt xử lý về dưới ngưỡng 5.000~ms. Phép thử thay đổi số phân vùng Kafka sang 3 và 12 chưa được thực hiện trong phạm vi hiện tại.
 
 \subsection{E4 — Đối chiếu lưu trữ 4 chặng và độ trễ truy vấn}
-Phép đo kiểm đếm toàn vẹn dữ liệu trên một ngày UTC đã khép hoàn chỉnh (06/12/2026) và so sánh hiệu năng truy vấn qua 20 cửa sổ 1 giờ (~720 dòng/cửa sổ). Hình~\ref{fig:e4-bench} cho thấy kết quả hai phần rõ rệt:
+Phép đo kiểm đếm toàn vẹn dữ liệu trên một ngày UTC đã khép hoàn chỉnh (06/12/2026) và so sánh hiệu năng truy vấn qua 20 cửa sổ 1 giờ (khoảng 720 dòng/cửa sổ). Hình~\ref{fig:e4-bench} cho thấy kết quả hai phần rõ rệt:
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Toàn vẹn và tỷ lệ nén qua 4 chặng:} Kafka lưu đúng \textbf{1.424.172 bản tin} (276,98~B/bản ghi), gồm 1.423.641 bản hợp lệ và 531 bản lỗi. Tầng HDFS Bronze giữ nguyên toàn bộ \textbf{1.424.172 dòng} (242,86~B/bản ghi, 0 thất thoát). Sau khi \textbf{B0} loại bỏ 531 bản ghi lỗi và khử 4.434 bản sao trùng lặp, tầng HDFS Silver còn \textbf{1.419.207 bản ghi} với kích thước chỉ \textbf{57,63~B/bản ghi} (giảm 4,8 lần so với Kafka). Số dòng tại bảng chuỗi thời gian Cassandra khớp chính xác \textbf{1.419.207 dòng} (64,97~B/bản ghi tính gộp 5 ngày).
   \item \textbf{Độ trễ truy vấn API so với Spark SQL:} Trên cả 20 cửa sổ kiểm tra, số dòng trả về giữa hai phương thức khớp nhau hoàn toàn. Truy vấn qua API trên Cassandra đạt \textbf{p95 = 17,84~ms} ở lượt ấm (trung vị 15,84~ms; lần đầu lạnh p95 là 21,36~ms), nhanh hơn khoảng \textbf{13 lần} so với Spark SQL quét trực tiếp Parquet trên Silver (đạt \textbf{p95 = 239,37~ms} ở lượt ấm và 255,28~ms ở lượt đầu, chưa kể 962,78~ms khởi tạo JVM ban đầu).
@@ -233,7 +233,7 @@ Bảng~\ref{tab:ch6-b3-eval} chỉ ra một nhận xét quan trọng: trong 98,3
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Chế độ nghỉ 10 phút (15 container, tắt bộ mô phỏng):} Tổng RAM đỉnh đạt \textbf{5,19~GiB} (33,6\% RAM máy chủ), CPU trung bình 62,0\%.
   \item \textbf{Chế độ mặc định 30 phút (16 container, $\approx 16{,}7\text{ msg/s}$):} Tổng RAM đỉnh đạt \textbf{7,87~GiB} (50,9\% RAM máy chủ), CPU trung bình 129,4\% (đạt đỉnh ngắn hạn 1.079,7\% khi hai chu kỳ tác vụ lô \textbf{B0/B1} chạy nền). Trong suốt 30 phút vận hành kèm chu kỳ lô xen kẽ, độ trễ đầu-cuối p95 dao động ổn định quanh 7,79~s (nhích nhẹ so với mức 7,08~s thuần túy ở \textbf{E2}, không tăng trôi theo thời gian) và cả 7 luồng Spark giữ độ tồn đọng bằng 0.
-  \item \textbf{Điều chỉnh quỹ bộ nhớ sau đo đạc:} Tại phép đo trên mức giới hạn 3~GiB, ứng dụng xử lý luồng chạm 99,5\% trần RAM (3.057,7~MiB trên 3.072~MiB) và ứng dụng ghi Bronze chạm 77,4\% của 1,5~GiB. Từ kết quả này, cấu hình hệ thống hiện hành (Bảng~\ref{tab:ch5-spark-params}) đã nâng giới hạn bộ nhớ lên \textbf{4~GiB} cho xử lý luồng và \textbf{2~GiB} cho ghi thô Bronze (Hình~\ref{fig:resources-demo}), tạo khoảng đệm an toàn trong tổng quỹ ngân sách dưới 12~GiB trên máy chủ 16~GiB RAM.
+  \item \textbf{Điều chỉnh quỹ bộ nhớ sau đo đạc:} Trong 30 phút chạy chế độ mặc định với giới hạn cũ, ứng dụng xử lý luồng chạm 99,5\% trần 3~GiB (3.057,7~MiB trên 3.072~MiB) và ứng dụng ghi Bronze chạm 77,4\% trần 1,5~GiB (mức này lên tới 83,4\% ở bài \textbf{E1} 2.000~msg/s kéo dài 15 phút). Từ kết quả này, cấu hình hệ thống hiện hành (Bảng~\ref{tab:ch5-spark-params}) đã nâng giới hạn bộ nhớ lên \textbf{4~GiB} cho xử lý luồng và \textbf{2~GiB} cho ghi thô Bronze (Hình~\ref{fig:resources-demo}), tạo khoảng đệm an toàn trong tổng quỹ ngân sách dưới 12~GiB trên máy chủ 16~GiB RAM.
 \end{itemize}
 
 \begin{figure}[ht]
@@ -257,7 +257,7 @@ Thông lượng tải bền vững & $\ge$ \textbf{5.000 msg/s} & Ổn định 1
 Truy vấn API lịch sử (p95) & $< 50\text{ ms}$ (cửa sổ 1h) & \textbf{17,84~ms} ở lượt ấm (lần đầu lạnh 21,36~ms, nhanh hơn Spark SQL $\approx 13\times$, \textbf{E4}). & \textbf{Vượt mục tiêu} \\
 Toàn vẹn dữ liệu & 0 thất thoát qua các tầng & Kafka = Bronze (\textbf{1.424.172}), Silver = Cassandra (\textbf{1.419.207}), 0 thất thoát (\textbf{E4}). & \textbf{Đạt} \\
 Phục hồi sự cố & $< 60\text{ s}$, không mất/lùi & Phục hồi sau dừng đột ngột \textbf{40,62~s} (\textbf{E5}); tổng \textbf{11/11 PASS} (\textbf{F1--F11}). & \textbf{Đạt} \\
-Tài nguyên trên 16 GiB RAM & Không tràn bộ nhớ (OOM) & Đỉnh tải mặc định \textbf{7,87~GiB}; đã nâng giới hạn xử lý luồng từ 3~GiB lên 4~GiB. & \textbf{Đạt} \\
+Tài nguyên trên 16 GiB RAM & Không tràn bộ nhớ (OOM) & Đỉnh tải mặc định \textbf{7,87~GiB}, không tràn bộ nhớ; riêng bài thử 5.000~msg/s chạm trần 3~GiB, đã nâng giới hạn xử lý luồng lên 4~GiB. & \textbf{Đạt} (tải mặc định) \\
 Chất lượng \textbf{B2} \& \textbf{B3} & \textbf{B2} F1 cao; \textbf{B3} vượt đường cơ sở & \textbf{B2} \code{zscore\_local} đạt F1 \textbf{98,35\%}; \textbf{B3} GBT giảm \textbf{53,4\%} RMSE tổng (\textbf{59,2\%} lúc tưới). & \textbf{Đạt} \\
 \bottomrule
 \end{tabular}

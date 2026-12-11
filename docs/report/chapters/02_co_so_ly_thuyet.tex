@@ -33,7 +33,7 @@ Ngược lại, \textbf{kiến trúc Kappa} loại bỏ tầng xử lý lô đ�
 \midrule
 Lưu trữ dài hạn & Dữ liệu thô nén theo cột trên hệ thống tệp phân tán, tối ưu dung lượng và quét tuần tự nhiều tuần. & Giữ nguyên thông điệp văn bản hoặc JSON dài hạn trong hàng đợi log, tiêu tốn nhiều dung lượng hơn. \\
 Dữ liệu đến rất muộn & Tầng lô dễ dàng loại trùng và tổng hợp lại toàn ngày cho cả những gói tin trễ vượt ngưỡng cửa sổ luồng. & Khử trùng bị giới hạn bởi cửa sổ bộ nhớ; muốn tính lại phải phát lại toàn bộ log, gây áp lực bộ nhớ trạng thái. \\
-Huấn luyện học máy & Tác vụ huấn luyện đọc trực tiếp dữ liệu phân vùng theo cột ở tốc độ cao, tách biệt tài nguyên khỏi luồng trực tuyến. & Khó cô lập tác vụ huấn luyện kéo dài nhiều phút khỏi chu kỳ xử lý vi giây/giây của luồng thời gian thực. \\
+Huấn luyện học máy & Tác vụ huấn luyện đọc trực tiếp dữ liệu phân vùng theo cột ở tốc độ cao, tách biệt tài nguyên khỏi luồng trực tuyến. & Khó cô lập tác vụ huấn luyện kéo dài nhiều phút khỏi chu kỳ micro-batch vài giây của luồng thời gian thực. \\
 Độ phức tạp mã nguồn & Cần duy trì cả luồng tốc độ và luồng lô (có thể giảm bằng cách dùng chung thư viện chuẩn hóa dữ liệu). & Chỉ có một đường mã nguồn luồng, nhưng thực tế vẫn cần lưu trữ phân tích phụ trợ cho truy vấn đa tuần. \\
 \bottomrule
 \end{tabular}

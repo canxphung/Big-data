@@ -257,7 +257,7 @@ Khả năng chịu lỗi đầu-cuối của đường ống dữ liệu lớn �
 \midrule
 2. Mosquitto $\to$ Cầu nối $\to$ Kafka & Hàng đợi theo dõi gói đang chờ xác nhận & Producer \code{acks=all}, bật idempotence; chỉ \code{PUBACK} sau Kafka ACK & Cầu nối dừng không trả \code{PUBACK}; bật lại nhận lại gói chưa xác nhận \\
 \midrule
-3. Kafka $\to$ Spark \textbf{Q1--Q6b} & Lưu Kafka 7 ngày + Checkpoint bền vững & Đọc nghiêm ngặt (\code{failOnDataLoss}); upsert Cassandra; Lua Redis; metadata HDFS & Tự đọc bù toàn bộ offset tồn đọng khi khởi động lại (kiểm chứng ở \textbf{E5}) \\
+3. Kafka $\to$ Spark \textbf{Q1--Q6b} & Lưu Kafka 7 ngày + Checkpoint bền vững & Đọc nghiêm ngặt (\code{failOnDataLoss}, trừ \textbf{Q6b} đọc topic nén); upsert Cassandra; Lua Redis; metadata HDFS & Tự đọc bù toàn bộ offset tồn đọng khi khởi động lại (kiểm chứng ở \textbf{E5}) \\
 \midrule
 4. Dịch vụ API phục vụ & Tập kết nối tới Redis và Cassandra & Timeout socket 3~s; tự tái tạo phiên Cassandra khi mất kết nối & Trả nhanh HTTP \code{503} khi DB tắt; tự khôi phục bình thường khi DB lên lại \\
 \bottomrule
@@ -276,7 +276,7 @@ Bên cạnh bài toán thu thập và phân tích dữ liệu lớn, hệ thốn
 
 \section{Các quyết định kiến trúc trọng yếu}
 
-Bảng dưới đây phân tích năm quyết định thiết kế dữ liệu lớn có tác động sâu rộng nhất tới độ ổn định, tính nhất quán và khả năng vận hành trên một máy chủ đơn nút, trình bày theo cấu trúc \emph{Vấn đề $\to$ Lựa chọn $\to$ Đánh đổi}.
+Các mục dưới đây phân tích năm quyết định thiết kế dữ liệu lớn có tác động sâu rộng nhất tới độ ổn định, tính nhất quán và khả năng vận hành trên một máy chủ đơn nút, trình bày theo cấu trúc \emph{Vấn đề $\to$ Lựa chọn $\to$ Đánh đổi}.
 
 \subsection{Kết hợp Stateful Processing và Watermark cho Q3 và Q4}
 \begin{itemize}[leftmargin=1.5em]
@@ -300,6 +300,7 @@ Bảng dưới đây phân tích năm quyết định thiết kế dữ liệu l
 \end{itemize}
 
 \subsection{Cô lập hoàn toàn luồng nạp bù lịch sử (Backfill)}
+\label{sec:adr-backfill}
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Vấn đề:} Huấn luyện mô hình học máy cần 14--30 ngày dữ liệu lịch sử; nếu đẩy lượng lớn dữ liệu quá khứ vào topic trực tuyến sẽ làm nhiễu biểu đồ, bật hàng loạt cảnh báo giả và tràn bộ nhớ watermark.
   \item \textbf{Lựa chọn:} Tách riêng tập topic nạp bù và thư mục cô lập trên HDFS, thực hiện tuần tự chuỗi nạp dữ liệu $\to$ \textbf{B0} $\to$ \textbf{B2} $\to$ \textbf{B3}.

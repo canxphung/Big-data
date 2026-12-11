@@ -11,7 +11,7 @@ Hợp đồng bản tin của hệ thống hỗ trợ tiếp nhận dữ liệu 
 
 Trong mô hình vật lý của bộ mô phỏng, trạng thái vi khí hậu từng khu vực tiến triển theo chu kỳ ngày đêm tại múi giờ địa phương (\code{Asia/Ho\_Chi\_Minh}). Cường độ ánh sáng ($L_{\max} = 9.000\text{ lux}$), nhiệt độ không khí ($T_{\text{night}} = 22^\circ\text{C}$, $T_{\text{day}} = 32^\circ\text{C}$) và cân bằng độ ẩm đất $\theta$ chịu đồng thời quá trình bốc thoát hơi nước $E_T$ và lưu lượng tưới $I_{\text{pump}}$:
 \begin{equation}
-  L = L_{\max} \cdot s(t) \cdot c_{\text{cloud}} \cdot k_{\text{zone}}, \qquad
+  L = L_{\max} \cdot \phi_{\text{sun}}(t) \cdot c_{\text{cloud}} \cdot k_{\text{zone}}, \qquad
   T_{\text{target}} = T_{\text{night}} + (T_{\text{day}} - T_{\text{night}})\frac{L}{L_{\max}} + \Delta T_{\text{zone}},
   \label{eq:sim-light-temp}
 \end{equation}
@@ -20,7 +20,7 @@ Trong mô hình vật lý của bộ mô phỏng, trạng thái vi khí hậu t�
   \theta_{t+\Delta t} &= \operatorname{clamp}\!\left(\theta_t - E_T + I_{\text{pump}},\, 0,\, 100\right),
   \label{eq:sim-soil-moisture}
 \end{align}
-trong đó $K_{ET} = 1{,}5\text{ \%/giờ}$ và tốc độ bù ẩm khi bơm bật là $1{,}5\text{ \%/phút}$. Độ ẩm không khí biến thiên nghịch chiều với nhiệt độ quanh mức 65--85\%, nồng độ $\text{CO}_2$ giảm vào ban ngày do quang hợp và tăng vào ban đêm do hô hấp thực vật; mỗi phép đo còn cộng thêm nhiễu Gaussian đặc trưng cho từng loại cảm biến.
+trong đó $\phi_{\text{sun}}(t) = \max\!\left(0,\, \sin\frac{\pi(h - 6)}{12}\right)$ là hệ số mặt trời theo giờ địa phương $h$ (bằng 0 ban đêm, đạt 1 lúc 12:00); $c_{\text{cloud}}$ là hệ số mây của từng nhà kính, biến thiên ngẫu nhiên từ 0,4 đến 1; $k_{\text{zone}}$ (từ 0,85 đến 1) và $\Delta T_{\text{zone}}$ (từ $-1$ đến $+1^\circ\text{C}$) là hệ số che sáng và độ lệch nhiệt riêng của từng khu vực. Nhiệt độ không khí thực $T$ không nhảy ngay tới $T_{\text{target}}$ mà tiến dần về đó với hằng số thời gian 15 phút. Trong phương trình độ ẩm đất, $\Delta t$ là bước mô phỏng (giây), $K_{ET} = 1{,}5\text{ \%/giờ}$ là hệ số bốc thoát hơi nước, còn $I_{\text{pump}}$ là lượng ẩm được tưới bù trong bước đó (tương ứng $1{,}5\text{ \%/phút}$ khi bơm bật và bằng 0 khi bơm tắt). Độ ẩm không khí biến thiên nghịch chiều với nhiệt độ quanh mức 65--85\%, nồng độ $\text{CO}_2$ giảm vào ban ngày do quang hợp và tăng vào ban đêm do hô hấp thực vật. Cuối cùng, mỗi phép đo của cảm biến $s$ được cộng thêm nhiễu Gaussian $\mathcal{N}(0, \sigma_s^2)$, ví dụ $\sigma_s = 0{,}1^\circ\text{C}$ với nhiệt độ, $0{,}3\%$ với độ ẩm đất và $8\text{ ppm}$ với $\text{CO}_2$.
 
 \section{Các tập dữ liệu sử dụng trong đề tài}
 
@@ -126,7 +126,7 @@ Thử nghiệm \code{r2000} & $30 \times 6 \times 8$ & 1.650 & 1.992,00 & 172.10
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{4 lỗi điểm rời rạc:}
     \begin{itemize}
-      \item \emph{Gai đột biến (spike, tỷ lệ 0,001):} cộng/trừ $\pm 5\sigma_s$ (90\% nằm trong khoảng hợp lệ để kiểm thử thuật toán phát hiện bất thường ở tầng lô; 10\% cố ý vượt khoảng hợp lệ để kích hoạt cảnh báo thời gian thực).
+      \item \emph{Gai đột biến (spike, tỷ lệ 0,001):} cộng hoặc trừ $5\sigma_s$, tức gấp 5 lần độ lệch chuẩn nhiễu của cảm biến (90\% nằm trong khoảng hợp lệ để kiểm thử thuật toán phát hiện bất thường ở tầng lô; 10\% cố ý vượt khoảng hợp lệ để kích hoạt cảnh báo thời gian thực).
       \item \emph{Trùng lặp (duplicate, tỷ lệ 0,005):} phát lại cùng mã thông điệp sau độ trễ 0--10~s để kiểm thử khử trùng.
       \item \emph{Đến muộn (late, tỷ lệ 0,01):} giữ nguyên dấu thời gian đo nhưng trì hoãn gửi từ 30--300~s (vượt qua ngưỡng watermark 2 phút ở một phần bản ghi).
       \item \emph{Sai định dạng (malformed, tỷ lệ 0,0005):} chia đều thành cắt cụt JSON, thiếu trường bắt buộc hoặc sai đơn vị đo (ví dụ độ F thay vì độ C).
