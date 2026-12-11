@@ -91,9 +91,9 @@ Hệ thống áp dụng \textbf{kiến trúc Lambda} kết hợp \textbf{hồ d�
 \label{fig:lambda-arch}
 \end{figure}
 
-Kiến trúc chia thành 16 container Docker phối hợp chặt chẽ:
+Kiến trúc chia thành 16 container Docker phối hợp chặt chẽ (chưa kể các container chạy theo nhu cầu ở profile riêng như \code{backfill}, \code{replay\_intel\_lab} thuộc profile \code{replay}, hoặc \code{ai\_service}/\code{postgres} khi bật \code{AI=1}):
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Nhánh thu thập biên:} \code{simulator}, \code{mosquitto} (MQTT broker) và \code{mqtt\_bridge}.
+  \item \textbf{Nhánh thu thập biên:} \code{simulator}, \code{mosquitto} (MQTT broker) và \code{mqtt\_bridge} (cùng dịch vụ tùy chọn \code{replay\_intel\_lab} phát lại dữ liệu Intel Berkeley Lab vào dải \code{gh11--gh13}).
   \item \textbf{Hạ tầng truyền tin \& lưu trữ:} \code{kafka} (KRaft), \code{redis}, \code{cassandra}, \code{namenode}, \code{datanode} (cùng 3 init container cấu hình ban đầu \code{kafka\_init}, \code{hdfs\_init}, \code{cassandra\_init}).
   \item \textbf{Tầng tính toán Spark:} Tách đôi ứng dụng \code{spark\_streaming} (\code{Q2--Q5}, cổng UI~:4040) khỏi \code{spark\_bronze} (\code{Q1/Q6}, cổng UI~:4041) để sự cố Data Lake không chặn luồng phục vụ thời gian thực; và container \code{spark\_batch} thực thi DAG lô \code{B0--B3} + \code{retention}.
   \item \textbf{Tầng dịch vụ \& giao diện:} \code{data\_processor} (FastAPI phục vụ \code{/api/bigdata/*} và trọng tài bơm), \code{user\_auth\_service} (JWT/MongoDB), \code{api\_gateway} (Go proxy + RBAC), \code{web} (React SPA).

@@ -1,46 +1,66 @@
 % Trang bìa, Lời cảm ơn, Tóm tắt, Mục lục và Thuật ngữ
 
 \begin{titlepage}
-\begin{center}
-  {\large\sffamily\bfseries BỘ GIÁO DỤC VÀ ĐÀO TẠO}\\
-  {\large\sffamily\bfseries [TÊN TRƯỜNG ĐẠI HỌC / KHOA CÔNG NGHỆ THÔNG TIN]}\\[1.2cm]
+\thispagestyle{empty}
+  \centering
+  \setlength{\parskip}{0pt}
 
-  \rule{\textwidth}{1.5pt}\\[0.5cm]
-  {\large\sffamily\bfseries BÁO CÁO ĐỒ ÁN MÔN HỌC}\\
-  {\Large\sffamily\bfseries DỮ LIỆU LỚN (BIG DATA)}\\[0.35cm]
-  \rule{\textwidth}{0.8pt}\\[1.2cm]
+  \vspace*{0.5cm}
 
-  {\sffamily\bfseries\color{navy}\LARGE
-    HỆ THỐNG THU THẬP VÀ XỬ LÝ DỮ LIỆU LỚN\\
-    CẢM BIẾN CHO NHÀ KÍNH THÔNG MINH\\[0.4cm]}
-  {\sffamily\itshape\color{slate700}\large
+  {\large\bfseries
+    ĐẠI HỌC QUỐC GIA THÀNH PHỐ HỒ CHÍ MINH \\[4pt]
+    TRƯỜNG ĐẠI HỌC BÁCH KHOA \\[4pt]
+    KHOA KHOA HỌC VÀ KỸ THUẬT MÁY TÍNH\par}
+
+  \vspace{0.5cm}
+
+  \includegraphics[width=4cm]{\figpath/hcmut.png}
+
+  \vspace{0.7cm}
+
+  {\Large\bfseries Báo Cáo Đồ Án Môn Học \\[4pt]
+  Dữ Liệu Lớn (Big Data)\par}
+
+  \vspace{0.3cm}
+  \rule{0.88\textwidth}{0.6pt}\par
+  \vspace{0.45cm}
+
+  {\fontsize{17.5}{23}\selectfont\bfseries
+    HỆ THỐNG THU THẬP VÀ XỬ LÝ DỮ LIỆU LỚN \\[4pt]
+    CẢM BIẾN CHO NHÀ KÍNH THÔNG MINH\par}
+
+  \vspace{0.4cm}
+
+  {\large\itshape
     (Lambda Architecture cho luồng cảm biến IoT thời gian thực,\\
-    Hồ dữ liệu Medallion và Dự báo độ ẩm đất)}
+    Hồ dữ liệu Medallion và Dự báo độ ẩm đất)\par}
+
+  \vspace{0.4cm}
+  \rule{0.88\textwidth}{0.6pt}\par
+
+  \vspace{1.5cm}
+
+  \begin{minipage}{0.68\textwidth}
+    \raggedright
+    \linespread{1.45}\selectfont
+    \begin{tabular}{@{}L{3.8cm}L{7.2cm}@{}}
+      \textbf{GV hướng dẫn:} & \\[8pt] % Điền tên giảng viên hướng dẫn
+      \textbf{SV thực hiện:}  & \\ % Điền họ tên - MSSV thành viên 1
+                              & \\ % Điền họ tên - MSSV thành viên 2
+                              & \\ % Điền họ tên - MSSV thành viên 3
+    \end{tabular}
+  \end{minipage}
 
   \vfill
 
-  \begin{tcolorbox}[colback=slate100,colframe=navy,boxrule=0.7pt,arc=4pt,width=0.92\textwidth]
-  \renewcommand{\arraystretch}{1.35}
-  \begin{tabular}{L{4.8cm}L{7.8cm}}
-    \textbf{Giảng viên hướng dẫn:} & [TS./ThS. Họ và tên Giảng viên hướng dẫn] \\
-    \textbf{Lớp / Nhóm:}           & [Tên lớp học phần — Nhóm thực hiện] \\
-    \textbf{Học kỳ / Năm học:}     & [Học kỳ ... — Năm học 2025--2026] \\
-    \textbf{Sinh viên thực hiện:}  & Phùng Xương Cần — [MSSV] \\
-                                   & [Thành viên 2 — MSSV] \\
-                                   & [Thành viên 3 — MSSV] \\
-  \end{tabular}
-  \end{tcolorbox}
-
-  \vfill
-  {\sffamily TP. Hồ Chí Minh — Tháng 12/2026}
-\end{center}
+  {\footnotesize THÀNH PHỐ HỒ CHÍ MINH, \the\year\par}
 \end{titlepage}
 
 %-------------------------------------------------------------------------------
 \chapter*{Phân công công việc và Đóng góp thành viên}
 \addcontentsline{toc}{chapter}{Phân công công việc và Đóng góp thành viên}
 
-Bảng dưới đây ghi nhận sự phân công trách nhiệm giữa các thành viên trong nhóm (điền MSSV và tỷ lệ đóng góp theo quy định môn học):
+Bảng dưới đây ghi nhận sự phân công trách nhiệm giữa các thành viên trong nhóm (điền họ tên, MSSV và tỷ lệ đóng góp theo quy định môn học):
 
 \begin{table}[ht]
 \centering
@@ -49,9 +69,9 @@ Bảng dưới đây ghi nhận sự phân công trách nhiệm giữa các thà
 \toprule
 \textbf{STT} & \textbf{Họ và tên (MSSV)} & \textbf{Phân hệ phụ trách} & \textbf{Đóng góp (\%)} \\
 \midrule
-1 & Phùng Xương Cần ([MSSV]) & Kiến trúc tổng thể, Contracts, Spark Streaming \& Batch, Docker Infra, Báo cáo & [xx\%] \\
-2 & [Thành viên 2 ([MSSV])] & Bộ mô phỏng IoT, Cầu nối MQTT--Kafka, Kiểm thử chịu lỗi & [xx\%] \\
-3 & [Thành viên 3 ([MSSV])] & API Serving, Giao diện Web `/bigdata`, Đo kiểm hiệu năng & [xx\%] \\
+1 &  & Kiến trúc tổng thể, Contracts, Spark Streaming \& Batch, Docker Infra, Báo cáo &  \\
+2 &  & Bộ mô phỏng IoT, Cầu nối MQTT--Kafka, Kiểm thử chịu lỗi &  \\
+3 &  & API Serving, Giao diện Web \code{/bigdata}, Đo kiểm hiệu năng &  \\
 \bottomrule
 \end{tabular}
 \caption{Bảng phân công công việc của các thành viên trong nhóm.}
@@ -61,7 +81,7 @@ Bảng dưới đây ghi nhận sự phân công trách nhiệm giữa các thà
 \chapter*{Lời cảm ơn}
 \addcontentsline{toc}{chapter}{Lời cảm ơn}
 
-Nhóm thực hiện xin gửi lời cảm ơn chân thành tới [Giảng viên hướng dẫn] đã truyền đạt kiến thức nền tảng về kiến trúc xử lý dữ liệu lớn, định hướng các bài toán thực nghiệm và đưa ra nhiều góp ý quý báu trong suốt quá trình xây dựng đồ án. Nhóm cũng xin cảm ơn quý thầy cô Khoa [Tên Khoa] và các bạn học viên đã hỗ trợ góp ý về quy trình kiểm thử, chuẩn hóa hợp đồng dữ liệu và vận hành hệ thống.
+Nhóm thực hiện xin gửi lời cảm ơn chân thành tới [Giảng viên hướng dẫn] đã truyền đạt kiến thức nền tảng về kiến trúc xử lý dữ liệu lớn, định hướng các bài toán thực nghiệm và đưa ra nhiều góp ý quý báu trong suốt quá trình xây dựng đồ án. Nhóm cũng xin cảm ơn quý thầy cô Khoa Khoa học và Kỹ thuật Máy tính và các bạn học viên đã hỗ trợ góp ý về quy trình kiểm thử, chuẩn hóa hợp đồng dữ liệu và vận hành hệ thống.
 
 Mặc dù đã nỗ lực kiểm chứng mọi thành phần trên môi trường cô lập và lưu vết đo đạc tự động, báo cáo khó tránh khỏi những thiếu sót về quy mô hạ tầng phần cứng (một máy chủ đơn nút). Nhóm rất mong nhận được ý kiến đóng góp từ thầy cô để hoàn thiện hệ thống trong các giai đoạn tiếp theo.
 

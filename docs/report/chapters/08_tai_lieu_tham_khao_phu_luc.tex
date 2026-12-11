@@ -30,6 +30,9 @@ Apache Software Foundation, \emph{Apache Hadoop 3.4.2 Documentation — HDFS Arc
 \bibitem{mosquitto2}
 Eclipse Foundation, \emph{Eclipse Mosquitto 2.0 Documentation — MQTT Broker and Persistence}, 2024. [Online]. Available: \url{https://mosquitto.org/documentation/}
 
+\bibitem{intel2004}
+S.~Madden, \emph{Intel Lab Data (Intel Berkeley Research Lab Sensor Dataset, 54 Mica2Dot motes, Feb--Apr 2004)}, MIT CSAIL, 2004. [Online]. Available: \url{https://db.csail.mit.edu/labdata/labdata.html}
+
 \end{thebibliography}
 
 %===============================================================================
@@ -167,23 +170,25 @@ Các đường dẫn tại Bảng~\ref{tab:ch5-api} đi qua \code{api\_gateway} 
 Bảng~\ref{tab:app-makefile} liệt kê các mục tiêu \code{make} chính dùng xuyên suốt quá trình phát triển, đo kiểm và trình diễn.
 
 \begin{table}[ht]
-\centering
-\renewcommand{\arraystretch}{1.22}
+\centering\small
+\renewcommand{\arraystretch}{1.15}
 \begin{tabular}{L{4.8cm}L{9.4cm}}
 \toprule
 \textbf{Lệnh \code{make}} & \textbf{Công dụng} \\
 \midrule
-\code{make bootstrap} & Sinh file \code{.env} từ \code{*.example}, tự tạo ngẫu nhiên \code{JWT\_SECRET}, \code{MONGO\_PASSWORD}, \code{POSTGRES\_PASSWORD}. \\
-\code{make doctor} & Kiểm tra điều kiện máy chủ, Docker, dung lượng, các cổng và sức khỏe HTTP/TCP của các dịch vụ. \\
-\code{make up MODE=bigdata PIPELINE=1} & Khởi động toàn bộ 16 container gồm web, gateway, auth, core và đầy đủ pipeline Kafka/Spark/HDFS/Cassandra. \\
-\code{make down} & Dừng container an toàn \textbf{nhưng giữ nguyên volume} (tuyệt đối không chạy \code{down -v}). \\
-\code{make test-all} & Chạy tất cả kiểm thử tự động: contracts (19), unit (107), bigdata, core scripts và Go tests. \\
+\code{make bootstrap} & Sinh \code{.env} từ 6 tệp \code{.env.example} chuẩn, tạo ngẫu nhiên \code{JWT\_SECRET}, \code{MONGO\_PASSWORD}, \code{POSTGRES\_PASSWORD}. \\
+\code{make env-push / env-pull / env-check} & Đồng bộ, kéo hoặc so khóa 6 tệp \code{.env} với Infisical CLI (\code{scripts/infisical\_env.py}). \\
+\code{make doctor} & Kiểm tra máy chủ, Docker, dung lượng, cổng và sức khỏe HTTP/TCP các dịch vụ. \\
+\code{make up MODE=bigdata PIPELINE=1} & Khởi động toàn bộ 16 container web, gateway, auth, core và pipeline (thêm \code{AI=1} bật 3 trang AI). \\
+\code{make down} & Dừng container an toàn \textbf{nhưng giữ nguyên volume} (không chạy \code{down -v}). \\
+\code{make test-all} & Chạy kiểm thử offline: contracts (19), unit (145), bigdata (268), core scripts (14), Go tests. \\
 \code{make smoke} & Kiểm thử khói đầu-cuối (7 bước từ MQTT đến Web API) trên môi trường cô lập. \\
-\code{make fault-matrix CASE=ALL} & Chạy bộ kiểm thử chịu lỗi F1--F10 trên stack cô lập (\code{make fault-downlink} cho F11). \\
+\code{make fault-matrix CASE=ALL} & Chạy bộ chịu lỗi F1--F10 trên stack cô lập (\code{make fault-downlink} cho F11). \\
 \code{make bench EXPERIMENT=ALL} & Chạy bộ đo hiệu năng tự động E1--E4 và xuất báo cáo CSV/JSON. \\
-\code{make verify-bronze LAST=5000} & Đối chiếu 5.000 bản ghi cuối giữa Kafka \code{iot.sensor.raw} và HDFS Bronze (cùng \code{verify-archive}). \\
-\code{make batch} / \code{make batch-status} & Kích hoạt bằng tay một chu kỳ batch hoặc xem trạng thái khóa \code{flock}, \code{B0--B3}, \code{retention}. \\
-\code{make backfill} / \code{make b3} & Sinh tập dữ liệu lịch sử cô lập vào \code{backfills/} và huấn luyện mô hình dự báo độ ẩm đất B3. \\
+\code{make verify-bronze LAST=5000} & Đối chiếu 5.000 bản ghi cuối Kafka \code{iot.sensor.raw} $\leftrightarrow$ HDFS Bronze (cùng \code{verify-archive}). \\
+\code{make batch} / \code{make batch-status} & Kích hoạt một chu kỳ batch hoặc xem trạng thái khóa \code{flock}, \code{B0--B3}, \code{retention}. \\
+\code{make backfill} / \code{make b3} & Sinh dữ liệu lịch sử cô lập vào \code{backfills/} và huấn luyện mô hình độ ẩm đất B3. \\
+\code{make intel-lab-data} / \code{replay-intel-lab} & Tải \code{data.txt.gz} (\code{SHA-256}) và phát lại Intel Berkeley Lab qua MQTT vào \code{gh11--gh13}. \\
 \bottomrule
 \end{tabular}
 \caption{Bảng tra cứu nhanh các lệnh vận hành chuẩn hóa trong \code{Makefile}.}
@@ -199,13 +204,13 @@ Bảng~\ref{tab:app-makefile} liệt kê các mục tiêu \code{make} chính dù
 \begin{tabular}{@{}L{5.8cm}@{\hspace{0.5em}}L{9.6cm}@{}}
 \ttfamily\textbf{bigdata/} & \\
 \ttfamily\hspace{1.0em}\textbf{ingestion/mqtt\_bridge/} & \scriptsize Cầu nối MQTT $\leftrightarrow$ Kafka (\code{uplink.py, downlink.py, envelope.py, acks.py, backfill.py, verify.py}) \\
-\ttfamily\hspace{1.0em}\textbf{simulator/greenhouse\_sim/} & \scriptsize Mô phỏng vật lý \& lỗi (\code{model.py, faults.py, simulation.py, runner.py, backfill.py, state\_store.py}) \\
+\ttfamily\hspace{1.0em}\textbf{simulator/greenhouse\_sim/} & \scriptsize Mô phỏng vật lý, lỗi \& replay (\code{model.py, faults.py, simulation.py, runner.py, backfill.py, intel\_lab.py, state\_store.py}) \\
 \ttfamily\hspace{1.0em}\textbf{spark/} & \\
-\ttfamily\hspace{2.0em}\textbf{common/} & \scriptsize Schema \& transform dùng chung (\code{transforms.py, catalog.py, lake.py, schemas.py}) \\
+\ttfamily\hspace{2.0em}\textbf{common/} & \scriptsize Schema, transform \& Cassandra conf (\code{transforms.py, catalog.py, lake.py, schemas.py, cassandra\_conf.py}) \\
 \ttfamily\hspace{2.0em}\textbf{streaming/} & \scriptsize 7 streaming queries (\code{stream\_processor.py, bronze\_stream.py, alert\_rules.py, pipeline\_metrics.py, redis\_latest.py}) \\
 \ttfamily\hspace{2.0em}\textbf{batch/} & \scriptsize Tác vụ lô \& DAG (\code{compact\_and\_clean.py, daily\_stats.py, correlation\_anomaly.py, train\_soil\_moisture.py, scheduler.py, joblock.py, retention.py, backfill\_ingest.py}) \\
 \ttfamily\hspace{1.0em}\textbf{storage/cassandra/} & \scriptsize Tài liệu quản trị keyspace \code{iot} và TWCS \\
-\ttfamily\hspace{1.0em}\textbf{tests/} & \scriptsize 20 tập kiểm thử đơn vị \& tích hợp (\code{test\_alert\_rules.py, test\_batch\_b0..b3.py, test\_bridge.py, test\_spark\_watermark.py, ...}) \\
+\ttfamily\hspace{1.0em}\textbf{tests/} & \scriptsize 23 tập kiểm thử đơn vị \& tích hợp (\code{test\_alert\_rules.py, test\_batch\_b0..b3.py, test\_bridge.py, test\_cassandra\_conf.py, test\_intel\_lab\_replay.py, test\_spark\_intel\_lab.py, test\_spark\_watermark.py, ...}) \\
 \end{tabular}
 \end{tcolorbox}
 

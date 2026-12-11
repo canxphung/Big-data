@@ -2,12 +2,13 @@
 
 \section{Nguồn dữ liệu và mô hình vật lý}
 
-Hợp đồng dữ liệu \code{sensor\_event.v1} và \code{raw\_envelope.v1} được thiết kế mở để tiếp nhận nhiều nguồn thiết bị qua trường \code{source} (\code{simulator | replay | wokwi | device}) và \code{ingest\_channel} (\code{mqtt | replay | backfill}). Trong phạm vi mã nguồn hiện tại đã triển khai và kiểm chứng đầy đủ hai luồng cấp dữ liệu thực thi:
+Hợp đồng dữ liệu \code{sensor\_event.v1} và \code{raw\_envelope.v1} được thiết kế mở để tiếp nhận nhiều nguồn thiết bị qua trường \code{source} (\code{simulator | replay | wokwi | device}) và \code{ingest\_channel} (\code{mqtt | replay | backfill}). Trong phạm vi mã nguồn hiện tại đã triển khai ba luồng cấp dữ liệu thực thi:
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{Bộ mô phỏng vật lý thời gian thực (\code{greenhouse\_sim}):} Tự động sinh chuỗi thời gian gắn kết vật lý cho $G \times Z$ khu vực và cơ cấu bơm qua MQTT QoS~1 (\code{source=simulator}, \code{ingest\_channel=mqtt}), cho phép điều chỉnh quy mô từ 10 luồng (\code{dev}) tới hàng nghìn luồng (\code{load}) và chèn 8 dạng lỗi kèm nhãn chuẩn.
   \item \textbf{Bộ sinh dữ liệu lịch sử cô lập (\code{greenhouse\_sim.backfill}):} Dùng chung mô hình vật lý và bộ sinh lỗi theo \code{seed} xác định nhưng chạy ngoại tuyến ở tốc độ cao trực tiếp vào topic \code{backfill.<run\_id>.*} (\code{ingest\_channel=backfill}), tạo được các tập dữ liệu chuẩn hóa 1--30 ngày (như \code{bf-30d} dài 43,15 triệu bản ghi) phục vụ huấn luyện mô hình \code{B3}.
+  \item \textbf{Bộ phát lại dữ liệu cảm biến thật Intel Berkeley Lab (\code{greenhouse\_sim.intel\_lab}):} Tải và kiểm chứng \code{SHA-256} tập dữ liệu 54 mote tại phòng thí nghiệm Intel Berkeley (\code{data.txt.gz}, 2,31 triệu dòng năm 2004 qua \code{scripts/fetch\_intel\_lab.py}), sắp xếp theo mốc thời gian toàn cục bất chấp vòng lặp \code{epoch} của mote, ánh xạ mặc định 12 mote sang \code{gh11--gh13} để không trộn lẫn với \code{gh01--gh03}, phát lại các chỉ số \code{temperature}, \code{humidity}, \code{light} qua MQTT (\code{source=replay}, \code{dataset\_id=intel-lab-2004}) và giữ nguyên cả các giá trị lỗi ngoài dải vật lý của mote yếu pin để kiểm chứng cơ chế gắn nhãn \code{out\_of\_range}.
 \end{enumerate}
-\emph{Lưu ý phạm vi:} Hai nguồn mở rộng được thiết kế trong tài liệu kiến trúc — phát lại tập dữ liệu đo thực tế Intel Berkeley Lab (\code{replay}) và firmware ESP32 trên Wokwi kết nối broker hybrid (\code{wokwi}) — đã có sẵn trường tương thích trong hợp đồng v1.1 và nằm ở danh mục chưa triển khai (\code{A08-04 NOT\_RUN}) tại Chương~7.
+\emph{Lưu ý phạm vi:} Luồng \code{replay} đã hoàn tất mã nguồn, kiểm thử đơn vị/Spark và dry-run trên tệp thật (chưa chạy trên stack Docker đầy đủ); riêng nguồn mở rộng còn lại là firmware ESP32 trên Wokwi kết nối broker hybrid (\code{wokwi}) mới có trường tương thích trong hợp đồng v1.1 và nằm ở danh mục chưa triển khai (\code{A08-04 NOT\_RUN}) tại Chương~7.
 
 Trong \code{bigdata/simulator/greenhouse\_sim/model.py}, trạng thái môi trường của từng khu vực tiến triển liên tục theo chu kỳ ngày đêm tại múi giờ \code{Asia/Ho\_Chi\_Minh}. Mô hình ánh sáng nhân tạo ($L_{\max} = 9.000\text{ lux}$), nhiệt độ không khí ($T_{\text{night}} = 22^\circ\text{C}$, $T_{\text{day}} = 32^\circ\text{C}$, hằng số thời gian $\tau_T = 900\text{ s}$) và cân bằng độ ẩm đất $\theta$ chịu đồng thời quá trình bốc thoát hơi nước $E_T$ và lưu lượng tưới $I$:
 \begin{equation}
@@ -21,6 +22,37 @@ Trong \code{bigdata/simulator/greenhouse\_sim/model.py}, trạng thái môi trư
   \label{eq:sim-soil-moisture}
 \end{align}
 trong đó $K_{ET} = 1{,}5\text{ \%/giờ}$ và tốc độ bù ẩm khi bơm bật là $R_{\text{pump}} = 1{,}5\text{ \%/phút}$. Độ ẩm không khí tỷ lệ nghịch với nhiệt độ không khí quanh mức 65--85\%, nồng độ $\text{CO}_2$ giảm ban ngày do quang hợp và tăng ban đêm do hô hấp thực vật, qua đó tạo ra các mối tương quan vật lý rõ rệt mà tầng lô (\code{B2}, \code{B3}) sẽ học và kiểm chứng ở Chương~6. Mỗi phép đo còn cộng thêm nhiễu Gaussian $\mathcal{N}(0, \sigma_s^2)$ (ví dụ $\sigma_T = 0{,}1^\circ\text{C}$, $\sigma_{\theta} = 0{,}3\%$, $\sigma_{\text{CO}_2} = 8\text{ ppm}$).
+
+\section{Các tập dữ liệu sử dụng trong đề tài (Datasets)}
+
+Hệ thống sử dụng kết hợp các tập dữ liệu tổng hợp có kiểm soát (phục vụ kiểm định định lượng có nhãn chuẩn \emph{ground truth} và huấn luyện học máy) cùng tập dữ liệu cảm biến thực tế bên ngoài. Bảng~\ref{tab:ch3-datasets} tổng hợp bốn tập dữ liệu chính cùng vai trò tương ứng trong toàn bộ đồ án.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.24}
+\begin{tabular}{L{2.5cm}L{3.2cm}L{3.3cm}L{2.8cm}L{3.2cm}}
+\toprule
+\textbf{Tập dữ liệu} & \textbf{Nguồn \& Khoảng thời gian} & \textbf{Quy mô bản ghi} & \textbf{Tỉ lệ lỗi / Nhãn} & \textbf{Mục đích sử dụng} \\
+\midrule
+\code{demo} (realtime) & \code{greenhouse\_sim} ($3\times 4$, 111 luồng, liên tục) & $\approx 16{,}70\text{ msg/s}$ ($\approx 1{,}44\text{ triệu}$/ngày; E4: \code{1.424.172}) & Chèn 8 dạng lỗi + nhãn \code{ground\_truth} & Giám sát trực tuyến, \code{E2}, \code{E4}, kiểm thử F1--F11 \\
+\code{bf-14d} (backfill) & \code{greenhouse\_sim.\allowbreak backfill}, 17--30/11 (\code{seed=42}) & \code{20.253.920} bản thô $\to$ \code{20.140.896} Silver (\code{1,06 GB}) & \code{334.132} nhãn (late, dup, spike, malformed, stuck, dropout) & Kiểm định thuật toán phát hiện bất thường \code{B2} quy mô lớn \\
+\code{bf-30d} (backfill) & \code{greenhouse\_sim.\allowbreak backfill}, 01--30/10 (\code{seed=42}) & \code{43.389.770} bản thô $\to$ \code{43.148.159} Silver (\code{2,3 GB}) $\to$ \code{102.168} mẫu 5m & \code{713.848} nhãn chuẩn đầy đủ & Huấn luyện và đánh giá mô hình dự báo \code{B3} (19/5/6 ngày) \\
+\code{intel-lab-\allowbreak 2004} (thực tế) & Intel Berkeley Lab \cite{intel2004}, 28/02--03/04/2004 & \code{2.313.682} dòng (54 mote $\to$ \code{6.909.128} tin); mặc định 12 mote: \code{711.874} dòng (\code{2.135.468} tin) & Lỗi phần cứng thật: \code{15,93\%} nhiệt độ và \code{11,51\%} độ ẩm ngoài dải (12 mote) & Kiểm chứng replay MQTT, lọc \code{invalid}/\code{out\_of\_range} và mất gói thực tế \\
+\bottomrule
+\end{tabular}
+\caption{Tổng hợp các tập dữ liệu tổng hợp và thực tế sử dụng trong hệ thống.}
+\label{tab:ch3-datasets}
+\end{table}
+
+\textbf{Chi tiết tập dữ liệu thực tế Intel Berkeley Research Lab (\code{intel-lab-2004}):}
+Tập dữ liệu thu thập từ 54 nút cảm biến không dây \emph{Mica2Dot} gắn trong phòng thí nghiệm Intel Berkeley từ ngày 28/02 đến 03/04/2004 \cite{intel2004}, lưu tại \code{.cache/datasets/intel\_lab/data.txt.gz} (\code{34.422.518} byte nén gzip, đã đối chiếu \code{SHA-256 = d99288...7225} qua \code{scripts/fetch\_intel\_lab.py}). Mỗi dòng thô gồm 8 trường cách nhau bằng khoảng trắng: \code{date}, \code{time}, \code{epoch}, \code{moteid}, \code{temperature} ($^\circ\text{C}$), \code{humidity} (\%~RH), \code{light} (lux) và \code{voltage} (V). Do \code{voltage} không nằm trong danh mục 10 cảm biến của hệ thống nên mô-đun \code{greenhouse\_sim/intel\_lab.py} chỉ trích xuất 3 đại lượng (\code{temperature}, \code{humidity}, \code{light}) thành bản tin \code{sensor\_event.v1} (\code{source="replay"}, \code{dataset\_id="intel-lab-2004"}); các vùng replay không có bơm nên không tham gia kiểm thử vòng điều khiển.
+
+Phân tích trực tiếp trên tệp \code{data.txt.gz} cho thấy những đặc tính thực tế quan trọng buộc bộ replay phải xử lý tường minh:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Toàn vẹn dòng và hiện tượng lặp \code{epoch}:} Trên tổng số \code{2.313.682} dòng thô của toàn tập (khoảng 35,7 ngày), bộ nạp loại bỏ \code{9.866} dòng có \code{moteid} ngoài 1--54 và \code{526} dòng thiếu cột, giữ lại \code{2.303.290} dòng (\code{2.303.290} mẫu nhiệt độ, \code{2.302.919} độ ẩm, \code{2.302.919} ánh sáng). Vì bộ đếm \code{epoch} của một số mote bị reset về 0 quanh ngày 29/03/2004 làm thứ tự dòng gốc trộn hai đợt cách nhau 30 ngày, \code{intel\_lab.py} nạp và sắp xếp theo mốc thời gian toàn cục, đồng thời tự sinh \code{seq} và \code{message\_id = uuid5(...)}.
+  \item \textbf{Dữ liệu hỏng tự nhiên do suy giảm pin mote:} Toàn tập 54 mote chứa \code{390.827} mẫu nhiệt độ (\code{16,97\%}) vượt ngoài $[-40, 80]^\circ\text{C}$ và \code{299.084} mẫu độ ẩm (\code{12,99\%}) ngoài $[0, 100]\%$. Với cấu hình mặc định 12 mote có mật độ cao nhất (mote \code{31, 29, 23, ..., 45} ánh xạ sang \code{gh11--gh13} $\times$ \code{z1--z4} để tách biệt khỏi \code{gh01--gh03}), dữ liệu giữ lại \code{711.874} dòng tạo thành \code{2.135.468} bản tin (trong đó \code{113.427} nhiệt độ = \code{15,93\%} và \code{81.938} độ ẩm = \code{11,51\%} ngoài \code{valid\_range}). Các giá trị này được phát nguyên văn không tiền xử lý để kiểm chứng cơ chế gắn nhãn \code{quality=invalid} và cảnh báo \code{out\_of\_range}.
+  \item \textbf{Đặc trưng môi trường và mất gói thực địa:} Khác với vi khí hậu nhà kính lý tưởng, trên tập 12 mote mặc định môi trường phòng lab có độ ẩm nằm trong $[0, 40)\%$ chiếm \code{43,90\%} tổng mẫu độ ẩm (\code{312.449/711.797}, tương ứng \code{55,41\%} nếu tính cả giá trị âm ngoài dải), ánh sáng $< 50\text{ lux}$ chiếm \code{24,85\%} (\code{176.897/711.797}) và \code{5,83\%} khoảng cách giữa hai bản ghi liên tiếp của cùng mote (\code{41.501/711.862}) vượt quá \code{90 s} giờ lab (tương ứng $> 15\text{ s}$ \code{stale\_after\_s} khi phát ở tốc độ \code{SPEED=6}, nhịp $\approx 4{,}3\text{ msg/s}$ trong $\approx 138{,}4$ giờ chạy). Để tránh xả dồn gói tin khi máy ngủ hoặc nghẽn, đồng hồ replay ánh xạ tuyến tính $t_{\text{event}} = t_{\text{wall}} + (t_{\text{gốc}} - t_{\text{đầu}}) / \text{speed}$ và tự dời mốc (\code{rebase}) nếu trễ quá \code{30 s}.
+\end{itemize}
 
 \section{Danh mục 10 cảm biến và mô hình tô-pô}
 
