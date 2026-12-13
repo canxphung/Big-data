@@ -635,11 +635,12 @@ Tổng 4 tập dữ liệu ≈ 72 triệu bản tin.
                                     " — chi tiết ở trang sau."]], size=15, color=SLATE_600)
 
         # ---- Bốn tập dữ liệu ----
-        s = content_slide(prs, 0, "Bốn tập dữ liệu, tổng cộng ≈ 72 triệu bản tin", """
+        s = content_slide(prs, 0, "Năm tập dữ liệu, tổng cộng ≈ 74 triệu bản tin", """
 - demo (realtime): greenhouse_sim 3×4, 111 luồng, ~16,7 msg/s (~1,44 triệu/ngày); E4 đo 1.424.172 bản thô. Có 8 dạng lỗi ngẫu nhiên + nhãn ground_truth. Dùng cho giám sát realtime, E2, E4, kiểm thử chịu lỗi F1–F11.
 - bf-14d (backfill 17–30/11, seed 42): 20.253.920 bản thô → 20.140.896 dòng Silver (1,06 GB); 334.132 nhãn lỗi. Kiểm định B2 trên quy mô 20 triệu bản ghi.
 - bf-30d (backfill 01–30/10, seed 42): 43.389.770 bản thô → 43.148.159 dòng Silver (2,3 GB); tạo 102.168 mẫu 5 phút để huấn luyện & kiểm thử B3.
 - intel-lab-2004 (Intel Berkeley Lab, 28/02–03/04/2004, 54 mote): 2.313.682 dòng (6,91 triệu tin). Lỗi phần cứng thật: 15,93% mẫu nhiệt độ và 11,51% mẫu độ ẩm ngoài dải; 5,83% khoảng cách gói > 90 s. Trạng thái: đã kiểm unit/Spark và dry-run, chưa chạy trên stack Docker đầy đủ.
+- agc-2019 (Autonomous Greenhouse Challenge, WUR, CC0): cà chua trồng trên rockwool trong 6 khoang nhà kính thật ở Hà Lan, 16/12/2019–30/05/2020, 5 phút/dòng. 286.662 dòng → 2.251.035 tin (8/10 loại cảm biến, gh21–gh22). Chỉ 5 giá trị lỗi thật (CO2 −499 ppm, độ ẩm âm), 4,8% ô vùng rễ trống. Đã chạy 45,5 giờ trên cụm đầy đủ (1.202.241 tin, 0 mất), xem slide kết quả AGC 2019 ở phần 3.
 """)
         text(s, ML, 1.5, 3.4, 0.35, "TẬP DỮ LIỆU", size=13, bold=True, color=SLATE_500)
         text(s, ML + 3.6, 1.5, 4.5, 0.35, "QUY MÔ (TRIỆU BẢN TIN)", size=13, bold=True, color=SLATE_500)
@@ -649,16 +650,18 @@ Tổng 4 tập dữ liệu ≈ 72 triệu bản tin.
             ("bf-14d", "Backfill 14 ngày, seed 42", 20.25, "20,3", NAVY),
             ("bf-30d", "Backfill 30 ngày, seed 42", 43.39, "43,4", NAVY),
             ("intel-lab-2004", "Intel Berkeley Lab, 54 cảm biến thật", 6.91, "6,9", TEAL),
-        ], label_w=3.6, bar_max_w=3.35, row_h=0.98, vmax=43.39, right=(8.95, 3.78, [
+            ("agc-2019", "6 khoang nhà kính thật, Hà Lan", 2.25, "2,3", TEAL),
+        ], label_w=3.6, bar_max_w=3.35, row_h=0.8, vmax=43.39, right=(8.95, 3.78, [
             "Giám sát realtime, đo độ trễ, kiểm thử chịu lỗi",
             "Kiểm định phát hiện bất thường (B2)",
             "Huấn luyện và kiểm thử dự báo (B3)",
             "Kiểm chứng pipeline với lỗi cảm biến thật",
+            "Chạy 45,5 giờ trên cụm đầy đủ, 0 bản ghi mất",
         ]))
         box(s, ML, 6.0, CW, 0.75, fill=TEAL_TINT)
         text(s, ML + 0.3, 6.0, CW - 0.6, 0.75, [[
-            ("Intel Lab là dữ liệu thật: ", {"bold": True, "color": TEAL}),
-            "15,9% mẫu nhiệt độ lỗi, 5,8% khoảng mất gói > 90 s — giữ nguyên để thử pipeline."]],
+            ("Dữ liệu thật: ", {"bold": True, "color": TEAL}),
+            "Intel Lab có 15,9% mẫu nhiệt độ lỗi; AGC 2019 lấy từ 6 khoang trồng cà chua — giữ nguyên lỗi."]],
             anchor="m", size=15, color=INK)
 
         # ---- Hợp đồng & chất lượng dữ liệu ----
@@ -723,7 +726,7 @@ Phần 2: kiến trúc Lambda tổng thể, lưu trữ 3 tầng nóng – ấm �
 
         # ---- Kiến trúc Lambda ----
         s = content_slide(prs, 1, "Kiến trúc Lambda: một luồng vào, hai nhánh xử lý", """
-- Nguồn IoT: simulator (3×4, 111 luồng) và replay Intel Lab (gh11–gh13).
+- Nguồn IoT: simulator (3×4, 111 luồng), replay Intel Lab (gh11–gh13) và replay AGC 2019 (gh21–gh22).
 - Mosquitto 2.0: MQTT QoS 1, persistent session. mqtt_bridge: uplink chỉ PUBACK sau khi Kafka ACK; downlink commit offset sau PUBACK.
 - Apache Kafka 3.8 (KRaft), 8 topic: iot.sensor.raw (6 partition, key=device_id, giữ 7 ngày), iot.alerts, iot.sim.ground_truth, iot.actuator.*.
 - Speed layer — spark_streaming (local[4], trigger 5 s): Q5 → Redis (latest), Q2 → Cassandra (bản ghi hợp lệ, TTL 30 ngày), Q3 → Cassandra (tổng hợp 1 phút, watermark 2 phút), Q4 → Kafka & Cassandra (6 luật cảnh báo có trạng thái).
@@ -731,7 +734,7 @@ Phần 2: kiến trúc Lambda tổng thể, lưu trữ 3 tầng nóng – ấm �
 - ADR-0006: tách spark_bronze khỏi spark_streaming để sự cố ghi lake không chặn luồng realtime.
 - Phục vụ: data_processor (FastAPI, 11 API) → API Gateway (Go, JWT + RBAC) → Web React. Lệnh bơm đi ngược lại: Web → Gateway → data_processor (trọng tài manual > schedule > auto, giữ quyền 900 s) → Kafka → mqtt_bridge → thiết bị.
 """)
-        row_a = [("Nguồn IoT", "Simulator · Intel Lab replay"), ("Mosquitto", "MQTT QoS 1, phiên bền"),
+        row_a = [("Nguồn IoT", "Simulator · Intel Lab · AGC"), ("Mosquitto", "MQTT QoS 1, phiên bền"),
                  ("mqtt_bridge", "PUBACK sau khi Kafka ghi"), ("Apache Kafka", "8 topic · lưu 7 ngày")]
         bw, gap = 2.73, 0.4
         for i, (head, sub) in enumerate(row_a):
@@ -855,9 +858,9 @@ Tầng lạnh — HDFS 3.4 Medallion: Bronze thô bất biến (giữ cả inval
         # =================================================================
         # PHẦN 03 — THỰC NGHIỆM & ĐÁNH GIÁ
         # =================================================================
-        divider(prs, 2, "Hiệu năng (E1–E4), chịu lỗi, tài nguyên, và chất lượng phân tích "
-                        "(phát hiện bất thường B2, dự báo B3).", """
-Phần 3: các thực nghiệm đo trên một máy 16 GiB RAM. Số liệu gốc nằm trong artifacts/bench, artifacts/fault, artifacts/resources.
+        divider(prs, 2, "Hiệu năng (E1–E4), chịu lỗi, dữ liệu nhà kính thật, tài nguyên, và chất lượng "
+                        "phân tích (phát hiện bất thường B2, dự báo B3).", """
+Phần 3: các thực nghiệm đo trên một máy 16 GiB RAM. Số liệu gốc nằm trong artifacts/bench, artifacts/fault, artifacts/replay, artifacts/resources.
 """)
 
         # ---- E1 ----
@@ -985,6 +988,42 @@ Sau khi vá: F1–F8 (đường ống dữ liệu) và F9–F11 (điều khiển
             ["F8 · Tắt bộ mô phỏng 60 s", "27,2 s", ("Cảnh báo tự đóng", {"color": TEAL, "bold": True})],
             ["F9–F11 · Lặp lệnh, quá hạn, đứt downlink", "17–76 s", ("Bơm bật đúng 1 lần", {"color": TEAL, "bold": True})],
         ], row_h=0.515, header_h=0.5, size=14, aligns=["l", "r", "l"])
+
+        # ---- AGC 2019: dữ liệu nhà kính thật ----
+        s = content_slide(prs, 2, "AGC 2019 · 1,2 triệu bản tin thật, không mất bản nào", """
+Phát lại tập Autonomous Greenhouse Challenge 2019 (WUR, CC0): cà chua trồng trên rockwool trong 6 khoang nhà kính thật ở Hà Lan, 5 phút/dòng, 8/10 loại cảm biến → gh21/z1–z4, gh22/z1–z2, phát nhanh ×60.
+- Chạy trên cụm đầy đủ, song song simulator: 11/12 16:11 → 13/12 13:39 UTC (45 giờ 28 phút); dừng chủ động khi đã phát 88,3/166 ngày dữ liệu (16/12/2019–13/03/2020).
+- Bộ phát: 152.466 dòng / 1.202.241 bản tin, dropped = 0, 9,46 msg/s khi đang phát.
+- Cassandra: 1.202.236 bản ghi hợp lệ. 5 bản còn lại đúng là 5 giá trị lỗi thật của khoang Reference (gh21/z1): CO2 −499 ppm × 2 và độ ẩm −14,3 / −19,7 / −22,2 % → gắn out_of_range, Q4 mở 4 cảnh báo ngoài dải. 1.202.236 + 5 = 1.202.241 → 0 mất.
+- Máy chủ tạm dừng (ngủ) 6 lần, tổng 36.571 s, dài nhất 4,4 giờ: MQTT tự nối lại, bộ phát dời mốc thời gian thay vì xả dồn, không mất bản ghi, không sinh cảnh báo mất tín hiệu giả.
+- 2.291 lần mở cảnh báo: vượt ngưỡng 1.493 (độ ẩm không khí 732, độ ẩm giá thể 384) vì ngưỡng catalog đặt cho trồng trên đất; cảm biến kẹt 545 (pH 324, EC 187) vì pH nước thoát chỉ đổi khi tưới; mất tín hiệu 249, trong đó 219 trùng khoảng trống có thật trong file gốc và 30 lúc dừng replay.
+Số liệu gốc: artifacts/replay/agc2019-20261213/.
+""")
+        for i, (v, u, lab, sub, col) in enumerate([
+            ("1,2", " triệu", "Bản tin đã phát", "45,5 giờ, 6 khoang nhà kính", NAVY),
+            ("0", " mất", "Bản ghi thất thoát", "Phát = hợp lệ + 5 lỗi thật", TEAL),
+            ("6", " lần", "Máy chủ tạm dừng", "Tự nối lại, không mất dữ liệu", NAVY),
+        ]):
+            stat(s, ML, 1.55 + i * 1.68, 3.73, 1.5, v, u, lab, sub, color=col, value_size=32)
+        rx, rw = ML + 3.73 + 0.4, CW - 3.73 - 0.4
+        text(s, rx, 1.5, rw, 0.35, "ĐỐI CHIẾU SAU KHI DỪNG", size=13, bold=True, color=SLATE_500)
+        table(s, rx, 1.9, [rw - 1.8, 1.8], ["CHẶNG", "SỐ BẢN"], [
+            ["Bộ phát đã gửi qua MQTT", "1.202.241"],
+            ["Cassandra: bản ghi hợp lệ", "1.202.236"],
+            ["Gắn nhãn ngoài dải (CO2 −499 ppm, độ ẩm âm)", "5"],
+            [("Thất thoát", {"bold": True}), ("0", {"color": TEAL, "bold": True})],
+        ], row_h=0.46, header_h=0.42, size=15, aligns=["l", "r"])
+        text(s, rx, 4.42, rw, 0.35, "2.291 LẦN MỞ CẢNH BÁO", size=13, bold=True, color=SLATE_500)
+        bar_rows(s, rx, 4.78, [
+            ("Vượt ngưỡng", "", 1493, "1.493", NAVY),
+            ("Cảm biến kẹt", "", 545, "545", NAVY),
+            ("Mất tín hiệu", "", 249, "249", NAVY),
+            ("Ngoài dải", "", 4, "4", TEAL),
+        ], label_w=2.3, bar_max_w=3.9, row_h=0.36, vmax=1493, label_size=15, value_size=15, bar_h=0.22,
+            value_w=1.2)
+        text(s, rx, 6.32, rw, 0.45, [[("Cần chỉnh ngưỡng: ", {"bold": True, "color": NAVY}),
+                                      "danh mục đặt cho đất trồng, nhà kính Hà Lan dùng rockwool."]],
+             anchor="m", size=14, color=SLATE_600)
 
         # ---- Tài nguyên ----
         s = content_slide(prs, 2, "Chạy trọn trên một máy 16 GiB, đỉnh 7,9 GiB", """
@@ -1181,7 +1220,7 @@ Chuẩn bị: stack 16 container chạy ≥ 10 phút, simulator 3×4, một tài
 - Thông lượng: mục tiêu ≥ 5.000 msg/s; đạt 1.994,72 msg/s ổn định 15 phút (~40%); nghẽn ở bộ phát MQTT ở 2.973 msg/s → chưa đạt.
 - Độ trễ E2E p95: 7,08 s ở bài đo chuẩn hóa E2 (trigger 5 s); ở tải 1.995 msg/s đạt 6,93 s.
 - Truy vấn API lịch sử 1 giờ: p95 17,84 ms (lượt ấm), trung vị 15,84 ms.
-- Toàn vẹn: Kafka = Bronze (1.424.172), Silver = Cassandra (1.419.207).
+- Toàn vẹn: Kafka = Bronze (1.424.172), Silver = Cassandra (1.419.207). Trên dữ liệu thật AGC 2019: 1.202.241 bản tin phát = 1.202.236 hợp lệ + 5 ngoài dải, 0 mất.
 - Phục hồi: 40,62 s sau dừng đột ngột Spark (E5/F3); 11/11 kịch bản chịu lỗi PASS.
 - Tài nguyên: đỉnh 7,87 GiB ở tải mặc định, 0 OOM.
 - B2 zscore_local F1 98,35%; B3 GBT giảm 53,4% RMSE tổng (59,2% lúc tưới).
@@ -1203,7 +1242,7 @@ Chuẩn bị: stack 16 container chạy ≥ 10 phút, simulator 3×4, một tài
         # ---- Hạn chế & hướng phát triển ----
         s = content_slide(prs, 3, "Hạn chế và hướng phát triển", """
 - Tải 5.000 msg/s: simulator Python QoS 1 bão hòa ở ~2.973 msg/s → chuyển multi-worker hoặc loadgen Go/C, tách Q4 khỏi Q2/Q3/Q5.
-- Dữ liệu thực & phục vụ ML: Intel Lab chưa đánh giá trên stack đầy đủ; dự báo B3 chưa ghi vào bảng forecast để hiển thị. Mô hình B3 cần thẩm định trên dữ liệu đất thực địa trước khi tự động tưới.
+- Dữ liệu thực & phục vụ ML: AGC 2019 mới phát 88/166 ngày và chỉ dùng kiểm chứng toàn vẹn, cảnh báo; ngưỡng cảnh báo của catalog chưa hợp rockwool; Intel Lab chưa đánh giá trên stack đầy đủ; dự báo B3 chưa ghi vào bảng forecast để hiển thị. Mô hình B3 cần thẩm định trên dữ liệu đất thực địa trước khi tự động tưới.
 - Bảo mật nội bộ: chưa bật TLS/SASL cho Kafka & Mosquitto; chưa có producer cho iot.sensor.deadletter.
 - Đa nút: hiện RF = 1 trên một host → cụm 3 nút (RF = 3), thử nghiệm trên cloud.
 """)
@@ -1212,8 +1251,8 @@ Chuẩn bị: stack 16 container chạy ≥ 10 phút, simulator 3×4, một tài
         limits = [
             ("Tải trần ~3.000 msg/s do bộ phát MQTT Python một tiến trình",
              "Bộ phát đa tiến trình hoặc viết bằng Go; tách luật cảnh báo thành ứng dụng riêng"),
-            ("Intel Lab mới kiểm ở mức unit/Spark; dự báo B3 chưa phục vụ realtime",
-             "Đánh giá end-to-end; ghi dự báo vào bảng forecast và hiển thị trên web"),
+            ("AGC 2019 mới phát 88/166 ngày; ngưỡng cảnh báo chưa hợp rockwool; B3 chưa phục vụ realtime",
+             "Phát trọn vụ, đặt ngưỡng riêng theo nhà kính; ghi dự báo B3 lên web"),
             ("Kafka và Mosquitto chưa bật TLS/SASL; chưa dùng topic deadletter",
              "Bật TLS/SASL nội bộ; đẩy bản ghi lỗi vào deadletter để xử lý lại"),
             ("Chạy trên một máy, hệ số nhân bản RF = 1",
