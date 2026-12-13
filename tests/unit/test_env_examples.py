@@ -18,7 +18,7 @@ SPEC.loader.exec_module(infisical_env)
 
 COMPOSE_FILES = ("compose.yaml", "infra/compose/server.yaml", "infra/compose/dev-small.yaml")
 MAKE_MANAGED = {"VITE_AI_ENABLED"}          # Makefile đặt theo AI=1
-MAKE_MANAGED_PREFIXES = ("REPLAY_",)        # make replay-intel-lab đặt từ SPEED/MOTES/FROM/TO_TIME
+MAKE_MANAGED_PREFIXES = ("REPLAY_", "AGC_")  # make replay-intel-lab / replay-agc đặt từ SPEED/MOTES/COMPARTMENTS/FROM/TO_TIME
 NO_COMPOSE_DEFAULT = {"MONGO_PASSWORD", "JWT_SECRET", "POSTGRES_PASSWORD", "DOMAIN"}  # secret / bắt buộc
 _REF = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)(?:(:?[-?])([^}]*))?\}")
 _EXAMPLE_LINE = re.compile(r"^(#\s)?([A-Z_][A-Z0-9_]*)=(.*)$")

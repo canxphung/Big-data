@@ -18,7 +18,7 @@
 
   \vspace{0.7cm}
 
-  {\Large\bfseries Báo Cáo Đồ Án Môn Học \\[4pt]
+  {\Large\bfseries Báo Cáo Bài Tập Lớn \\[4pt]
   Dữ Liệu Lớn (Big Data)\par}
 
   \vspace{0.3cm}
@@ -44,10 +44,11 @@
     \raggedright
     \linespread{1.45}\selectfont
     \begin{tabular}{@{}L{3.8cm}L{7.2cm}@{}}
-      \textbf{GV hướng dẫn:} & \\[8pt] % Điền tên giảng viên hướng dẫn
-      \textbf{SV thực hiện:}  & \\ % Điền họ tên - MSSV thành viên 1
-                              & \\ % Điền họ tên - MSSV thành viên 2
-                              & \\ % Điền họ tên - MSSV thành viên 3
+      \textbf{GV hướng dẫn:} & TS.~Nguyễn Quang Hùng \\[8pt]
+      \textbf{SV thực hiện:}  & Phùng Xương Cận -- 2210348 \\
+                              & Võ Thanh Đạt -- 2310717 \\
+                              & Lê Sỹ Hào -- 2113282 \\
+                              & Bùi Duy Anh -- 2310052 \\
     \end{tabular}
   \end{minipage}
 
@@ -60,7 +61,7 @@
 \chapter*{Phân công công việc và Đóng góp thành viên}
 \addcontentsline{toc}{chapter}{Phân công công việc và Đóng góp thành viên}
 
-Bảng dưới đây ghi nhận sự phân công trách nhiệm giữa các thành viên trong nhóm (điền họ tên, MSSV và tỷ lệ đóng góp theo quy định môn học):
+Nhóm gồm 4 thành viên, khối lượng công việc được chia đều cho mỗi người. Bảng dưới đây ghi nhận phân hệ do từng thành viên phụ trách và tỷ lệ đóng góp:
 
 \begin{table}[ht]
 \centering
@@ -69,9 +70,13 @@ Bảng dưới đây ghi nhận sự phân công trách nhiệm giữa các thà
 \toprule
 \textbf{STT} & \textbf{Họ và tên (MSSV)} & \textbf{Phân hệ phụ trách} & \textbf{Đóng góp (\%)} \\
 \midrule
-1 &  & Kiến trúc tổng thể, Hợp đồng dữ liệu, Spark Streaming \& Batch, Hạ tầng Docker, Báo cáo &  \\
-2 &  & Bộ mô phỏng IoT, Cầu nối MQTT--Kafka, Kiểm thử chịu lỗi &  \\
-3 &  & Dịch vụ API, Giao diện Web giám sát, Đo kiểm hiệu năng &  \\
+1 & Phùng Xương Cận\newline (2210348) & Kiến trúc tổng thể, Hợp đồng dữ liệu và thiết kế topic Kafka, Hạ tầng Docker, Xử lý luồng Spark (Q1--Q6b) và bộ máy cảnh báo Q4, Tổng hợp báo cáo & 25 \\
+\addlinespace[4pt]
+2 & Võ Thanh Đạt\newline (2310717) & Bộ mô phỏng vật lý và phát lại dữ liệu, Cầu nối MQTT--Kafka hai chiều, Vòng điều khiển bơm, Kiểm thử chịu lỗi (F1--F11) & 25 \\
+\addlinespace[4pt]
+3 & Lê Sỹ Hào\newline (2113282) & Hồ dữ liệu Medallion trên HDFS, Tác vụ lô B0--B3 (làm sạch Silver, thống kê ngày, tương quan và bất thường, dự báo độ ẩm đất bằng Spark MLlib), Điều phối DAG và nạp bù, Đánh giá chất lượng phân tích & 25 \\
+\addlinespace[4pt]
+4 & Bùi Duy Anh\newline (2310052) & Thiết kế lưu trữ Redis và Cassandra, Dịch vụ API, Giao diện Web giám sát, Đo kiểm hiệu năng (E1--E5) & 25 \\
 \bottomrule
 \end{tabular}
 \caption{Bảng phân công công việc của các thành viên trong nhóm.}
@@ -81,7 +86,7 @@ Bảng dưới đây ghi nhận sự phân công trách nhiệm giữa các thà
 \chapter*{Lời cảm ơn}
 \addcontentsline{toc}{chapter}{Lời cảm ơn}
 
-Nhóm thực hiện xin gửi lời cảm ơn chân thành tới [Giảng viên hướng dẫn] đã truyền đạt kiến thức nền tảng về kiến trúc xử lý dữ liệu lớn, định hướng các bài toán thực nghiệm và đưa ra nhiều góp ý quý báu trong suốt quá trình xây dựng đồ án. Nhóm cũng xin cảm ơn quý thầy cô Khoa Khoa học và Kỹ thuật Máy tính và các bạn học viên đã hỗ trợ góp ý về quy trình kiểm thử, chuẩn hóa hợp đồng dữ liệu và vận hành hệ thống.
+Nhóm thực hiện xin gửi lời cảm ơn chân thành tới TS.~Nguyễn Quang Hùng đã truyền đạt kiến thức nền tảng về kiến trúc xử lý dữ liệu lớn, định hướng các bài toán thực nghiệm và đưa ra nhiều góp ý quý báu trong suốt quá trình thực hiện bài tập lớn. Nhóm cũng xin cảm ơn quý thầy cô Khoa Khoa học và Kỹ thuật Máy tính và các bạn học viên đã hỗ trợ góp ý về quy trình kiểm thử, chuẩn hóa hợp đồng dữ liệu và vận hành hệ thống.
 
 Mặc dù đã nỗ lực kiểm chứng mọi thành phần trên môi trường cô lập và lưu vết đo đạc tự động, báo cáo khó tránh khỏi những thiếu sót về quy mô hạ tầng phần cứng do triển khai trên một máy chủ đơn nút. Nhóm rất mong nhận được ý kiến đóng góp từ thầy cô để hoàn thiện hệ thống trong các giai đoạn tiếp theo.
 

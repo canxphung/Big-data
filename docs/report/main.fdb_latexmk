@@ -1,0 +1,25 @@
+# Fdb version 4
+["pdflatex"] 1797162605.31155 "/home/canxphung/big-data/DA_CNPM_242/docs/report/main.tex" "main.pdf" "main" 1797162605.46996 2
+  "/home/canxphung/big-data/DA_CNPM_242/docs/report/main.tex" 1796803271.34656 497 8b4a80f2c2ad5fc919cec532cd2faf34 ""
+  "/usr/share/texmf-dist/fonts/map/fontname/texfonts.map" 1775415801 3524 cb3e574dea2d1052e39280babc910dc8 ""
+  "/usr/share/texmf-dist/fonts/tfm/public/cm/cmr12.tfm" 1775415801 1288 655e228510b4c2a1abe905c368440826 ""
+  "/usr/share/texmf-dist/tex/generic/iftex/iftex.sty" 1775415801 7984 7dbb9280f03c0a315425f1b4f35d43ee ""
+  "/usr/share/texmf-dist/tex/generic/iftex/ifvtex.sty" 1775415801 1057 525c2192b5febbd8c1f662c9468335bb ""
+  "/usr/share/texmf-dist/tex/latex/base/report.cls" 1775415801 23203 f495085ac76be4e20c5e1e88646a241e ""
+  "/usr/share/texmf-dist/tex/latex/base/size12.clo" 1775415801 8449 8dc66c6c313c8eb2d774af83bca435dd ""
+  "/usr/share/texmf-dist/tex/latex/fontspec/fontspec.sty" 1775415801 3804 debc05110ffb506cef68ea4e72c7bcee ""
+  "/usr/share/texmf-dist/tex/latex/geometry/geometry.sty" 1775415801 41601 9cf6c5257b1bc7af01a58859749dd37a ""
+  "/usr/share/texmf-dist/tex/latex/graphics/keyval.sty" 1775415801 2671 d9941f4bf4750e9b0603c9a2ec54693b ""
+  "/usr/share/texmf-dist/tex/latex/l3backend/l3backend-pdftex.def" 1775415801 30662 bfd6e864f4ffc5018b0e2b6260c3181c ""
+  "/usr/share/texmf-dist/tex/latex/l3kernel/expl3.sty" 1775415801 6558 45786cbbf5684a09ee65aa45a7b367e0 ""
+  "/usr/share/texmf-dist/tex/latex/l3packages/xparse/xparse.sty" 1775415801 10176 c2fc1c663b3f3899ddac6e6ed3fb1d7e ""
+  "/usr/share/texmf-dist/web2c/texmf.cnf" 1775415801 43569 fd570f2fa160877d211e859f687312ba ""
+  "/var/lib/texmf/web2c/pdftex/pdflatex.fmt" 1781799153 2426822 647ecb2eb7d47dd56e2757fa489351c0 ""
+  "main.aux" 1797162597.30621 32 3985256e7290058c681f74d7a3565a19 "pdflatex"
+  "main.tex" 1796803271.34656 497 8b4a80f2c2ad5fc919cec532cd2faf34 ""
+  "preamble.tex" 1796803958.6168 3979 72a34cabc85e6d14b0ab3800450af5dd ""
+  (generated)
+  "main.aux"
+  "main.log"
+  "main.pdf"
+  (rewritten before read)

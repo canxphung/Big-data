@@ -266,7 +266,7 @@ class ReplayClock:
 
     def describe(self) -> str:
         return (f"mốc replay: dữ liệu {lab_iso(self.data_start)} "
-                f"(giờ lab) ↔ {iso_utc(self.wall_start)}, ×{self.speed:g}")
+                f"(giờ gốc) ↔ {iso_utc(self.wall_start)}, ×{self.speed:g}")
 
 
 def utc_now() -> datetime:
@@ -305,7 +305,7 @@ def replay(readings: Sequence[Reading], builder: EventBuilder, publisher, clock:
             counts["events"] += 1
         counts["readings"] += 1
         if time.monotonic() >= next_stats:
-            logger.info("đã phát %d dòng / %d bản tin, dữ liệu tới %s (giờ lab), published=%d dropped=%d",
+            logger.info("đã phát %d dòng / %d bản tin, dữ liệu tới %s (giờ gốc), published=%d dropped=%d",
                         counts["readings"], counts["events"],
                         lab_iso(reading.t),
                         publisher.published, publisher.dropped)

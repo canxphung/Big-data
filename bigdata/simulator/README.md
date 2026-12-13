@@ -223,16 +223,74 @@ Pipeline sẽ thấy gì (12 mote mặc định, ×6: khoảng 138 giờ chạy,
   0,6 %, khoảng 106 lần/giờ). Dưới ×3 thì khoảng thường lệ 31 s cũng vượt 15 s.
 - Web hiện gh11–gh13 (core lấy danh sách zone từ Redis `gh:*:active_zones`); các cảm biến khác của zone trống.
 
+## Replay Autonomous Greenhouse Challenge 2019 (nhà kính thật)
+
+`greenhouse_sim/agc2019.py` phát lại bộ
+[Autonomous Greenhouse Challenge, Second Edition (2019)](https://doi.org/10.4121/uuid:88d22c60-21b3-4ea8-90db-20249a5be2a7)
+của Wageningen University & Research (4TU.ResearchData, giấy phép CC0): cà chua trồng trên rockwool trong 6 khoang nhà
+kính thật ở Hà Lan, 16/12/2019–30/5/2020, 5 phút/dòng. Gồm 5 khoang do đội AI điều khiển và 1 khoang Reference do
+người trồng chuyên nghiệp điều khiển. Bản tin đúng `sensor_event.v1`, `source: "replay"`, `dataset_id: "agc-2019"`.
+Khi công bố kết quả, trích: Hemming, S. và cộng sự (2020), 4TU.ResearchData, DOI trên.
+
+```bash
+make agc-data                # tải .7z (8,4 MB) vào .cache/datasets/agc2019, kiểm sha256, giải nén 12 CSV (≈ 98 MB)
+make replay-agc              # cần stack pipeline đang chạy; 6 khoang → gh21/z1–z4 + gh22/z1–z2, ×60
+make replay-agc SPEED=600 COMPARTMENTS=Reference,AICU FROM=2020-03-01 TO_TIME=2020-04-01
+make replay-agc-stop
+docker compose --profile replay logs -f replay_agc   # mốc replay, tiến độ mỗi phút
+
+# Xem nhanh không cần broker
+cd bigdata/simulator
+python3 -m greenhouse_sim.agc2019 --dir ../../.cache/datasets/agc2019 --dry-run --speed 6000 --duration 5
+```
+
+Giải nén `.7z` cần `bsdtar` (gói `libarchive-tools`) hoặc `7z` (`p7zip-full`) trên máy chạy `make`. Biến môi trường
+của service `replay_agc` là `AGC_SPEED`, `AGC_COMPARTMENTS`, `AGC_GREENHOUSE_START` (mặc định 21), `AGC_FROM`/`AGC_TO`.
+Tên khác với `REPLAY_*` để chạy song song Intel Lab mà không lẫn cấu hình.
+
+Ánh xạ 8/10 cảm biến (đơn vị theo `ReadMe.pdf` đi kèm bộ dữ liệu):
+
+| sensor_type | Cột gốc | Ghi chú |
+|---|---|---|
+| temperature, humidity, co2 | `Tair`, `Rhair`, `CO2air` | Đo trực tiếp, cùng đơn vị |
+| light | `Tot_PAR` × 54 | µmol/m²/s → lux theo hệ số ánh sáng mặt trời. `Tot_PAR` gồm cả đèn HPS/LED nên đây là **ước lượng** |
+| soil_ph | `pH_drain_PC` | pH nước thoát của giá thể, gần nhất với pH vùng rễ |
+| soil_moisture, soil_ec, soil_temperature | `WC_slab1`, `EC_slab1`, `t_slab1` | Cảm biến Grodan số 1 trong tấm rockwool; có dữ liệu tới 26/5 |
+| water_level, water_flow | — | Không có: bộ dữ liệu chỉ có lít tưới cộng dồn theo ngày |
+
+Chính sách giống Intel Lab: mỗi khoang là một zone, zone replay không có bơm, giá trị gửi nguyên văn, chỉ bỏ ô NaN.
+Thời gian trong file là số ngày kiểu Excel, không ghi múi giờ, nhịp 5 phút đều suốt mùa; replay làm tròn tới giây.
+
+Pipeline sẽ thấy gì (cả 6 khoang, ×60: khoảng 66 giờ chạy, 9,4 bản tin/s, 2.251.035 bản tin, đo trên file thật):
+
+- Dữ liệu sạch hơn Intel Lab nhiều: chỉ 5 giá trị ngoài `valid_range` (Reference có CO2air −499 ppm và Rhair −22,2 %)
+  → `out_of_range`. Ô trống: 0,15 % ở khí hậu, 4,8 % ở Grodan.
+- **Ngưỡng catalog đặt cho trồng trên đất, không hợp rockwool.** EC giá thể AGC có trung vị 5,0 dS/m (99 % trong
+  3,7–7,5) nên 93,5 % giá trị là `critical` (catalog: trên 4,0). Độ ẩm không khí 23 % `critical` (trên 90 %, nhà
+  kính Hà Lan mùa đông), độ ẩm giá thể 9 % trên 90 %. Alert `threshold` của các zone này phản ánh chênh lệch ngưỡng,
+  không phải sự cố. Khoang Digilog có 25 lần EC và độ ẩm giá thể về đúng 0 (nằm trong `valid_range`, ra `critical`).
+- Ánh sáng ban ngày 5.000–58.000 lux, vượt `normal_max` 10.000 → `warning`. Luật ánh sáng xét giờ thật của
+  `event_time`; ở ×60 một ngày dữ liệu chỉ dài 24 phút, nên đêm của dữ liệu (0 lux) có thể rơi vào 07:00–17:00.
+- `stuck_sensor`: ở ×60 cửa sổ 10 phút ứng với 10 giờ dữ liệu. pH nước thoát chỉ đổi khi có nước thoát (lúc tưới),
+  nên có khoảng 570 đoạn đứng giá trị trên 6 zone; EC giá thể khoảng 230, ánh sáng (đèn bật cố định) 18. Tăng `SPEED`
+  thì cửa sổ dài hơn tính theo dữ liệu và ít đoạn hơn. Riêng lúc mới chạy, cửa sổ còn trống nên chỉ cần 10 bản bằng
+  nhau: chạy thật trên stack (2026-12-11), pH của cả 6 zone báo stuck trong 2 phút đầu (đêm 16/12, không tưới).
+- `device_silent`: các đoạn trống trong file vượt `stale_after_s` × 60 khoảng 36–93 lần mỗi loại cảm biến trên 6 zone.
+  Sau 26/5 các cảm biến giá thể ngừng hẳn.
+- Web hiện gh21, gh22.
+
 ## Test
 
 ```bash
 make test-bigdata   # python3 -m unittest discover -s bigdata/tests -v
 make test-spark     # gồm test_spark_intel_lab.py: bản tin replay qua bronze và parse
-make test-unit      # gồm test_fetch_intel_lab.py: tải dữ liệu, kiểm sha256
+make test-unit      # gồm test_fetch_intel_lab.py, test_fetch_agc2019.py: tải dữ liệu, kiểm sha256, giải nén
 ```
+
+`make test-bigdata` gồm `test_agc2019_replay.py`: ghép hai file CSV, đổi đơn vị, ánh xạ zone, kiểm schema bản tin.
 
 ## Chưa làm
 
 - Chạy benchmark medium/load trên stack thật.
-- Replay Intel Lab mới chạy dry-run trên file thật, chưa chạy trên stack thật.
+- Replay Intel Lab và AGC 2019 mới chạy dry-run trên file thật, chưa chạy trên stack thật.
 - Trạng thái vật lý (độ ẩm đất, bồn) khởi tạo lại mỗi lần restart.

@@ -2,7 +2,7 @@
 
 \section{Kết quả đạt được}
 
-Đồ án đã thiết kế, hiện thực và kiểm chứng trọn vẹn một nền tảng thu thập và xử lý dữ liệu lớn cho nhà kính thông minh theo kiến trúc Lambda và hồ dữ liệu Medallion trên cụm 16 container Docker (gồm 14 dịch vụ trực tiếp thuộc đường ống dữ liệu lớn):
+Bài tập lớn đã thiết kế, hiện thực và kiểm chứng trọn vẹn một nền tảng thu thập và xử lý dữ liệu lớn cho nhà kính thông minh theo kiến trúc Lambda và hồ dữ liệu Medallion trên cụm 16 container Docker (gồm 14 dịch vụ trực tiếp thuộc đường ống dữ liệu lớn):
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{Chuẩn hóa hợp đồng dữ liệu thống nhất:} Toàn bộ danh mục 10 cảm biến, tô-pô 111 luồng, lược đồ bản tin, thiết kế 5 bảng Cassandra, cấu trúc khóa Redis, cây thư mục HDFS Medallion và API phục vụ được chuẩn hóa tập trung kèm bộ kiểm thử tự động.
   \item \textbf{Thông suốt luồng thu thập và xử lý hai nhánh Lambda:} Phối hợp cơ chế xác nhận hai pha MQTT--Kafka với các đích ghi lũy đẳng (upsert Cassandra, Lua đơn điệu trên Redis, metadata giao dịch HDFS) và tách biệt ứng dụng xử lý thời gian thực khỏi ứng dụng ghi hồ dữ liệu thô. Hệ thống đạt 0 bản ghi thất thoát qua 4 chặng đối chiếu, độ trễ đầu-cuối p95 = \textbf{7,08~s} ở cấu hình mặc định, truy vấn API đạt p95 = \textbf{17,84~ms}, và vượt qua \textbf{11/11 kịch bản chịu lỗi} (phục hồi sau dừng đột ngột trong \textbf{40,62~s}).

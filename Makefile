@@ -11,7 +11,7 @@ SERVER ?= 0
 DEV_SMALL ?= 0
 COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop env-push env-pull env-check
+.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop agc-data replay-agc replay-agc-stop env-push env-pull env-check
 
 help:
 	@echo "Available commands:"
@@ -53,6 +53,9 @@ help:
 	@echo "  make intel-lab-data - Tải data.txt.gz của Intel Berkeley Lab vào .cache/datasets/intel_lab (kiểm sha256)"
 	@echo "  make replay-intel-lab [SPEED=6 MOTES=31,29,...|all FROM=2004-03-01 TO_TIME=...] - Phát Intel Lab qua MQTT"
 	@echo "                       (source=replay, gh11-gh13; cần stack pipeline đang chạy). Dừng: make replay-intel-lab-stop"
+	@echo "  make agc-data        - Tải Autonomous Greenhouse Challenge 2019 (WUR, CC0) vào .cache/datasets/agc2019 (kiểm sha256, giải nén)"
+	@echo "  make replay-agc [SPEED=60 COMPARTMENTS=Reference,AICU,... FROM=2020-03-01 TO_TIME=...] - Phát AGC 2019 qua MQTT"
+	@echo "                       (source=replay, 6 khoang → gh21/z1-z4 + gh22/z1-z2; cần stack pipeline). Dừng: make replay-agc-stop"
 	@echo "  make b3 RUN_ID=... | make b3 [TO=yesterday WINDOW=14] - B3 dự báo độ ẩm đất 30 phút, so persistence/LR/RF/GBT"
 	@echo "  make down            - Stop local Docker Compose services"
 
@@ -197,6 +200,20 @@ replay-intel-lab: intel-lab-data
 
 replay-intel-lab-stop:
 	$(REPLAY_COMPOSE) stop replay_intel_lab
+
+# Replay Autonomous Greenhouse Challenge 2019 (bigdata/simulator/greenhouse_sim/agc2019.py): 6 khoang nhà kính thật,
+# 8/10 cảm biến của catalog. Giải nén .7z cần bsdtar (libarchive-tools) hoặc 7z trên máy chạy make.
+agc-data:
+	python3 scripts/fetch_agc2019.py --dest .cache/datasets/agc2019
+
+replay-agc: agc-data
+	$(REPLAY_COMPOSE) build simulator
+	AGC_SPEED=$(or $(SPEED),60) AGC_COMPARTMENTS=$(COMPARTMENTS) AGC_FROM=$(FROM) AGC_TO=$(TO_TIME) \
+		$(REPLAY_COMPOSE) up -d --no-deps --force-recreate replay_agc
+	@echo "Theo dõi: $(REPLAY_COMPOSE) logs -f replay_agc   Dừng: make replay-agc-stop"
+
+replay-agc-stop:
+	$(REPLAY_COMPOSE) stop replay_agc
 
 # B3 (ADR-0012): scheduler chạy hằng tuần trên lake realtime; chạy tay trên lượt backfill (mọi ngày của lượt) hoặc
 # WINDOW ngày silver realtime tới TO. SerialGC: cấu trúc của G1 tốn thêm ~117 MB ngoài heap, đủ đẩy RAM đỉnh của RF

@@ -388,6 +388,33 @@ services:
     networks: [iot_network]
     restart: "no"
 
+  # Replay Autonomous Greenhouse Challenge 2019 (greenhouse_sim/agc2019.py, WUR, CC0): 6 khoang nhà kính thật, source=replay.
+  # Dữ liệu tải bằng `make agc-data`; chạy bằng `make replay-agc`. Mặc định gh21/z1–z4 + gh22/z1–z2, ×60 (5 s/dòng).
+  # Biến AGC_* riêng để không lẫn với REPLAY_* của replay_intel_lab khi chạy song song.
+  replay_agc:
+    logging: *default-logging
+    profiles: [replay]
+    image: da_cnpm_242-simulator:local
+    entrypoint: [python, -m, greenhouse_sim.agc2019]
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      REPLAY_DIR: /datasets/agc2019
+      REPLAY_SPEED: ${AGC_SPEED:-60}
+      REPLAY_COMPARTMENTS: ${AGC_COMPARTMENTS:-}
+      REPLAY_GREENHOUSE_START: ${AGC_GREENHOUSE_START:-21}
+      REPLAY_FROM: ${AGC_FROM:-}
+      REPLAY_TO: ${AGC_TO:-}
+    volumes:
+      - ./.cache/datasets/agc2019:/datasets/agc2019:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      mqtt_bridge:
+        condition: service_healthy
+    networks: [iot_network]
+    restart: "no"
+
   cassandra:
     logging: *default-logging
     profiles: [pipeline]

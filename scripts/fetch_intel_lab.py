@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 FILENAME = "data.txt.gz"
+DATASET = "Intel Berkeley Research Lab, https://db.csail.mit.edu/labdata/labdata.html"
 SHA256 = "d99288c8f406ca6604d359ceaa0d8adfffa79e7095061a1e27dc4399f48c7225"
 URLS = (
     "https://db.csail.mit.edu/labdata/data.txt.gz",
@@ -50,9 +51,11 @@ def download(url: str, target: Path, timeout: float) -> str:
     return digest.hexdigest()
 
 
-def fetch(dest: Path, urls=URLS, expected: str = SHA256, timeout: float = 60.0) -> int:
+def fetch(dest: Path, urls=URLS, expected: str = SHA256, timeout: float = 60.0,
+          filename: str = FILENAME, dataset: str = DATASET) -> int:
+    """Tải `filename` vào `dest` từ nguồn đầu tiên cho đúng sha256 (dùng chung cho scripts/fetch_agc2019.py)."""
     dest.mkdir(parents=True, exist_ok=True)
-    final = dest / FILENAME
+    final = dest / filename
     if final.is_file() and sha256_of(final) == expected:
         print(f"Đã có {final} (sha256 khớp)")
         return 0
@@ -69,9 +72,9 @@ def fetch(dest: Path, urls=URLS, expected: str = SHA256, timeout: float = 60.0) 
             os.chmod(tmp, 0o644)  # mkstemp tạo 600; container replay chạy bằng user khác (uid 10001) cần đọc được
             os.replace(tmp, final)
             (dest / "SOURCE.json").write_text(json.dumps(
-                {"file": FILENAME, "sha256": expected, "url": url,
+                {"file": filename, "sha256": expected, "url": url,
                  "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                 "dataset": "Intel Berkeley Research Lab, https://db.csail.mit.edu/labdata/labdata.html"},
+                 "dataset": dataset},
                 ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"  xong: {final} ({final.stat().st_size} byte, sha256 khớp)")
             return 0

@@ -1,0 +1,82 @@
+\xpg@aux {}{vietnamese}
+\contentsline {chapter}{Phân công công việc và Đóng góp thành viên}{i}{chapter*.1}%
+\contentsline {chapter}{Lời cảm ơn}{ii}{chapter*.3}%
+\contentsline {chapter}{Tóm tắt}{iii}{chapter*.4}%
+\contentsline {chapter}{Danh mục thuật ngữ, chữ viết tắt và ký hiệu}{ix}{chapter*.5}%
+\contentsline {chapter}{\numberline {1}Giới thiệu}{1}{chapter.1}%
+\contentsline {section}{\numberline {1.1}Bối cảnh và đường đi tổng quan của dữ liệu}{1}{section.1.1}%
+\contentsline {section}{\numberline {1.2}Thách thức bài toán}{2}{section.1.2}%
+\contentsline {section}{\numberline {1.3}Phát biểu bài toán}{2}{section.1.3}%
+\contentsline {section}{\numberline {1.4}Mục tiêu định lượng}{3}{section.1.4}%
+\contentsline {section}{\numberline {1.5}Phạm vi và giả định}{3}{section.1.5}%
+\contentsline {section}{\numberline {1.6}Cấu trúc báo cáo}{3}{section.1.6}%
+\contentsline {chapter}{\numberline {2}Cơ sở lý thuyết và công nghệ}{7}{chapter.2}%
+\contentsline {section}{\numberline {2.1}Đặc trưng 5V của dữ liệu lớn trong bài toán IoT}{7}{section.2.1}%
+\contentsline {section}{\numberline {2.2}Kiến trúc Lambda và đối sánh với kiến trúc Kappa}{8}{section.2.2}%
+\contentsline {section}{\numberline {2.3}Mô hình Hồ dữ liệu Medallion (Bronze / Silver / Gold)}{8}{section.2.3}%
+\contentsline {section}{\numberline {2.4}Các khái niệm cốt lõi trong xử lý luồng (Stream Processing)}{9}{section.2.4}%
+\contentsline {subsection}{\numberline {2.4.1}Ba trục thời gian: Event Time, Ingestion Time và Processing Time}{9}{subsection.2.4.1}%
+\contentsline {subsection}{\numberline {2.4.2}Cửa sổ nhảy và toán tử giữ trạng thái}{10}{subsection.2.4.2}%
+\contentsline {subsection}{\numberline {2.4.3}Watermark và xử lý dữ liệu đến muộn}{10}{subsection.2.4.3}%
+\contentsline {subsection}{\numberline {2.4.4}Checkpoint và ngữ nghĩa đảm bảo ghi một lần hiệu dụng}{11}{subsection.2.4.4}%
+\contentsline {section}{\numberline {2.5}Cơ sở lựa chọn các công nghệ lõi}{11}{section.2.5}%
+\contentsline {section}{\numberline {2.6}Các hướng tiếp cận liên quan}{12}{section.2.6}%
+\contentsline {chapter}{\numberline {3}Dữ liệu và yêu cầu hệ thống}{13}{chapter.3}%
+\contentsline {section}{\numberline {3.1}Nguồn dữ liệu và mô hình vật lý}{13}{section.3.1}%
+\contentsline {section}{\numberline {3.2}Các tập dữ liệu sử dụng trong đề tài}{14}{section.3.2}%
+\contentsline {section}{\numberline {3.3}Mô hình tô-pô và phân nhóm 10 loại cảm biến}{15}{section.3.3}%
+\contentsline {section}{\numberline {3.4}Lược đồ bản ghi và hợp đồng dữ liệu}{16}{section.3.4}%
+\contentsline {section}{\numberline {3.5}Quy mô dữ liệu và ước tính dung lượng}{16}{section.3.5}%
+\contentsline {section}{\numberline {3.6}Chất lượng dữ liệu, cơ chế chèn lỗi và nhãn chuẩn}{16}{section.3.6}%
+\contentsline {section}{\numberline {3.7}Yêu cầu chức năng}{18}{section.3.7}%
+\contentsline {section}{\numberline {3.8}Yêu cầu phi chức năng}{18}{section.3.8}%
+\contentsline {chapter}{\numberline {4}Kiến trúc và thiết kế hệ thống}{19}{chapter.4}%
+\contentsline {section}{\numberline {4.1}Kiến trúc tổng thể}{19}{section.4.1}%
+\contentsline {section}{\numberline {4.2}Luồng đi của một bản ghi dữ liệu}{20}{section.4.2}%
+\contentsline {section}{\numberline {4.3}Thiết kế các topic Kafka và phân vùng}{20}{section.4.3}%
+\contentsline {section}{\numberline {4.4}Thiết kế lưu trữ ba tầng (Redis / Cassandra / HDFS)}{22}{section.4.4}%
+\contentsline {subsection}{\numberline {4.4.1}Tổ chức khóa trên tầng Nóng (Redis)}{22}{subsection.4.4.1}%
+\contentsline {subsection}{\numberline {4.4.2}Thiết kế bảng hướng truy vấn trên tầng Ấm (Cassandra)}{23}{subsection.4.4.2}%
+\contentsline {subsection}{\numberline {4.4.3}Cấu trúc hồ dữ liệu Medallion trên tầng Lạnh (HDFS)}{23}{subsection.4.4.3}%
+\contentsline {section}{\numberline {4.5}Thiết kế độ tin cậy xuyên chặng}{23}{section.4.5}%
+\contentsline {section}{\numberline {4.6}Cơ chế vòng phản hồi điều khiển bơm (thu gọn)}{25}{section.4.6}%
+\contentsline {section}{\numberline {4.7}Các quyết định kiến trúc trọng yếu}{26}{section.4.7}%
+\contentsline {subsection}{\numberline {4.7.1}Kết hợp Stateful Processing và Watermark cho Q3 và Q4}{26}{subsection.4.7.1}%
+\contentsline {subsection}{\numberline {4.7.2}Tách riêng ứng dụng Spark ghi hồ dữ liệu thô (Q1, Q6a, Q6b)}{26}{subsection.4.7.2}%
+\contentsline {subsection}{\numberline {4.7.3}Bổ sung bước làm sạch Silver (B0) và trỏ thống kê ngày B1 đọc từ Silver}{26}{subsection.4.7.3}%
+\contentsline {subsection}{\numberline {4.7.4}Cô lập hoàn toàn luồng nạp bù lịch sử (Backfill)}{27}{subsection.4.7.4}%
+\contentsline {subsection}{\numberline {4.7.5}Điều phối DAG xử lý lô nhẹ bằng khóa tệp POSIX}{27}{subsection.4.7.5}%
+\contentsline {chapter}{\numberline {5}Hiện thực các thành phần}{28}{chapter.5}%
+\contentsline {section}{\numberline {5.1}Bộ mô phỏng vật lý và phát lại dữ liệu}{28}{section.5.1}%
+\contentsline {section}{\numberline {5.2}Cầu nối MQTT--Kafka hai chiều}{28}{section.5.2}%
+\contentsline {section}{\numberline {5.3}Xử lý luồng thời gian thực Spark (Q1--Q6b)}{29}{section.5.3}%
+\contentsline {section}{\numberline {5.4}Bộ máy cảnh báo theo trạng thái (Q4)}{31}{section.5.4}%
+\contentsline {section}{\numberline {5.5}Làm sạch tầng Silver (B0) và Thống kê ngày (B1)}{32}{section.5.5}%
+\contentsline {section}{\numberline {5.6}Phân tích tương quan và phát hiện bất thường (B2)}{33}{section.5.6}%
+\contentsline {section}{\numberline {5.7}Dự báo độ ẩm đất sau 30 phút bằng Spark MLlib (B3)}{35}{section.5.7}%
+\contentsline {section}{\numberline {5.8}Điều phối tác vụ lô: DAG, khóa \code {flock}, dọn dữ liệu cũ và nạp bù}{36}{section.5.8}%
+\contentsline {section}{\numberline {5.9}API phục vụ và Giao diện giám sát}{36}{section.5.9}%
+\contentsline {chapter}{\numberline {6}Triển khai, thực nghiệm và đánh giá}{38}{chapter.6}%
+\contentsline {section}{\numberline {6.1}Môi trường triển khai và vận hành trực quan}{38}{section.6.1}%
+\contentsline {section}{\numberline {6.2}Đánh giá hiệu năng (E1--E5)}{38}{section.6.2}%
+\contentsline {subsection}{\numberline {6.2.1}E1 — Thang thông lượng từ 100 đến 5.000 msg/s}{38}{subsection.6.2.1}%
+\contentsline {subsection}{\numberline {6.2.2}E2 — Đánh đổi độ trễ và CPU theo chu kỳ kích hoạt}{39}{subsection.6.2.2}%
+\contentsline {subsection}{\numberline {6.2.3}E3 — Khả năng mở rộng luồng xử lý (\code {local[2]} vs.\ \code {local[4]})}{39}{subsection.6.2.3}%
+\contentsline {subsection}{\numberline {6.2.4}E4 — Đối chiếu lưu trữ 4 chặng và độ trễ truy vấn}{40}{subsection.6.2.4}%
+\contentsline {subsection}{\numberline {6.2.5}E5 — Phục hồi sau dừng đột ngột tiến trình xử lý luồng}{40}{subsection.6.2.5}%
+\contentsline {section}{\numberline {6.3}Kiểm thử chịu lỗi toàn hệ thống (F1--F11)}{40}{section.6.3}%
+\contentsline {section}{\numberline {6.4}Đánh giá chất lượng phân tích (B2 và B3)}{41}{section.6.4}%
+\contentsline {subsection}{\numberline {6.4.1}B2 — Ma trận tương quan và phát hiện bất thường}{42}{subsection.6.4.1}%
+\contentsline {subsection}{\numberline {6.4.2}B3 — Dự báo độ ẩm đất +30 phút trên tập 30 ngày}{42}{subsection.6.4.2}%
+\contentsline {section}{\numberline {6.5}Đánh giá tài nguyên hệ thống và đối chiếu mục tiêu Chương 1}{48}{section.6.5}%
+\contentsline {chapter}{\numberline {7}Kết luận và hướng phát triển}{50}{chapter.7}%
+\contentsline {section}{\numberline {7.1}Kết quả đạt được}{50}{section.7.1}%
+\contentsline {section}{\numberline {7.2}Hạn chế hiện hữu}{50}{section.7.2}%
+\contentsline {section}{\numberline {7.3}Hướng phát triển}{51}{section.7.3}%
+\contentsline {chapter}{Tài liệu tham khảo}{52}{chapter*.38}%
+\contentsline {chapter}{\numberline {A}Danh mục 10 cảm biến và ngưỡng cảnh báo đầy đủ}{53}{appendix.A}%
+\contentsline {chapter}{\numberline {B}Lược đồ bảng Cassandra và khóa Redis}{54}{appendix.B}%
+\contentsline {chapter}{\numberline {C}Tham số chi tiết các API Big Data}{56}{appendix.C}%
+\contentsline {chapter}{\numberline {D}Danh mục lệnh vận hành và kiểm thử}{57}{appendix.D}%
+\contentsline {chapter}{\numberline {E}Cấu trúc cây thư mục phân hệ dữ liệu lớn}{58}{appendix.E}%
+\contentsline {chapter}{\numberline {F}Tóm lược kịch bản trình diễn trực tiếp}{59}{appendix.F}%
