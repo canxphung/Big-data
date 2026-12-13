@@ -4,9 +4,9 @@ Chương này trình bày chi tiết cài đặt các phân hệ cốt lõi tron
 
 \section{Bộ mô phỏng vật lý và phát lại dữ liệu}
 
-\textbf{Chức năng:} Tạo luồng đo cảm biến tuân theo phương trình vi khí hậu (Phương trình~\ref{eq:sim-light-temp}--\ref{eq:sim-soil-moisture}), điều khiển bơm cục bộ ở chế độ tự động, chèn 8 dạng lỗi kèm nhãn chuẩn và phát lại tập dữ liệu cảm biến thật Intel Berkeley Lab.
+\textbf{Chức năng:} Tạo luồng đo cảm biến tuân theo phương trình vi khí hậu (Phương trình~\ref{eq:sim-light-temp}--\ref{eq:sim-soil-moisture}), điều khiển bơm cục bộ ở chế độ tự động, chèn 8 dạng lỗi kèm nhãn chuẩn và phát lại hai tập dữ liệu cảm biến thật (Intel Berkeley Lab và AGC 2019).
 
-\textbf{Cách hiện thực:} Phần tính toán vật lý, chèn lỗi và vòng lặp thời gian được tách khỏi giao tiếp MQTT để chạy kiểm thử đơn vị độc lập. Bộ phát lại Intel Berkeley Lab tải tệp nén, xác thực toàn vẹn SHA-256, sắp xếp lại theo mốc thời gian toàn cục để xử lý hiện tượng đặt lại đồng hồ chu kỳ của nút đo và phát lại với tốc độ điều chỉnh được (mặc định gấp 6 lần). Đoạn trích dưới đây minh họa vòng cập nhật nhiệt độ và cân bằng độ ẩm đất tại từng khu vực:
+\textbf{Cách hiện thực:} Phần tính toán vật lý, chèn lỗi và vòng lặp thời gian được tách khỏi giao tiếp MQTT để chạy kiểm thử đơn vị độc lập. Bộ phát lại Intel Berkeley Lab tải tệp nén, xác thực toàn vẹn SHA-256, sắp xếp lại theo mốc thời gian toàn cục để xử lý hiện tượng đặt lại đồng hồ chu kỳ của nút đo và phát lại với tốc độ điều chỉnh được (mặc định gấp 6 lần). Bộ phát lại AGC 2019 dùng lại đồng hồ phát lại này, ghép tệp khí hậu với tệp cảm biến vùng rễ của từng khoang theo dấu thời gian, bỏ ô trống và gửi nguyên văn mọi giá trị còn lại, kể cả giá trị lỗi (mặc định gấp 60 lần). Đoạn trích dưới đây minh họa vòng cập nhật nhiệt độ và cân bằng độ ẩm đất tại từng khu vực:
 
 \begin{codebox}{Trích \code{bigdata/simulator/greenhouse\_sim/model.py}: cân bằng nhiệt và độ ẩm đất}
 \begin{CodeBlock}

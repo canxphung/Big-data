@@ -95,8 +95,8 @@ Thông lượng tải bền vững & $\ge$ \textbf{5.000 msg/s} trên một máy
 Toàn vẹn dữ liệu & 100\% bản ghi không thất thoát qua 4 chặng & Đối chiếu Kafka, Bronze, Silver và Cassandra (\textbf{E4}) & Thiết kế & Mục~6.2, 6.3 \\
 Độ trễ truy vấn API lịch sử & $\text{p95} < 50\text{ ms}$ (cửa sổ 1 giờ) & So sánh API Cassandra và Spark SQL trên 20 cửa sổ (\textbf{E4}) & Nhóm bổ sung & Mục~6.2 \\
 Phục hồi sau sự cố & $< 60\text{ s}$, không mất hay lùi bản ghi & Chuỗi 11 kịch bản \textbf{F1--F11} và dừng đột ngột \textbf{E5} & Nhóm bổ sung & Mục~6.2, 6.3 \\
-Quỹ tài nguyên vận hành & Không tràn bộ nhớ (OOM) trên máy 16~GiB RAM & Đo chế độ nghỉ (10 phút) và tải mặc định (30 phút) & Nhóm bổ sung & Mục~6.5 \\
-Chất lượng phân tích \& ML & Đủ 4 tác vụ; phát hiện bất thường đạt F1 cao; dự báo vượt đường cơ sở & Đối chiếu nhãn chuẩn (\textbf{B2}), kiểm thử 6 ngày cuối tập 30 ngày (\textbf{B3}) & Thiết kế \& Nhóm & Mục~6.4 \\
+Quỹ tài nguyên vận hành & Không tràn bộ nhớ (OOM) trên máy 16~GiB RAM & Đo chế độ nghỉ (10 phút) và tải mặc định (30 phút) & Nhóm bổ sung & Mục~\ref{sec:ch6-resources} \\
+Chất lượng phân tích \& ML & Đủ 4 tác vụ; phát hiện bất thường đạt F1 cao; dự báo vượt đường cơ sở & Đối chiếu nhãn chuẩn (\textbf{B2}), kiểm thử 6 ngày cuối tập 30 ngày (\textbf{B3}) & Thiết kế \& Nhóm & Mục~\ref{sec:ch6-analytics} \\
 \bottomrule
 \end{tabular}
 \caption{Bảng mục tiêu định lượng ban đầu dùng để đối chiếu kết quả thực nghiệm ở Chương~6.}
@@ -105,19 +105,19 @@ Chất lượng phân tích \& ML & Đủ 4 tác vụ; phát hiện bất thư�
 
 \section{Phạm vi và giả định}
 
-\textbf{Trong phạm vi thực hiện:} Bài tập lớn hiện thực đầy đủ đường ống dữ liệu lớn khép kín gồm: (i) bộ hợp đồng dữ liệu chuẩn hóa duy nhất cho danh mục 10 cảm biến, lược đồ bản tin, bảng lưu trữ và cấu trúc hồ dữ liệu kèm kiểm thử tự động; (ii) bộ mô phỏng vật lý hỗ trợ sinh dữ liệu thời gian thực, sinh dữ liệu lịch sử cô lập nhiều ngày, chèn 8 dạng lỗi có nhãn chuẩn, cùng mô-đun phát lại tập dữ liệu cảm biến thật Intel Berkeley Lab; (iii) cầu nối MQTT--Kafka hai chiều bảo đảm xác nhận bền; (iv) cụm 7 luồng xử lý liên tục trên hai ứng dụng Spark tách biệt và 4 tác vụ xử lý lô điều phối tuần tự; (v) dịch vụ API truy vấn đa tầng và giao diện web giám sát trực quan; và (vi) bộ kịch bản tự động đo hiệu năng, tài nguyên và chịu lỗi.
+\textbf{Trong phạm vi thực hiện:} Bài tập lớn hiện thực đầy đủ đường ống dữ liệu lớn khép kín gồm: (i) bộ hợp đồng dữ liệu chuẩn hóa duy nhất cho danh mục 10 cảm biến, lược đồ bản tin, bảng lưu trữ và cấu trúc hồ dữ liệu kèm kiểm thử tự động; (ii) bộ mô phỏng vật lý hỗ trợ sinh dữ liệu thời gian thực, sinh dữ liệu lịch sử cô lập nhiều ngày, chèn 8 dạng lỗi có nhãn chuẩn, cùng mô-đun phát lại hai tập dữ liệu cảm biến thật Intel Berkeley Lab và AGC 2019; (iii) cầu nối MQTT--Kafka hai chiều bảo đảm xác nhận bền; (iv) cụm 7 luồng xử lý liên tục trên hai ứng dụng Spark tách biệt và 4 tác vụ xử lý lô điều phối tuần tự; (v) dịch vụ API truy vấn đa tầng và giao diện web giám sát trực quan; và (vi) bộ kịch bản tự động đo hiệu năng, tài nguyên và chịu lỗi.
 
-\textbf{Giới hạn phạm vi hiện tại:} Thứ nhất, do triển khai trên cụm Docker một máy chủ nên hệ số sao chép dữ liệu của Kafka, HDFS và Cassandra đặt bằng~1, tức hệ thống chịu được sự cố dừng tiến trình nhưng chưa chịu được hỏng hóc đĩa cứng vật lý. Thứ hai, mô hình dự báo độ ẩm đất (\textbf{B3}) mới dừng ở bước đánh giá ngoại tuyến và lưu mô hình trên HDFS, chưa tích hợp vào luồng trực tuyến để hiển thị lên giao diện. Thứ ba, các thử nghiệm hiệu năng và học máy chính sử dụng dữ liệu mô phỏng có kiểm soát; bộ phát lại dữ liệu cảm biến thật Intel Berkeley Lab đã hoàn thành mã nguồn và kiểm thử đơn vị/Spark ở mức chạy thử ngoại tuyến, chưa đánh giá dài ngày trên cụm đầy đủ.
+\textbf{Giới hạn phạm vi hiện tại:} Thứ nhất, do triển khai trên cụm Docker một máy chủ nên hệ số sao chép dữ liệu của Kafka, HDFS và Cassandra đặt bằng~1, tức hệ thống chịu được sự cố dừng tiến trình nhưng chưa chịu được hỏng hóc đĩa cứng vật lý. Thứ hai, mô hình dự báo độ ẩm đất (\textbf{B3}) mới dừng ở bước đánh giá ngoại tuyến và lưu mô hình trên HDFS, chưa tích hợp vào luồng trực tuyến để hiển thị lên giao diện. Thứ ba, các thử nghiệm hiệu năng và học máy chính sử dụng dữ liệu mô phỏng có kiểm soát; dữ liệu nhà kính thật AGC 2019 mới được dùng để kiểm chứng toàn vẹn và luật cảnh báo trong 45,5 giờ (88/166 ngày dữ liệu), chưa dùng cho đo tải và huấn luyện mô hình; bộ phát lại Intel Berkeley Lab mới được kiểm thử ở mức đơn vị và chạy thử ngoại tuyến.
 
 \section{Cấu trúc báo cáo}
 
 Phần còn lại của báo cáo được tổ chức thành sáu chương và sáu phụ lục:
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Chương~2 — Cơ sở lý thuyết và công nghệ:} Trình bày nền tảng lý thuyết độc lập với mã nguồn (5V, kiến trúc Lambda vs.\ Kappa, mô hình Medallion, khái niệm thời gian/cửa sổ/watermark/checkpoint trong xử lý luồng và cơ sở lựa chọn từng công nghệ).
-  \item \textbf{Chương~3 — Dữ liệu và yêu cầu hệ thống:} Mô tả phương trình vật lý của bộ mô phỏng, các tập dữ liệu tổng hợp và dữ liệu thực tế Intel Berkeley Lab, tô-pô 111 luồng, lược đồ bản tin, ước tính quy mô, 8 dạng lỗi kiểm thử cùng yêu cầu chức năng/phi chức năng.
+  \item \textbf{Chương~3 — Dữ liệu và yêu cầu hệ thống:} Mô tả phương trình vật lý của bộ mô phỏng, các tập dữ liệu tổng hợp và dữ liệu thực tế (Intel Berkeley Lab, AGC 2019), tô-pô 111 luồng, lược đồ bản tin, ước tính quy mô, 8 dạng lỗi kiểm thử cùng yêu cầu chức năng/phi chức năng.
   \item \textbf{Chương~4 — Kiến trúc và thiết kế hệ thống:} Trình bày sơ đồ kiến trúc Lambda tổng thể, luồng đi từng bước của bản ghi, thiết kế phân vùng Kafka, thiết kế lưu trữ 3 tầng Nóng--Ấm--Lạnh, độ tin cậy, cơ chế điều khiển bơm thu gọn và các quyết định kiến trúc cốt yếu.
   \item \textbf{Chương~5 — Hiện thực các thành phần:} Trình bày chi tiết cài đặt các phân hệ thu thập, xử lý luồng (\textbf{Q1--Q6b}), cảnh báo trạng thái, xử lý lô (\textbf{B0--B3}), điều phối DAG và giao diện phục vụ kèm tham số vận hành thực tế.
-  \item \textbf{Chương~6 — Triển khai, thực nghiệm và đánh giá:} Báo cáo kết quả đo hiệu năng (\textbf{E1--E5}), kiểm thử chịu lỗi (\textbf{F1--F11}), đánh giá chất lượng phân tích (\textbf{B2--B3}), đánh giá tài nguyên và đối chiếu toàn diện với mục tiêu Chương~1.
+  \item \textbf{Chương~6 — Triển khai, thực nghiệm và đánh giá:} Báo cáo kết quả đo hiệu năng (\textbf{E1--E5}), kiểm thử chịu lỗi (\textbf{F1--F11}), kiểm chứng trên dữ liệu nhà kính thật AGC 2019, đánh giá chất lượng phân tích (\textbf{B2--B3}), đánh giá tài nguyên và đối chiếu toàn diện với mục tiêu Chương~1.
   \item \textbf{Chương~7 — Kết luận và hướng phát triển:} Tổng kết kết quả đạt được, phân tích thẳng thắn các hạn chế hiện tại và đề xuất lộ trình mở rộng.
   \item \textbf{Phụ lục A--F:} Danh mục đầy đủ 10 cảm biến và ngưỡng cảnh báo, lược đồ CQL và Redis, tóm tắt API phục vụ, lệnh vận hành chính, cấu trúc mã nguồn phân hệ dữ liệu lớn và kịch bản trình diễn.
 \end{itemize}

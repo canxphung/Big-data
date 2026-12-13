@@ -33,6 +33,9 @@ Eclipse Foundation, \emph{Eclipse Mosquitto 2.0 Documentation — MQTT Broker an
 \bibitem{intel2004}
 S.~Madden, \emph{Intel Lab Data (Intel Berkeley Research Lab Sensor Dataset, 54 Mica2Dot motes, Feb--Apr 2004)}, MIT CSAIL, 2004. [Online]. Available: \url{https://db.csail.mit.edu/labdata/labdata.html}
 
+\bibitem{agc2019}
+S.~Hemming \emph{et al.}, \emph{Autonomous Greenhouse Challenge, Second Edition (2019)}, Wageningen University \& Research, 4TU.ResearchData, 2020. [Online]. Available: \url{https://doi.org/10.4121/uuid:88d22c60-21b3-4ea8-90db-20249a5be2a7}
+
 \end{thebibliography}
 
 %===============================================================================
@@ -187,6 +190,7 @@ Bảng~\ref{tab:app-makefile} liệt kê các mục tiêu \code{make} chính ph�
 \code{make batch} / \code{make batch-status} & Kích hoạt một chu kỳ xử lý lô hoặc kiểm tra trạng thái khóa và lịch sử \textbf{B0--B3}. \\
 \code{make backfill} / \code{make b3} & Sinh dữ liệu lịch sử vào kênh cô lập và huấn luyện mô hình dự báo \textbf{B3}. \\
 \code{make intel-lab-data / replay-intel-lab} & Tải dữ liệu Intel Berkeley Lab (kiểm tra SHA-256) và phát lại qua MQTT. \\
+\code{make agc-data / replay-agc} & Tải dữ liệu AGC 2019 (kiểm tra SHA-256, giải nén) và phát lại qua MQTT; dừng bằng \code{make replay-agc-stop}. \\
 \bottomrule
 \end{tabular}
 \caption{Bảng tra cứu nhanh các lệnh vận hành đường ống dữ liệu lớn.}
@@ -202,7 +206,7 @@ Bảng~\ref{tab:app-makefile} liệt kê các mục tiêu \code{make} chính ph�
 \begin{tabular}{@{}L{5.8cm}@{\hspace{0.5em}}L{9.6cm}@{}}
 \ttfamily\textbf{bigdata/} & \\
 \ttfamily\hspace{1.0em}\textbf{ingestion/mqtt\_bridge/} & \scriptsize Cầu nối MQTT $\leftrightarrow$ Kafka (\code{uplink.py, downlink.py, envelope.py, acks.py, backfill.py, verify.py}) \\
-\ttfamily\hspace{1.0em}\textbf{simulator/greenhouse\_sim/} & \scriptsize Mô phỏng vật lý, lỗi \& phát lại (\code{model.py, faults.py, simulation.py, runner.py, backfill.py, intel\_lab.py, state\_store.py}) \\
+\ttfamily\hspace{1.0em}\textbf{simulator/greenhouse\_sim/} & \scriptsize Mô phỏng vật lý, lỗi \& phát lại (\code{model.py, faults.py, simulation.py, runner.py, backfill.py, intel\_lab.py, agc2019.py, state\_store.py}) \\
 \ttfamily\hspace{1.0em}\textbf{spark/} & \\
 \ttfamily\hspace{2.0em}\textbf{common/} & \scriptsize Schema và hàm biến đổi dùng chung (\code{transforms.py, catalog.py, lake.py, schemas.py}) \\
 \ttfamily\hspace{2.0em}\textbf{streaming/} & \scriptsize 7 luồng xử lý liên tục (\code{stream\_processor.py, bronze\_stream.py, alert\_rules.py, pipeline\_metrics.py, redis\_latest.py}) \\

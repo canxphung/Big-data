@@ -2,11 +2,12 @@
 
 \section{Nguồn dữ liệu và mô hình vật lý}
 
-Hợp đồng bản tin của hệ thống hỗ trợ tiếp nhận dữ liệu từ nhiều nguồn khác nhau (có trường phân biệt nguồn phát như bộ mô phỏng, bộ phát lại dữ liệu thật hay thiết bị phần cứng ngoài thực địa). Trong phạm vi hiện thực đã triển khai ba luồng cấp dữ liệu hoạt động:
+Hợp đồng bản tin của hệ thống hỗ trợ tiếp nhận dữ liệu từ nhiều nguồn khác nhau (có trường phân biệt nguồn phát như bộ mô phỏng, bộ phát lại dữ liệu thật hay thiết bị phần cứng ngoài thực địa). Trong phạm vi hiện thực đã triển khai bốn luồng cấp dữ liệu hoạt động:
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{Bộ mô phỏng vật lý thời gian thực:} Sinh chuỗi thời gian gắn kết vật lý cho $G \times Z$ khu vực và cơ cấu bơm qua MQTT QoS~1, cho phép mở rộng quy mô từ vài chục luồng phát triển lên hàng nghìn luồng đo tải, đồng thời hỗ trợ chèn 8 dạng lỗi có nhãn chuẩn.
   \item \textbf{Bộ sinh dữ liệu lịch sử cô lập (\emph{backfill}):} Dùng chung mô hình vật lý và bộ sinh lỗi theo hạt giống ngẫu nhiên xác định nhưng chạy ngoại tuyến ở tốc độ cao vào kênh Kafka riêng, tạo các tập dữ liệu 14 ngày hoặc 30 ngày phục vụ kiểm thử phân tích lô và huấn luyện học máy.
   \item \textbf{Bộ phát lại dữ liệu cảm biến thật Intel Berkeley Lab:} Đọc tệp dữ liệu thực địa từ 54 nút cảm biến không dây \emph{Mica2Dot} của phòng thí nghiệm Intel Berkeley năm 2004 \cite{intel2004}, sắp xếp lại theo mốc thời gian toàn cục và phát qua MQTT trên dải nhà kính tách biệt (\code{gh11--gh13}) để kiểm chứng cơ chế phát hiện lỗi ngoài dải vật lý và mất gói thực tế.
+  \item \textbf{Bộ phát lại dữ liệu nhà kính thật Autonomous Greenhouse Challenge 2019 (AGC 2019):} Ghép tệp khí hậu nhà kính với tệp cảm biến vùng rễ (giá thể rockwool) của 6 khoang trồng cà chua thật tại Bleiswijk, Hà Lan \cite{agc2019}, ánh xạ sang 8/10 loại cảm biến của danh mục và phát qua MQTT trên dải nhà kính tách biệt (\code{gh21--gh22}) để kiểm chứng toàn bộ đường ống trên dữ liệu nhà kính thực trong nhiều ngày liên tục.
 \end{enumerate}
 
 Trong mô hình vật lý của bộ mô phỏng, trạng thái vi khí hậu từng khu vực tiến triển theo chu kỳ ngày đêm tại múi giờ địa phương (\code{Asia/Ho\_Chi\_Minh}). Cường độ ánh sáng ($L_{\max} = 9.000\text{ lux}$), nhiệt độ không khí ($T_{\text{night}} = 22^\circ\text{C}$, $T_{\text{day}} = 32^\circ\text{C}$) và cân bằng độ ẩm đất $\theta$ chịu đồng thời quá trình bốc thoát hơi nước $E_T$ và lưu lượng tưới $I_{\text{pump}}$:
@@ -24,7 +25,7 @@ trong đó $\phi_{\text{sun}}(t) = \max\!\left(0,\, \sin\frac{\pi(h - 6)}{12}\ri
 
 \section{Các tập dữ liệu sử dụng trong đề tài}
 
-Hệ thống kết hợp các tập dữ liệu tổng hợp có kiểm soát (có sẵn nhãn chuẩn để chấm điểm bất thường và huấn luyện mô hình dự báo) với tập dữ liệu cảm biến thật ngoài phòng thí nghiệm. Bảng~\ref{tab:ch3-datasets} tổng hợp bốn tập dữ liệu chính cùng mục đích sử dụng tương ứng.
+Hệ thống kết hợp các tập dữ liệu tổng hợp có kiểm soát (có sẵn nhãn chuẩn để chấm điểm bất thường và huấn luyện mô hình dự báo) với tập dữ liệu cảm biến thật ngoài phòng thí nghiệm. Bảng~\ref{tab:ch3-datasets} tổng hợp năm tập dữ liệu chính cùng mục đích sử dụng tương ứng.
 
 \begin{table}[ht]
 \centering\small\setlength{\tabcolsep}{3.5pt}
@@ -37,9 +38,10 @@ Tập trực tuyến (\code{demo}) & Mô phỏng vật lý ($3\times 4$, 111 lu�
 Tập 14 ngày (\code{bf-14d}) & Sinh lịch sử ngoại tuyến, 17--30/11 & 20.253.920 bản thô $\to$ 20.140.896 Silver (1,06~GB) & 334.132 nhãn lỗi (trễ, trùng, gai, kẹt, mất tín hiệu) & Kiểm định phát hiện bất thường \textbf{B2} quy mô lớn \\
 Tập 30 ngày (\code{bf-30d}) & Sinh lịch sử ngoại tuyến, 01--30/10 & 43.389.770 bản thô $\to$ 43.148.159 Silver (2,30~GB) $\to$ 102.168 mẫu 5 phút & 713.848 nhãn chuẩn đầy đủ & Huấn luyện và đánh giá mô hình dự báo \textbf{B3} (19/5/6 ngày) \\
 \code{intel-lab-\allowbreak 2004} & Intel Berkeley Lab \cite{intel2004}, 28/02--03/04/2004 & 2.313.682 dòng gốc (54 nút); tập con 12 nút: 711.874 dòng (2.135.468 tin) & Lỗi phần cứng thật: 15,93\% nhiệt độ và 11,51\% độ ẩm ngoài dải & Kiểm chứng phát lại MQTT, lọc bản ghi lỗi và mất gói thực tế \\
+\code{agc-2019} & Autonomous Greenhouse Challenge \cite{agc2019}, 16/12/2019--30/05/2020 & 286.662 dòng 5 phút (6 khoang) $\to$ 2.251.035 tin; đã phát 1.202.241 tin (88 ngày đầu) & Lỗi thật: 5 giá trị ngoài dải ($\text{CO}_2$ $-499$~ppm, độ ẩm âm); 4,8\% ô vùng rễ trống & Kiểm chứng toàn cụm 45,5 giờ trên dữ liệu nhà kính thật (Mục~\ref{sec:ch6-agc}) \\
 \bottomrule
 \end{tabular}
-\caption{Tổng hợp bốn tập dữ liệu tổng hợp và thực tế sử dụng trong đề tài.}
+\caption{Tổng hợp năm tập dữ liệu tổng hợp và thực tế sử dụng trong đề tài.}
 \label{tab:ch3-datasets}
 \end{table}
 
@@ -49,6 +51,14 @@ Tệp nén nguồn (\code{data.txt.gz}, dung lượng khoảng 34,4~MB, được
   \item \textbf{Làm sạch dòng lỗi và sắp xếp lại thứ tự thời gian:} Trong hơn 2,31 triệu dòng thô, bộ nạp loại bỏ khoảng 10,4 nghìn dòng sai cấu trúc hoặc mã nút ngoài dải 1--54, giữ lại 2.303.290 dòng hợp lệ. Do bộ đếm chu kỳ nội bộ của một số nút cảm biến bị đặt lại về 0 vào cuối tháng 3/2004 khiến thứ tự dòng gốc bị xáo trộn, bộ phát lại phải sắp xếp toàn bộ dữ liệu theo dấu thời gian toàn cục trước khi phát.
   \item \textbf{Dữ liệu hỏng tự nhiên do suy giảm pin:} Toàn bộ 54 nút có tới 16,97\% mẫu nhiệt độ vượt ngoài $[-40, 80]^\circ\text{C}$ và 12,99\% mẫu độ ẩm ngoài $[0, 100]\%$. Với cấu hình mặc định lấy 12 nút mật độ cao nhất (ánh xạ sang nhóm nhà kính tách biệt \code{gh11--gh13}), tập dữ liệu tạo thành 2.135.468 bản tin với 15,93\% mẫu nhiệt độ và 11,51\% mẫu độ ẩm nằm ngoài dải hợp lệ. Các giá trị này được phát nguyên văn để kiểm chứng cơ chế gắn nhãn không hợp lệ và mở cảnh báo ngoài ngưỡng.
   \item \textbf{Khoảng trống mất gói ngoài thực địa:} Trên tập con 12 nút, môi trường phòng thí nghiệm khô và tối hơn nhà kính thực (43,90\% mẫu độ ẩm dưới 40\% và 24,85\% mẫu ánh sáng dưới 50~lux). Đặc biệt, có 5,83\% khoảng cách giữa hai lần đo liên tiếp của cùng một cảm biến vượt quá 90~s theo thời gian gốc. Khi phát nhanh gấp 6 lần (tốc độ trung bình khoảng 4,3 bản ghi/giây trong khoảng 138,4 giờ chạy), khoảng trống 90~s này rút xuống hơn 15~s ngoài đồng hồ thực — chạm đúng ngưỡng phát hiện mất tín hiệu của cảm biến nhanh. Bộ phát lại cũng tự động dời mốc thời gian đồng bộ nếu bị trễ quá 30~s để tránh xả dồn gói tin sau khi máy tạm nghỉ.
+\end{itemize}
+
+\textbf{Đặc tính thực tế của tập dữ liệu AGC 2019:}
+Bộ dữ liệu của cuộc thi Autonomous Greenhouse Challenge lần thứ hai do Đại học Wageningen (WUR) công bố theo giấy phép CC0 \cite{agc2019} ghi lại một vụ cà chua dài 166 ngày trong 6 khoang nhà kính: 5 khoang do các đội dùng thuật toán AI điều khiển và 1 khoang đối chứng (\emph{Reference}) do người trồng chuyên nghiệp điều khiển. Tệp nén được kiểm tra mã băm SHA-256 trước khi giải nén; mỗi khoang có 47.809 dòng với chu kỳ đo đều 5 phút. Bộ phát lại ghi nhận ba đặc trưng chính:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Ánh xạ sang danh mục cảm biến:} Nhiệt độ, độ ẩm không khí và $\text{CO}_2$ lấy trực tiếp từ tệp khí hậu; ánh sáng được quy đổi từ tổng bức xạ quang hợp (PAR) theo hệ số xấp xỉ 54~lux cho mỗi $\mu\text{mol/m}^2\text{/s}$ nên chỉ là giá trị ước lượng; pH lấy từ nước thoát của giá thể; độ ẩm, độ dẫn điện (EC) và nhiệt độ vùng rễ lấy từ cảm biến đặt trong tấm rockwool. Bộ dữ liệu không có mực nước bồn và lưu lượng tưới tức thời nên chỉ phủ 8/10 loại cảm biến. Mỗi khoang được gán thành một khu vực: \code{gh21/z1--z4} và \code{gh22/z1--z2}.
+  \item \textbf{Lỗi và khoảng trống thật:} Bộ nạp bỏ 192 dòng không có giá trị nào, giữ lại 286.662 dòng. Khoảng 4,8\% ô của cảm biến vùng rễ bị trống (13.889 ô mỗi đại lượng), phần khí hậu có 426 ô trống. Khoang \emph{Reference} chứa 5 giá trị ngoài dải vật lý ($\text{CO}_2 = -499$~ppm hai lần và độ ẩm $-14{,}3$, $-19{,}7$, $-22{,}2\%$); các giá trị này được phát nguyên văn để đường ống tự gắn nhãn \code{out\_of\_range}.
+  \item \textbf{Nhịp phát:} Mặc định phát nhanh gấp 60 lần, tức mỗi dòng 5 phút gốc được phát sau 5~s, khớp chu kỳ cảm biến nhiệt độ của danh mục. Cả vụ tạo 2.251.035 bản tin trong khoảng 66,4 giờ, tương đương 9,4 bản tin/giây. Do tệp gốc không ghi múi giờ, thời gian sự kiện được lấy theo giờ thực lúc phát.
 \end{itemize}
 
 \section{Mô hình tô-pô và phân nhóm 10 loại cảm biến}

@@ -6,32 +6,33 @@
 \addvspace {10\p@ }
 \contentsline {table}{\numberline {2.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Đối sánh lý thuyết giữa kiến trúc Lambda và kiến trúc Kappa cho hệ thống IoT.}}{9}{table.caption.9}%
 \addvspace {10\p@ }
-\contentsline {table}{\numberline {3.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Tổng hợp bốn tập dữ liệu tổng hợp và thực tế sử dụng trong đề tài.}}{14}{table.caption.10}%
-\contentsline {table}{\numberline {3.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Phân nhóm 10 loại cảm biến theo chu kỳ gửi (chi tiết ngưỡng xem Bảng~\ref {tab:app-sensors}, Phụ lục~A).}}{15}{table.caption.11}%
+\contentsline {table}{\numberline {3.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Tổng hợp năm tập dữ liệu tổng hợp và thực tế sử dụng trong đề tài.}}{15}{table.caption.10}%
+\contentsline {table}{\numberline {3.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Phân nhóm 10 loại cảm biến theo chu kỳ gửi (chi tiết ngưỡng xem Bảng~\ref {tab:app-sensors}, Phụ lục~A).}}{16}{table.caption.11}%
 \contentsline {table}{\numberline {3.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Quy mô lưu lượng và dự tính dung lượng lưu trữ cho các cấu hình tải.}}{17}{table.caption.12}%
 \addvspace {10\p@ }
-\contentsline {table}{\numberline {4.1}{\ignorespaces Cấu hình 8 topic Kafka (6 topic vận hành chính và 2 topic dự phòng).}}{21}{table.4.1}%
-\contentsline {table}{\numberline {4.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Phân tầng lưu trữ ba lớp Nóng -- Ấm -- Lạnh trong hệ thống.}}{22}{table.caption.15}%
-\contentsline {table}{\numberline {4.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Ma trận độ tin cậy và chống mất dữ liệu qua các chặng của đường ống dữ liệu lớn.}}{25}{table.caption.17}%
+\contentsline {table}{\numberline {4.1}{\ignorespaces Cấu hình 8 topic Kafka (6 topic vận hành chính và 2 topic dự phòng).}}{22}{table.4.1}%
+\contentsline {table}{\numberline {4.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Phân tầng lưu trữ ba lớp Nóng -- Ấm -- Lạnh trong hệ thống.}}{23}{table.caption.15}%
+\contentsline {table}{\numberline {4.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Ma trận độ tin cậy và chống mất dữ liệu qua các chặng của đường ống dữ liệu lớn.}}{26}{table.caption.17}%
 \addvspace {10\p@ }
-\contentsline {table}{\numberline {5.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Tham số vận hành Spark Structured Streaming hiện hành.}}{30}{table.caption.18}%
-\contentsline {table}{\numberline {5.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Phân rã 7 luồng xử lý liên tục trên hai ứng dụng Spark.}}{31}{table.caption.19}%
-\contentsline {table}{\numberline {5.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Tổng hợp 6 luật cảnh báo theo trạng thái trong luồng \textbf {Q4}.}}{33}{table.caption.21}%
-\contentsline {table}{\numberline {5.4}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Các nhóm đường dẫn API phục vụ dữ liệu lớn cho giao diện giám sát.}}{37}{table.caption.24}%
+\contentsline {table}{\numberline {5.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Tham số vận hành Spark Structured Streaming hiện hành.}}{31}{table.caption.18}%
+\contentsline {table}{\numberline {5.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Phân rã 7 luồng xử lý liên tục trên hai ứng dụng Spark.}}{32}{table.caption.19}%
+\contentsline {table}{\numberline {5.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Tổng hợp 6 luật cảnh báo theo trạng thái trong luồng \textbf {Q4}.}}{34}{table.caption.21}%
+\contentsline {table}{\numberline {5.4}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Các nhóm đường dẫn API phục vụ dữ liệu lớn cho giao diện giám sát.}}{38}{table.caption.24}%
 \addvspace {10\p@ }
-\contentsline {table}{\numberline {6.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kết quả đo thang thông lượng \textbf {E1} từ 100 đến 5.000 msg/s (ở mức trần RAM 3~GiB).}}{39}{table.caption.27}%
-\contentsline {table}{\numberline {6.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kết quả đánh đổi độ trễ và CPU theo chu kỳ kích hoạt micro-batch ở thực nghiệm \textbf {E2}.}}{39}{table.caption.29}%
-\contentsline {table}{\numberline {6.3}{\ignorespaces Kết quả 11 kịch bản kiểm thử chịu lỗi \textbf {F1--F11} (tất cả đều đạt sau khi vá lỗi F5/F6).}}{41}{table.6.3}%
-\contentsline {table}{\numberline {6.4}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kết quả định lượng phát hiện bất thường \textbf {B2} và \textbf {Q4} đối chiếu với nhãn chuẩn.}}{42}{table.caption.33}%
-\contentsline {table}{\numberline {6.5}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Đánh giá mô hình dự báo độ ẩm đất \textbf {B3} tách riêng cửa sổ không tưới và có tưới.}}{43}{table.caption.34}%
-\contentsline {table}{\numberline {6.6}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Bảng đối chiếu tổng hợp kết quả thực nghiệm Chương~6 với các mục tiêu Chương~1.}}{49}{table.caption.37}%
-\addvspace {10\p@ }
-\addvspace {10\p@ }
-\contentsline {table}{\numberline {A.1}{\ignorespaces Thông số đầy đủ 10 cảm biến (*ánh sáng áp dụng khung giờ 07:00--17:00 giờ địa phương).}}{53}{table.A.1}%
-\addvspace {10\p@ }
-\contentsline {table}{\numberline {B.1}{\ignorespaces Bảng mẫu khóa Redis phục vụ truy vấn nóng và trạng thái đường ống.}}{55}{table.B.1}%
+\contentsline {table}{\numberline {6.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kết quả đo thang thông lượng \textbf {E1} từ 100 đến 5.000 msg/s (ở mức trần RAM 3~GiB).}}{40}{table.caption.27}%
+\contentsline {table}{\numberline {6.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kết quả đánh đổi độ trễ và CPU theo chu kỳ kích hoạt micro-batch ở thực nghiệm \textbf {E2}.}}{40}{table.caption.29}%
+\contentsline {table}{\numberline {6.3}{\ignorespaces Kết quả 11 kịch bản kiểm thử chịu lỗi \textbf {F1--F11} (tất cả đều đạt sau khi vá lỗi F5/F6).}}{42}{table.6.3}%
+\contentsline {table}{\numberline {6.4}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kết quả phát lại 45,5 giờ tập dữ liệu nhà kính thật AGC 2019 trên cụm đầy đủ.}}{43}{table.caption.32}%
+\contentsline {table}{\numberline {6.5}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kết quả định lượng phát hiện bất thường \textbf {B2} và \textbf {Q4} đối chiếu với nhãn chuẩn.}}{45}{table.caption.34}%
+\contentsline {table}{\numberline {6.6}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Đánh giá mô hình dự báo độ ẩm đất \textbf {B3} tách riêng cửa sổ không tưới và có tưới.}}{46}{table.caption.35}%
+\contentsline {table}{\numberline {6.7}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Bảng đối chiếu tổng hợp kết quả thực nghiệm Chương~6 với các mục tiêu Chương~1.}}{51}{table.caption.38}%
 \addvspace {10\p@ }
 \addvspace {10\p@ }
-\contentsline {table}{\numberline {D.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Bảng tra cứu nhanh các lệnh vận hành đường ống dữ liệu lớn.}}{57}{table.caption.39}%
+\contentsline {table}{\numberline {A.1}{\ignorespaces Thông số đầy đủ 10 cảm biến (*ánh sáng áp dụng khung giờ 07:00--17:00 giờ địa phương).}}{56}{table.A.1}%
+\addvspace {10\p@ }
+\contentsline {table}{\numberline {B.1}{\ignorespaces Bảng mẫu khóa Redis phục vụ truy vấn nóng và trạng thái đường ống.}}{58}{table.B.1}%
+\addvspace {10\p@ }
+\addvspace {10\p@ }
+\contentsline {table}{\numberline {D.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Bảng tra cứu nhanh các lệnh vận hành đường ống dữ liệu lớn.}}{60}{table.caption.40}%
 \addvspace {10\p@ }
 \addvspace {10\p@ }

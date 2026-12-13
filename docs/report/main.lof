@@ -3,22 +3,22 @@
 \addvspace {10\p@ }
 \addvspace {10\p@ }
 \addvspace {10\p@ }
-\contentsline {figure}{\numberline {4.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kiến trúc Lambda tổng thể của hệ thống; đường nét đứt là vòng phản hồi điều khiển bơm.}}{19}{figure.caption.13}%
-\contentsline {figure}{\numberline {4.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Biểu đồ tuần tự luồng đi một bản ghi cảm biến và vòng điều khiển bơm.}}{21}{figure.caption.14}%
-\contentsline {figure}{\numberline {4.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Tổ chức cây thư mục Medallion Data Lake trên HDFS.}}{24}{figure.caption.16}%
+\contentsline {figure}{\numberline {4.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kiến trúc Lambda tổng thể của hệ thống; đường nét đứt là vòng phản hồi điều khiển bơm.}}{20}{figure.caption.13}%
+\contentsline {figure}{\numberline {4.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Biểu đồ tuần tự luồng đi một bản ghi cảm biến và vòng điều khiển bơm.}}{22}{figure.caption.14}%
+\contentsline {figure}{\numberline {4.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Tổ chức cây thư mục Medallion Data Lake trên HDFS.}}{25}{figure.caption.16}%
 \addvspace {10\p@ }
-\contentsline {figure}{\numberline {5.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Giao diện Spark Structured Streaming ghi nhận thực tế toàn bộ 7 luồng xử lý.}}{32}{figure.caption.20}%
-\contentsline {figure}{\numberline {5.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Giao diện quản lý cảnh báo thời gian thực tiếp nhận từ luồng Spark \textbf {Q4}.}}{34}{figure.caption.22}%
-\contentsline {figure}{\numberline {5.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Đồ thị phụ thuộc DAG và cơ chế khóa độc quyền điều phối các tác vụ lô.}}{36}{figure.caption.23}%
+\contentsline {figure}{\numberline {5.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Giao diện Spark Structured Streaming ghi nhận thực tế toàn bộ 7 luồng xử lý.}}{33}{figure.caption.20}%
+\contentsline {figure}{\numberline {5.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Giao diện quản lý cảnh báo thời gian thực tiếp nhận từ luồng Spark \textbf {Q4}.}}{35}{figure.caption.22}%
+\contentsline {figure}{\numberline {5.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Đồ thị phụ thuộc DAG và cơ chế khóa độc quyền điều phối các tác vụ lô.}}{37}{figure.caption.23}%
 \addvspace {10\p@ }
-\contentsline {figure}{\numberline {6.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Ảnh chụp màn hình vận hành thực tế trên giao diện giám sát dữ liệu lớn.}}{44}{figure.caption.25}%
-\contentsline {figure}{\numberline {6.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kiểm chứng trực tiếp trạng thái hệ thống tệp phân tán HDFS trên cụm đang chạy.}}{44}{figure.caption.26}%
-\contentsline {figure}{\numberline {6.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {E1}: Lưu lượng vào Kafka so với mức danh nghĩa (trái) và độ trễ ingest/E2E (phải).}}{45}{figure.caption.28}%
-\contentsline {figure}{\numberline {6.4}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {E2}: Đánh đổi giữa độ trễ đầu-cuối (ms) và mức tiêu thụ CPU của Spark Streaming.}}{45}{figure.caption.30}%
-\contentsline {figure}{\numberline {6.5}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {E4}: Chi phí dung lượng mỗi bản ghi qua 4 chặng (trái) và độ trễ truy vấn 20 cửa sổ (phải).}}{45}{figure.caption.31}%
-\contentsline {figure}{\numberline {6.6}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {B2}: Ma trận tương quan Pearson $10 \times 10$ trên dữ liệu lịch sử đến ngày 08/12/2026.}}{46}{figure.caption.32}%
-\contentsline {figure}{\numberline {6.7}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {B3}: Đường cong dự báo +30 phút quanh chu kỳ tưới (trên) và tầm quan trọng 16 đặc trưng (dưới).}}{47}{figure.caption.35}%
-\contentsline {figure}{\numberline {6.8}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Mức RAM đỉnh của từng dịch vụ (trái) và độ ổn định độ trễ cùng tồn đọng bằng 0 trong 30 phút (phải).}}{48}{figure.caption.36}%
+\contentsline {figure}{\numberline {6.1}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Ảnh chụp màn hình vận hành thực tế trên giao diện giám sát dữ liệu lớn.}}{46}{figure.caption.25}%
+\contentsline {figure}{\numberline {6.2}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Kiểm chứng trực tiếp trạng thái hệ thống tệp phân tán HDFS trên cụm đang chạy.}}{47}{figure.caption.26}%
+\contentsline {figure}{\numberline {6.3}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {E1}: Lưu lượng vào Kafka so với mức danh nghĩa (trái) và độ trễ ingest/E2E (phải).}}{47}{figure.caption.28}%
+\contentsline {figure}{\numberline {6.4}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {E2}: Đánh đổi giữa độ trễ đầu-cuối (ms) và mức tiêu thụ CPU của Spark Streaming.}}{47}{figure.caption.30}%
+\contentsline {figure}{\numberline {6.5}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {E4}: Chi phí dung lượng mỗi bản ghi qua 4 chặng (trái) và độ trễ truy vấn 20 cửa sổ (phải).}}{48}{figure.caption.31}%
+\contentsline {figure}{\numberline {6.6}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {B2}: Ma trận tương quan Pearson $10 \times 10$ trên dữ liệu lịch sử đến ngày 08/12/2026.}}{48}{figure.caption.33}%
+\contentsline {figure}{\numberline {6.7}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Thực nghiệm \textbf {B3}: Đường cong dự báo +30 phút quanh chu kỳ tưới (trên) và tầm quan trọng 16 đặc trưng (dưới).}}{49}{figure.caption.36}%
+\contentsline {figure}{\numberline {6.8}{\ignorespaces \xpg@aux {}{vietnamese}\ignorespaces Mức RAM đỉnh của từng dịch vụ (trái) và độ ổn định độ trễ cùng tồn đọng bằng 0 trong 30 phút (phải).}}{50}{figure.caption.37}%
 \addvspace {10\p@ }
 \addvspace {10\p@ }
 \addvspace {10\p@ }

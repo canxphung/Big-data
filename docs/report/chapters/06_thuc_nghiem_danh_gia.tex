@@ -1,6 +1,6 @@
 \chapter{Triển khai, thực nghiệm và đánh giá}
 
-Chương này trình bày kết quả triển khai thực tế, chuỗi thực nghiệm hiệu năng (\textbf{E1--E5}), kiểm thử chịu lỗi (\textbf{F1--F11}), đánh giá chất lượng phân tích (\textbf{B2--B3}), đo đạc tài nguyên và bảng đối chiếu cuối cùng với các mục tiêu đặt ra tại Chương~1.
+Chương này trình bày kết quả triển khai thực tế, chuỗi thực nghiệm hiệu năng (\textbf{E1--E5}), kiểm thử chịu lỗi (\textbf{F1--F11}), kiểm chứng dài ngày trên dữ liệu nhà kính thật AGC 2019, đánh giá chất lượng phân tích (\textbf{B2--B3}), đo đạc tài nguyên và bảng đối chiếu cuối cùng với các mục tiêu đặt ra tại Chương~1.
 
 \section{Môi trường triển khai và vận hành trực quan}
 
@@ -51,7 +51,7 @@ Hình~\ref{fig:ui-bigdata-screens} và Hình~\ref{fig:ui-hdfs-live} minh họa g
 
 \section{Đánh giá hiệu năng (E1--E5)}
 
-Các phép đo hiệu năng \textbf{E1--E5} được thực thi tự động trên môi trường cô lập khi ứng dụng xử lý luồng đặt giới hạn bộ nhớ 3~GiB (trước khi nâng trần bộ nhớ hiện hành lên 4~GiB theo kết luận phân tích tài nguyên ở Mục~6.5).
+Các phép đo hiệu năng \textbf{E1--E5} được thực thi tự động trên môi trường cô lập khi ứng dụng xử lý luồng đặt giới hạn bộ nhớ 3~GiB (trước khi nâng trần bộ nhớ hiện hành lên 4~GiB theo kết luận phân tích tài nguyên ở Mục~\ref{sec:ch6-resources}).
 
 \subsection{E1 — Thang thông lượng từ 100 đến 5.000 msg/s}
 Mỗi bậc tải được làm nóng 2 phút rồi đo liên tục trong 5 phút; bậc tải ổn định cao nhất được chạy xác nhận lại trong 15 phút. Ký hiệu tô-pô $G \times Z \times k$ biểu thị số nhà kính, số khu vực mỗi nhà kính và hệ số tăng tốc tần suất gửi $k$ (nhịp gửi nhanh gấp $k$ lần mặc định). Bảng~\ref{tab:ch6-e1} và Hình~\ref{fig:e1-bench} cho thấy hệ thống duy trì độ trễ đầu-cuối ổn định tới mức gần 2.000 bản ghi/giây, sau đó xuất hiện điểm nghẽn khi thử đẩy lên 5.000 bản ghi/giây.
@@ -161,7 +161,40 @@ Bảng~\ref{tab:ch6-fault-matrix} tổng hợp kết quả sau khi khắc phục
 \end{longtable}
 }
 
+\section{Kiểm chứng dài ngày trên dữ liệu nhà kính thật (AGC 2019)}
+\label{sec:ch6-agc}
+
+Để kiểm chứng đường ống trên dữ liệu không do bộ mô phỏng sinh ra, nhóm phát lại tập AGC 2019 (Chương~3) qua MQTT trên cụm đầy đủ đang vận hành, song song với luồng mô phỏng mặc định. Lượt chạy kéo dài từ 16:11 ngày 11/12/2026 tới 13:39 ngày 13/12/2026 (giờ UTC), tổng cộng 45 giờ 28 phút, và được dừng chủ động khi đã phát 88,3/166 ngày dữ liệu (16/12/2019--13/03/2020). Sau khi dừng, nhóm đếm số bản ghi trên Cassandra theo từng khu vực, loại cảm biến và ngày, rồi đối chiếu với số bản tin bộ phát đã gửi (Bảng~\ref{tab:ch6-agc}).
+
+\begin{table}[ht]
+\centering\small
+\renewcommand{\arraystretch}{1.24}
+\begin{tabular}{L{4.6cm}L{9.8cm}}
+\toprule
+\textbf{Chỉ số} & \textbf{Kết quả} \\
+\midrule
+Thời gian chạy & 45 giờ 28 phút, gồm 35,3 giờ phát dữ liệu và 10,2 giờ máy chủ tạm dừng \\
+Dữ liệu đã phát & 152.466 dòng gốc $\to$ \textbf{1.202.241} bản tin (6 khu vực $\times$ 8 cảm biến); bộ phát báo 0 bản tin bị bỏ \\
+Thông lượng khi đang phát & 9,46 bản tin/giây, đúng nhịp thiết kế 9,4 bản tin/giây \\
+Bản ghi hợp lệ trên Cassandra & \textbf{1.202.236} (mỗi khu vực từ 200.341 đến 200.401) \\
+Bản ghi bị loại do ngoài dải & \textbf{5}, đúng 5 giá trị lỗi thật của khoang \emph{Reference} (\code{gh21/z1}) \\
+Thất thoát & $1.202.236 + 5 = 1.202.241$: \textbf{0 bản ghi thất thoát} \\
+Cảnh báo phát sinh & 2.291 lần mở cảnh báo (68 mức nghiêm trọng), 2.240 đã tự đóng \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả phát lại 45,5 giờ tập dữ liệu nhà kính thật AGC 2019 trên cụm đầy đủ.}
+\label{tab:ch6-agc}
+\end{table}
+
+Lượt chạy cho ba nhận xét chính:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Toàn vẹn dữ liệu được giữ trên dữ liệu thật:} Số bản ghi hợp lệ trên Cassandra cộng số bản ghi bị loại bằng đúng số bản tin đã phát. Phần chênh lệch nằm đúng ở \code{gh21/z1}: độ ẩm thiếu 3 bản và $\text{CO}_2$ thiếu 2 bản so với nhiệt độ cùng khu vực, khớp 5 giá trị ngoài dải trong dữ liệu gốc. Luồng \textbf{Q4} mở 4 cảnh báo \code{out\_of\_range} tương ứng (hai giá trị $\text{CO}_2$ liên tiếp cách nhau 5 phút nằm chung một cảnh báo).
+  \item \textbf{Chịu được tạm dừng máy chủ ngoài kế hoạch:} Trong lượt chạy, máy chủ bị tạm dừng 6 lần, ngắn nhất 459~s và dài nhất 15.958~s ($\approx 4{,}4$ giờ), tổng cộng 36.571~s. Sau mỗi lần, 6 kết nối MQTT tự nối lại, bộ phát dời mốc thời gian thay vì xả dồn tồn đọng, và đường ống tiếp tục ghi đủ dữ liệu mà không mất bản ghi nào. Không có cảnh báo mất tín hiệu nào phát sinh trong các lần tạm dừng này.
+  \item \textbf{Luật cảnh báo chạy đúng nhưng ngưỡng cần hiệu chỉnh cho dữ liệu thật:} Trong 2.291 cảnh báo có 1.493 cảnh báo vượt ngưỡng, 545 cảnh báo cảm biến kẹt, 249 cảnh báo mất tín hiệu và 4 cảnh báo ngoài dải. Cảnh báo vượt ngưỡng tập trung ở độ ẩm không khí (732) và độ ẩm giá thể (384) vì ngưỡng của danh mục đặt cho trồng trên đất, trong khi nhà kính Hà Lan trồng trên rockwool và có độ ẩm mùa đông cao. Cảnh báo cảm biến kẹt chủ yếu ở pH (324) và EC (187): pH nước thoát chỉ đổi khi có nước thoát lúc tưới, và ở tốc độ gấp 60 lần, cửa sổ 10 phút của luật kẹt tương ứng 10 giờ dữ liệu. Trong 249 cảnh báo mất tín hiệu, 219 cảnh báo trùng với khoảng trống có thật trong dữ liệu gốc (ví dụ cảm biến vùng rễ ngừng ghi 19,75 giờ từ 24/02/2020, dữ liệu khí hậu trống 6 đoạn dài 30--65 phút trong ngày 25/02/2020) và đều tự đóng khi dữ liệu trở lại; 30 cảnh báo còn lại phát sinh đúng lúc dừng bộ phát. Vì luồng cảnh báo hoạt động theo trạng thái, các con số trên là số lần mở cảnh báo, không phải số bản ghi vượt ngưỡng.
+\end{enumerate}
+
 \section{Đánh giá chất lượng phân tích (B2 và B3)}
+\label{sec:ch6-analytics}
 
 \subsection{B2 — Ma trận tương quan và phát hiện bất thường}
 \begin{itemize}[leftmargin=1.5em]
@@ -228,6 +261,7 @@ Bảng~\ref{tab:ch6-b3-eval} chỉ ra một nhận xét quan trọng: trong 98,3
 
 \clearpage
 \section{Đánh giá tài nguyên hệ thống và đối chiếu mục tiêu Chương 1}
+\label{sec:ch6-resources}
 
 \textbf{Mức tiêu thụ tài nguyên trên cấu hình $3 \times 4$:}
 \begin{itemize}[leftmargin=1.5em]
