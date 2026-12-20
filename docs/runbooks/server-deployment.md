@@ -158,11 +158,12 @@ Cài một lần, chạy **trên máy dev** ở gốc repo. Cần `gh` đã đă
 identity Infisical role **Viewer** (mục [Lưu env trên Infisical](#lưu-env-trên-infisical), bước 1):
 
 ```bash
-deploy/setup-github-deploy.sh azureuser@<IP-public-của-VM>                       # tham số make mặc định
-deploy/setup-github-deploy.sh azureuser@<IP> CLOUD=lake,kafka PIPELINE=1          # hoặc tự chọn
+deploy/setup-github-deploy.sh -i ~/.ssh/<khóa-VM>.pem azureuser@<IP-public-của-VM>        # tham số make mặc định
+deploy/setup-github-deploy.sh -i ~/.ssh/<khóa-VM>.pem azureuser@<IP> CLOUD=lake PIPELINE=1  # hoặc tự chọn
 ```
 
-Script dùng quyền SSH của bạn để chạy [deploy/vm-bootstrap.sh](../../deploy/vm-bootstrap.sh) trên VM (cài Docker,
+`-i` là file `.pem` Azure cho tải lúc tạo VM (bỏ trống nếu VM nhận khóa mặc định `~/.ssh/id_*`); quyền quá mở thì
+script tự `chmod 600`. Script dùng quyền SSH của bạn để chạy [deploy/vm-bootstrap.sh](../../deploy/vm-bootstrap.sh) trên VM (cài Docker,
 Infisical CLI, git, make; clone repo vào `~/Big-data`), lưu machine identity vào `~/.config/greenhouse/infisical.env`
 trên VM (quyền 600), cài khóa deploy dạng `restrict,command="…/deploy/vm-deploy.sh <tham số>"`, kiểm `check` đạt và lệnh
 khác bị từ chối, rồi đặt 4 secret của repo: `VM_HOST`, `VM_USER`, `VM_SSH_KEY`, `VM_KNOWN_HOSTS`. Thông tin Infisical

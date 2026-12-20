@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Cài tự deploy lên VM, một lần. Chạy trên máy dev ở gốc repo, không chạy trên VM:
 #
-#   deploy/setup-github-deploy.sh azureuser@<IP-VM> [tham số make, mặc định CLOUD=1 PIPELINE=1 SERVER=1]
+#   deploy/setup-github-deploy.sh [-i ~/.ssh/<khóa-VM>.pem] azureuser@<IP-VM> [tham số make, mặc định CLOUD=1 PIPELINE=1 SERVER=1]
+#
+# -i: khóa SSH bạn dùng để vào VM (file .pem Azure cho tải lúc tạo VM). Bỏ trống thì ssh dùng khóa mặc định (~/.ssh/id_*).
 #
 # Dùng quyền SSH sẵn có của bạn để:
 # 1. chuẩn bị VM (deploy/vm-bootstrap.sh): Docker, Infisical CLI, git/make; clone repo vào ~/Big-data;
@@ -14,7 +16,18 @@
 set -euo pipefail
 
 fail() { echo "setup: $*" >&2; exit 1; }
-[ "$#" -ge 1 ] || fail "dùng: $0 user@ip-vm [CLOUD=... PIPELINE=1 SERVER=1]"
+usage="dùng: $0 [-i ~/.ssh/khoa.pem] user@ip-vm [CLOUD=... PIPELINE=1 SERVER=1]"
+identity=()
+if [ "${1:-}" = -i ]; then
+  [ -n "${2:-}" ] || fail "$usage"
+  [ -f "$2" ] || fail "không thấy file khóa $2"
+  if [ "$(( 8#$(stat -c %a "$2") & 8#077 ))" -ne 0 ]; then
+    chmod 600 "$2" && echo "Đã chmod 600 $2 (ssh từ chối khóa riêng mà người khác đọc được)"
+  fi
+  identity=(-i "$2" -o IdentitiesOnly=yes)
+  shift 2
+fi
+[ "$#" -ge 1 ] || fail "$usage"
 target=$1; shift
 user=${target%@*}; host=${target#*@}
 [ "$user" != "$target" ] && [ -n "$user" ] && [ -n "$host" ] || fail "đích phải có dạng user@ip, ví dụ azureuser@20.1.2.3"
@@ -34,7 +47,7 @@ repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 chmod 700 "$tmp"
-ssh_mine() { ssh -o ConnectTimeout=15 "$target" "$@"; }
+ssh_mine() { ssh "${identity[@]}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$target" "$@"; }
 ssh_deploy() {
   ssh -i "$tmp/key" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="$tmp/known_hosts" \
     -o StrictHostKeyChecking=yes "$target" "$@"
@@ -71,8 +84,18 @@ fi
 echo "2/5 Chuẩn bị VM: Docker, Infisical CLI, clone repo (dùng quyền SSH của bạn)"
 ssh-keyscan -T 10 -t ed25519 "$host" 2>/dev/null > "$tmp/known_hosts" || true
 [ -s "$tmp/known_hosts" ] || fail "không lấy được host key của $host: VM chưa chạy hoặc NSG chưa mở cổng 22"
+if ! ssh_mine true; then
+  hint="thêm khóa công khai của bạn qua Azure Portal: VM → Reset password → Add SSH public key, user $user"
+  pems=$(ls ~/.ssh/*.pem 2>/dev/null | head -3 | sed "s#^$HOME#~#" | tr '\n' ' ')
+  if [ "${#identity[@]}" -eq 0 ] && [ -n "$pems" ]; then hint="chỉ khóa VM bằng -i, ví dụ: $0 -i ${pems%% *} $target"; fi
+  fail "không SSH được vào $target (xem lỗi của ssh ở trên); $hint"
+fi
+# Host key GitHub sẽ tin (ssh-keyscan) phải trùng host key máy này đã biết cho VM, nếu đã biết.
+known=$({ ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" 2>/dev/null || true; } | awk '!/^#/ && $2 == "ssh-ed25519" {print $3}' | head -1)
+scanned=$(awk '$2 == "ssh-ed25519" {print $3}' "$tmp/known_hosts" | head -1)
+[ -z "$known" ] || [ "$known" = "$scanned" ] || fail "host key của $host khác với ~/.ssh/known_hosts; không đặt secret (VM tạo lại? thì ssh-keygen -R $host)"
 ssh_mine 'bash -s' -- "https://github.com/$repo.git" "$dir" master < deploy/vm-bootstrap.sh | tee "$tmp/bootstrap.log" \
-  || fail "không chuẩn bị được VM. Không SSH được thì thêm khóa công khai của bạn (ví dụ ~/.ssh/id_ed25519.pub) qua Azure Portal: VM → Reset password → Add SSH public key, user $user; rồi chạy lại"
+  || fail "chuẩn bị VM lỗi (xem dòng 'bootstrap:' ở trên)"
 repo_dir=$(sed -n 's/^REPO_DIR=//p' "$tmp/bootstrap.log" | tail -1)
 [[ "$repo_dir" =~ ^/[A-Za-z0-9_./-]+$ ]] || fail "VM không trả đường dẫn repo hợp lệ"
 
