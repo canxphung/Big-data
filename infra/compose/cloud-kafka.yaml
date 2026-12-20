@@ -1,0 +1,19 @@
+# Kafka dạng dịch vụ (Azure Event Hubs, gói Standard trở lên): `make up CLOUD=kafka` (hoặc CLOUD=1). ADR-0014.
+# Tắt Kafka local; kafka_init thành bước kiểm tra đăng nhập và đủ topic, thiếu thì pipeline không khởi động.
+services:
+  kafka:
+    profiles: !override [local-only]
+  kafka_init:
+    image: da_cnpm_242-mqtt-bridge:local
+    entrypoint: !override [python, /scripts/check_topics.py, /scripts/create-topics.sh]
+    environment: !override
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?đặt KAFKA_BOOTSTRAP_SERVERS trong .env (docs/runbooks/cloud-deployment.md)}
+      KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:?đặt KAFKA_SECURITY_PROTOCOL=SASL_SSL trong .env}
+      KAFKA_SASL_MECHANISM: ${KAFKA_SASL_MECHANISM:?đặt KAFKA_SASL_MECHANISM trong .env}
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?đặt KAFKA_SASL_USERNAME trong .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?đặt KAFKA_SASL_PASSWORD trong .env}
+      KAFKA_COMPRESSION: ${KAFKA_COMPRESSION:-zstd}
+      PYTHONPATH: /app
+    volumes: !override
+      - ./infra/kafka:/scripts:ro
+    depends_on: !reset {}

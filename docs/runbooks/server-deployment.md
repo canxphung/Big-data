@@ -5,8 +5,8 @@ trên một máy Linux bằng Docker Compose. Overlay [infra/compose/server.yaml
 Caddy làm cổng vào duy nhất: HTTPS tự động (Let's Encrypt) cho `DOMAIN`. Web, gateway, core, database, Kafka và MQTT
 không mở cổng host nào; mọi request đi qua Caddy → nginx → gateway (xác thực và phân quyền).
 
-Dữ liệu cảm biến đến từ simulator trong stack (3 nhà kính × 4 zone). Kafka/Cassandra/S3 dạng dịch vụ cloud chưa được
-hỗ trợ (A08, gate G5).
+Dữ liệu cảm biến đến từ simulator trong stack (3 nhà kính × 4 zone). Muốn thay HDFS, Kafka, Cassandra hoặc Redis bằng dịch
+vụ cloud (`CLOUD=...`): xem [cloud-deployment.md](cloud-deployment.md), chưa chạy với tài khoản thật (A08, gate G5).
 
 ## Chuẩn bị
 

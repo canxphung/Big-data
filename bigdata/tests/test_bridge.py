@@ -424,7 +424,8 @@ class ConfigTest(unittest.TestCase):
 
     def test_env_and_secrets(self):
         cfg = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "BRIDGE_SHARE_GROUP": "bridge",
-                        "KAFKA_SASL_MECHANISM": "PLAIN", "KAFKA_SASL_PASSWORD": "s3cret-value",
+                        "KAFKA_SECURITY_PROTOCOL": "SASL_SSL", "KAFKA_SASL_MECHANISM": "PLAIN",
+                        "KAFKA_SASL_USERNAME": "app", "KAFKA_SASL_PASSWORD": "s3cret-value",
                         "MQTT_PASSWORD": "mqtt-secret"})
         self.assertEqual(cfg.subscription, "$share/bridge/greenhouse/+/+/sensor/+")
         self.assertEqual(cfg.producer_config()["sasl.password"], "s3cret-value")
@@ -448,8 +449,8 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(all(f.startswith("$share/b/") for f in shared.subscriptions))
 
     def test_downlink_consumer_never_auto_commits(self):
-        cfg = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "KAFKA_SASL_MECHANISM": "PLAIN",
-                        "KAFKA_SASL_PASSWORD": "pw"})
+        cfg = from_env({"SENSOR_CATALOG_PATH": str(CATALOG_PATH), "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+                        "KAFKA_SASL_MECHANISM": "PLAIN", "KAFKA_SASL_USERNAME": "app", "KAFKA_SASL_PASSWORD": "pw"})
         conf = cfg.consumer_config()
         self.assertEqual((conf["enable.auto.commit"], conf["auto.offset.reset"], conf["group.id"]),
                          (False, "earliest", "bridge-downlink"))

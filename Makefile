@@ -9,9 +9,21 @@ export VITE_AI_ENABLED := $(if $(filter 1,$(AI)),true,false)
 PIPELINE ?= 0
 SERVER ?= 0
 DEV_SMALL ?= 0
-COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
+# CLOUD: phần nào dùng dịch vụ cloud thay container local (docs/runbooks/cloud-deployment.md). 0 = không, 1 = tất cả, hoặc
+# liệt kê, ví dụ CLOUD=lake hay CLOUD=lake,redis. Địa chỉ và thông tin đăng nhập nằm trong .env.
+CLOUD ?= 0
+CLOUD_PARTS = lake kafka cassandra redis
+comma := ,
+CLOUD_ON := $(if $(filter 1,$(CLOUD)),$(CLOUD_PARTS),$(filter-out 0,$(subst $(comma), ,$(CLOUD))))
+ifneq ($(filter-out $(CLOUD_PARTS),$(CLOUD_ON)),)
+$(error CLOUD không hợp lệ: $(filter-out $(CLOUD_PARTS),$(CLOUD_ON)). Dùng 0, 1 hoặc danh sách gồm: $(CLOUD_PARTS))
+endif
+ifeq ($(AI)$(filter redis,$(CLOUD_ON)),1redis)
+$(error AI=1 chưa chạy được với CLOUD=redis: AI Service chỉ nối được Redis local)
+endif
+COMPOSE = docker compose -f compose.yaml $(foreach part,$(CLOUD_ON),-f infra/compose/cloud-$(part).yaml) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
-.PHONY: help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop agc-data replay-agc replay-agc-stop env-push env-pull env-check
+.PHONY: cloud-check help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop agc-data replay-agc replay-agc-stop env-push env-pull env-check
 
 help:
 	@echo "Available commands:"
@@ -36,6 +48,8 @@ help:
 	@echo "  make build           - Build selected images"
 	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0, PIPELINE=0, SERVER=0)"
 	@echo "                         SERVER=1: chỉ Caddy mở 80/443 với HTTPS cho DOMAIN (xem docs/runbooks/server-deployment.md)"
+	@echo "                         CLOUD=1 hoặc CLOUD=lake,kafka,cassandra,redis: dùng dịch vụ cloud (docs/runbooks/cloud-deployment.md)"
+	@echo "  make cloud-check CLOUD=... - Thử từng dịch vụ cloud trước khi make up (phần cassandra có tạo keyspace/bảng nếu chưa có)"
 	@echo "  make smoke           - Build/test an isolated stack, including Redis recovery"
 	@echo "  make logs            - Follow selected stack logs"
 	@echo "  make batch JOB=daily DATE=YYYY-MM-DD - Chạy lại B1 daily stats cho một ngày địa phương (cần stack pipeline)"
@@ -117,6 +131,17 @@ build:
 
 up:
 	$(COMPOSE) up -d --build --wait --wait-timeout 180
+
+# Chạy đúng các bước kiểm tra mà `make up` chờ, không khởi động phần còn lại của stack.
+cloud-check:
+	@test -n "$(CLOUD_ON)" || { echo "cần CLOUD=1 hoặc CLOUD=lake,kafka,cassandra,redis"; exit 2; }
+	$(if $(filter lake,$(CLOUD_ON)),$(COMPOSE) build spark_streaming)
+	$(if $(filter kafka,$(CLOUD_ON)),$(COMPOSE) build mqtt_bridge)
+	$(if $(filter cassandra redis,$(CLOUD_ON)),$(COMPOSE) build data_processor)
+	$(if $(filter lake,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps hdfs_init)
+	$(if $(filter kafka,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps kafka_init)
+	$(if $(filter cassandra,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps cassandra_init)
+	$(if $(filter redis,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps data_processor python -m src.infrastructure.database.redis_check)
 
 down:
 	docker compose -f compose.yaml --profile '*' down --remove-orphans

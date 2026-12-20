@@ -199,12 +199,14 @@ def run_date(spark, uri: str, day: date, committed: Set[str], scope_key: str, fo
 def build_spark(app: str = "greenhouse-b0-compact"):
     from pyspark.sql import SparkSession
 
-    spark = (SparkSession.builder.appName(app)
-             .config("spark.sql.session.timeZone", "UTC")
-             .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4"))
-             .config("spark.hadoop.dfs.replication", os.environ.get("LAKE_REPLICATION", "1"))
-             .config("spark.sql.parquet.compression.codec", "snappy")
-             .getOrCreate())
+    from common import lake
+
+    builder = (SparkSession.builder.appName(app)
+               .config("spark.sql.session.timeZone", "UTC")
+               .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4"))
+               .config("spark.hadoop.dfs.replication", os.environ.get("LAKE_REPLICATION", "1"))
+               .config("spark.sql.parquet.compression.codec", "snappy"))
+    spark = lake.configure(builder).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
 

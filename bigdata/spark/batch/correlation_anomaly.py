@@ -700,14 +700,14 @@ def summarize(spark, uri: str, days: Sequence[date]) -> Dict[str, object]:
 def build_spark(app: str = "greenhouse-b2-correlation-anomaly"):
     from pyspark.sql import SparkSession
 
-    from common import cassandra_conf
+    from common import cassandra_conf, lake
 
     builder = (SparkSession.builder.appName(app)
                .config("spark.sql.session.timeZone", "UTC")
                .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4"))
                .config("spark.hadoop.dfs.replication", os.environ.get("LAKE_REPLICATION", "1"))
                .config("spark.sql.parquet.compression.codec", "snappy"))
-    spark = cassandra_conf.configure(builder).getOrCreate()
+    spark = cassandra_conf.configure(lake.configure(builder)).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
 

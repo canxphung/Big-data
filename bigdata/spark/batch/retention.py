@@ -74,7 +74,7 @@ def clean_dataset(spark, root: str, retention_days: int, today: date, dry_run: b
 def build_spark():
     from pyspark.sql import SparkSession
 
-    return SparkSession.builder.appName("greenhouse-lake-retention").getOrCreate()
+    return lake.configure(SparkSession.builder.appName("greenhouse-lake-retention")).getOrCreate()
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:

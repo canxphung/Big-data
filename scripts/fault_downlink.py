@@ -83,6 +83,8 @@ def main():
         env = os.environ.copy()
         for key in ("COMPOSE_PROFILES", "COMPOSE_FILE", "COMPOSE_ENV_FILES", "JWT_SECRET", "MONGO_PASSWORD"):
             env.pop(key, None)
+        for key in [k for k in env if k.startswith(("KAFKA_", "REDIS_", "CASSANDRA_", "LAKE_"))]:
+            del env[key]  # không để project thử ghi vào dịch vụ cloud đặt sẵn trong shell
         compose = ["docker", "compose", "--project-name", project, "--env-file", str(env_file),
                    "-f", str(ROOT / "compose.yaml"), "-f", str(overlay), "--profile", "pipeline"]
 

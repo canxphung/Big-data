@@ -25,6 +25,8 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ISOLATED_OVERLAY = ROOT / "infra" / "compose" / "test-isolated.yaml"
 
+# Địa chỉ và đăng nhập của dịch vụ dữ liệu: đặt sẵn trong shell thì project test sẽ ghi vào dịch vụ cloud thật.
+USER_ENV_STRIP_PREFIXES = ("KAFKA_", "REDIS_", "CASSANDRA_", "LAKE_")
 # Không cho biến môi trường hoặc .env của người dùng lọt vào project test cô lập.
 USER_ENV_STRIP_KEYS = (
     "COMPOSE_PROFILES",
@@ -469,8 +471,9 @@ class IsolatedProject:
         self.env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         env = os.environ.copy()
-        for key in USER_ENV_STRIP_KEYS:
-            env.pop(key, None)
+        for key in list(env):
+            if key in USER_ENV_STRIP_KEYS or key.startswith(USER_ENV_STRIP_PREFIXES):
+                del env[key]
         env["BUILDX_NO_DEFAULT_ATTESTATIONS"] = "1"
         self.env = env
         return self

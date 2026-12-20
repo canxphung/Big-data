@@ -530,6 +530,10 @@ Gateway chuyển nguyên prefix (`/api/v1/core-operations/x` → `/api/x` của 
 
 ## 10. Triển khai: chuyển đổi giữa self-host và cloud
 
+Đã làm phần cấu hình ([ADR-0014](../adr/0014-cloud-services.md), [runbook](../runbooks/cloud-deployment.md)): Cloudflare R2, Azure
+Event Hubs, Cosmos DB, Managed Redis, bật bằng `CLOUD=...`. Tên biến và cách bật/tắt container theo ADR; các bảng dưới là thiết kế
+ban đầu.
+
 Mọi thành phần chỉ đọc thông tin kết nối từ biến môi trường. Vì vậy đổi giữa self-host và cloud chỉ là đổi file `env/*.env` và bật/tắt container tương ứng. Mã nguồn Spark, simulator, bridge và `data_processor` giữ nguyên, và có thể chuyển từng thành phần riêng lẻ.
 
 ### Nguyên tắc

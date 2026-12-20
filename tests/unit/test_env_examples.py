@@ -1,6 +1,6 @@
 """Giữ các file env example khớp với compose, để không lệch lại.
 
-- Mỗi biến `${VAR}` mà compose.yaml và các overlay Makefile dùng (server, dev-small) đều có trong .env.example gốc,
+- Mỗi biến `${VAR}` mà compose.yaml và các overlay Makefile dùng (server, dev-small, cloud-*) đều có trong .env.example gốc,
   dạng `KEY=` hoặc `# KEY=`, trừ biến do Makefile tự đặt.
 - .env.example không có khóa mà compose không dùng, và giá trị ghi trong đó bằng mặc định `${VAR:-x}` của compose
   (trừ secret và biến bắt buộc).
@@ -16,7 +16,8 @@ SPEC = importlib.util.spec_from_file_location("infisical_env", ROOT / "scripts" 
 infisical_env = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(infisical_env)
 
-COMPOSE_FILES = ("compose.yaml", "infra/compose/server.yaml", "infra/compose/dev-small.yaml")
+COMPOSE_FILES = ("compose.yaml", "infra/compose/server.yaml", "infra/compose/dev-small.yaml",
+                 *(f"infra/compose/cloud-{part}.yaml" for part in ("lake", "kafka", "cassandra", "redis")))
 MAKE_MANAGED = {"VITE_AI_ENABLED"}          # Makefile đặt theo AI=1
 MAKE_MANAGED_PREFIXES = ("REPLAY_", "AGC_")  # make replay-intel-lab / replay-agc đặt từ SPEED/MOTES/COMPARTMENTS/FROM/TO_TIME
 NO_COMPOSE_DEFAULT = {"MONGO_PASSWORD", "JWT_SECRET", "POSTGRES_PASSWORD", "DOMAIN"}  # secret / bắt buộc

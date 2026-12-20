@@ -1,13 +1,17 @@
 """Đường dẫn lake (packages/contracts/lake.json) và thao tác file qua Hadoop FileSystem của Spark.
 
-Phần đường dẫn là Python thuần (test không cần Spark); các hàm nhận `spark` gọi JVM qua py4j, dùng được với mọi
-scheme Hadoop hỗ trợ (hdfs://, file://, s3a:// nếu có connector).
+Phần đường dẫn và cấu hình là Python thuần (test không cần Spark); các hàm nhận `spark` gọi JVM qua py4j, dùng được với
+mọi scheme Hadoop hỗ trợ (hdfs://, file://, s3a://).
+
+Lake trên object storage tương thích S3 (Cloudflare R2, MinIO, Amazon S3): `LAKE_URI=s3a://<bucket>/<thư mục>` cùng
+`LAKE_S3_ENDPOINT`, `LAKE_S3_REGION`, `LAKE_S3_ACCESS_KEY_ID`, `LAKE_S3_SECRET_ACCESS_KEY` (ADR-0014).
 """
 import json
 import os
 import re
 from pathlib import Path
-from typing import Dict, Mapping
+from typing import Dict, Mapping, Optional
+from urllib.parse import urlparse
 
 DEFAULT_LAKE_URI = "hdfs://namenode:8020/iot"
 _HERE = Path(__file__).resolve()
@@ -28,6 +32,58 @@ def load_contract(env: Mapping[str, str] = os.environ) -> dict:
 
 def lake_uri(env: Mapping[str, str] = os.environ) -> str:
     return (env.get("LAKE_URI") or DEFAULT_LAKE_URI).rstrip("/")
+
+
+# Checkpoint và `_spark_metadata` của Structured Streaming cần ghi nguyên tử. HDFS làm bằng đổi tên; trên S3 đổi tên là
+# chép rồi xóa, nên dùng trình quản lý ghi thẳng object và chỉ hiện ra khi đóng stream (hủy được giữa chừng).
+S3_CHECKPOINT_MANAGER = "org.apache.spark.internal.io.cloud.AbortableStreamBasedCheckpointFileManager"
+
+
+def storage_conf(env: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
+    """Các key Spark cần cho lake hiện tại: {} với hdfs:// và file://, cấu hình S3A với s3a://."""
+    env = os.environ if env is None else env
+    uri = urlparse(lake_uri(env))
+    settings = {name: (env.get(f"LAKE_S3_{name}") or "").strip()
+                for name in ("ENDPOINT", "REGION", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY")}
+    if uri.scheme in ("s3", "s3n"):
+        raise ValueError(f"LAKE_URI dùng scheme s3a://, không phải {uri.scheme}://")
+    if uri.scheme != "s3a":
+        return {}
+    if not uri.netloc:
+        raise ValueError("LAKE_URI thiếu tên bucket: s3a://<bucket>/<thư mục>")
+    if not uri.path.strip("/"):
+        # Đường dẫn gốc của bucket không phải một "thư mục" ghi đè/xóa được như các thư mục khác.
+        raise ValueError("LAKE_URI cần một thư mục trong bucket, ví dụ s3a://<bucket>/iot")
+    missing = [f"LAKE_S3_{name}" for name in ("ENDPOINT", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY") if not settings[name]]
+    if missing:
+        raise ValueError(f"Lake {uri.scheme}:// cần đặt {', '.join(missing)}")
+    endpoint = urlparse(settings["ENDPOINT"])
+    if endpoint.scheme not in ("http", "https") or not endpoint.netloc or endpoint.path.strip("/"):
+        raise ValueError("LAKE_S3_ENDPOINT có dạng https://<host>, không kèm tên bucket, nhận "
+                         f"{settings['ENDPOINT']!r}")
+    return {
+        "spark.hadoop.fs.s3a.endpoint": settings["ENDPOINT"].rstrip("/"),
+        # R2 chỉ có một region tên `auto`; thiếu khóa này SDK tự đoán region từ tên host.
+        "spark.hadoop.fs.s3a.endpoint.region": settings["REGION"] or "auto",
+        "spark.hadoop.fs.s3a.path.style.access": "true",
+        "spark.hadoop.fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+        # Spark che giá trị của hai khóa này trong UI/log (spark.redaction.regex mặc định).
+        "spark.hadoop.fs.s3a.access.key": settings["ACCESS_KEY_ID"],
+        "spark.hadoop.fs.s3a.secret.key": settings["SECRET_ACCESS_KEY"],
+        # Đổi tên file lớn hơn ngưỡng này dùng UploadPartCopy có điều kiện ETag, thứ R2 không hỗ trợ; một CopyObject
+        # chép được tới 5 GB. File của lake cỡ MB nên ngưỡng 1 GB là không bao giờ chạm tới.
+        "spark.hadoop.fs.s3a.multipart.threshold": "1G",
+        # Mặc định mỗi lần ghi file S3A xóa các "thư mục giả" phía trên: thêm ~14 request cho mỗi batch Q1 (đo, ADR-0014).
+        "spark.hadoop.fs.s3a.directory.marker.retention": "keep",
+        "spark.sql.streaming.checkpointFileManagerClass": S3_CHECKPOINT_MANAGER,
+    }
+
+
+def configure(builder, env: Optional[Mapping[str, str]] = None):
+    """Đặt `storage_conf` lên một `SparkSession.Builder`, trả lại builder. Mọi job chạm vào lake đều phải gọi."""
+    for key, value in storage_conf(env).items():
+        builder = builder.config(key, value)
+    return builder
 
 
 def bronze_path(uri: str) -> str:
@@ -89,8 +145,16 @@ def read_text(spark, path: str):
 
 
 def write_text(spark, path: str, text: str) -> None:
-    """Ghi đè cả file: ghi ra file tạm cạnh đó rồi đổi tên, người đọc không thấy file dở."""
+    """Ghi đè cả file, người đọc không thấy file dở: ghi ra file tạm cạnh đó rồi đổi tên. Trên S3 thì ghi thẳng, vì
+    object chỉ hiện ra khi đã tải lên đủ, còn đổi tên là chép rồi xóa."""
     p, fs = _fs(spark, path)
+    if path.startswith("s3a://"):
+        out = fs.create(p, True)
+        try:
+            out.write(bytearray(text.encode("utf-8")))
+        finally:
+            out.close()
+        return
     tmp = spark.sparkContext._jvm.org.apache.hadoop.fs.Path(f"{path}.tmp")
     out = fs.create(tmp, True)
     try:

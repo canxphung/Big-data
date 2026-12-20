@@ -1,0 +1,18 @@
+# Lake trên Cloudflare R2 hoặc kho tương thích S3 khác: `make up CLOUD=lake` (hoặc CLOUD=1). ADR-0014.
+# Tắt HDFS local; hdfs_init thành bước thử ghi/đọc lake, hỏng thì Q1 và batch không khởi động.
+services:
+  namenode:
+    profiles: !override [local-only]
+  datanode:
+    profiles: !override [local-only]
+  hdfs_init:
+    image: da_cnpm_242-spark:local
+    command: !override [/opt/spark/bin/spark-submit, --master, "local[1]", --driver-memory, 512m, /opt/app/batch/lake_probe.py]
+    environment: !override
+      LAKE_URI: ${LAKE_URI:?đặt LAKE_URI=s3a://<bucket>/iot trong .env (docs/runbooks/cloud-deployment.md)}
+      LAKE_S3_ENDPOINT: ${LAKE_S3_ENDPOINT:?đặt LAKE_S3_ENDPOINT trong .env}
+      LAKE_S3_REGION: ${LAKE_S3_REGION:-auto}
+      LAKE_S3_ACCESS_KEY_ID: ${LAKE_S3_ACCESS_KEY_ID:?đặt LAKE_S3_ACCESS_KEY_ID trong .env}
+      LAKE_S3_SECRET_ACCESS_KEY: ${LAKE_S3_SECRET_ACCESS_KEY:?đặt LAKE_S3_SECRET_ACCESS_KEY trong .env}
+    tmpfs: !reset []
+    depends_on: !reset {}

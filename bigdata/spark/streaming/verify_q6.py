@@ -26,6 +26,7 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from common import kafka_conf  # noqa: E402
 from common.catalog import load_catalog  # noqa: E402
 from streaming.bronze_stream import build_spark, config_from_env  # noqa: E402
 
@@ -52,7 +53,7 @@ def offsets_report(spark, cfg, path: str, compacted: set) -> dict:
             topic, partition = key.rsplit(":", 1)
             start[topic][partition] = v["min"]
             end[topic][partition] = v["max"] + 1
-        kafka = (spark.read.format("kafka").option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
+        kafka = (spark.read.format("kafka").options(**kafka_conf.options(cfg.kafka_bootstrap))
                  # assign đúng các partition có trong bronze: subscribe đòi startingOffsets đủ mọi partition.
                  .option("assign", json.dumps({t: [int(p) for p in start[t]] for t in topics}))
                  .option("startingOffsets", json.dumps(start))

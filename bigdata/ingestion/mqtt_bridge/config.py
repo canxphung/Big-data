@@ -9,6 +9,8 @@ _HERE = Path(__file__).resolve()
 
 # Giá trị hợp lệ của `ingest_channel` trong raw_envelope.v1.
 INGEST_CHANNELS = ("mqtt", "replay", "backfill")
+# Event Hubs chỉ nhận gzip (gói Premium trở lên) hoặc none; các kiểu khác bị broker từ chối.
+COMPRESSIONS = ("none", "gzip", "snappy", "lz4", "zstd")
 
 
 def _catalog_candidates(env: Mapping[str, str]) -> List[Path]:
@@ -66,6 +68,7 @@ class BridgeConfig:
     kafka_sasl_mechanism: str = ""
     kafka_sasl_username: str = ""
     kafka_sasl_password: str = field(default="", repr=False)
+    kafka_compression: str = "zstd"
     ingest_channel: str = "mqtt"
     max_payload_bytes: int = 64 * 1024
     metrics_port: int = 9108
@@ -108,9 +111,7 @@ class BridgeConfig:
             "enable.auto.commit": False,
             "auto.offset.reset": "earliest",
         }
-        for key in ("security.protocol", "sasl.mechanism", "sasl.username", "sasl.password"):
-            if key in self.producer_config():
-                conf[key] = self.producer_config()[key]
+        conf.update(self.security_config())
         return conf
 
     def kafka_topic_for(self, mqtt_topic: str) -> str:
@@ -129,13 +130,22 @@ class BridgeConfig:
             "acks": "all",
             "enable.idempotence": True,
             "linger.ms": 20,
-            "compression.type": "zstd",
+            "compression.type": self.kafka_compression,
             # 0 = không bao giờ hết hạn cục bộ: Kafka ngừng thì tin nằm chờ trong producer, MQTT
             # chưa được ACK, broker giữ phần còn lại. Không có đường nào tự bỏ tin.
             "message.timeout.ms": 0,
         }
+        conf.update(self.security_config())
+        return conf
+
+    def security_config(self) -> Dict[str, object]:
+        """Phần chung của producer và consumer khi Kafka là dịch vụ có đăng nhập; {} với Kafka local."""
+        conf: Dict[str, object] = {}
         if self.kafka_security_protocol:
             conf["security.protocol"] = self.kafka_security_protocol
+            # Broker dạng dịch vụ đóng kết nối rảnh (Azure: sau 240 s): giữ kết nối sống, làm mới metadata sớm hơn.
+            conf["socket.keepalive.enable"] = True
+            conf["metadata.max.age.ms"] = 180_000
         if self.kafka_sasl_mechanism:
             conf["sasl.mechanism"] = self.kafka_sasl_mechanism
             conf["sasl.username"] = self.kafka_sasl_username
@@ -161,6 +171,17 @@ def from_env(env: Mapping[str, str] = os.environ) -> BridgeConfig:
     ingest_channel = get("BRIDGE_SOURCE", "mqtt")
     if ingest_channel not in INGEST_CHANNELS:
         raise ValueError(f"BRIDGE_SOURCE phải là một trong {', '.join(INGEST_CHANNELS)}")
+    compression = get("KAFKA_COMPRESSION", "zstd").lower()
+    if compression not in COMPRESSIONS:
+        raise ValueError(f"KAFKA_COMPRESSION phải là một trong {', '.join(COMPRESSIONS)}")
+    protocol, mechanism = get("KAFKA_SECURITY_PROTOCOL").upper(), get("KAFKA_SASL_MECHANISM").upper()
+    username, password = get("KAFKA_SASL_USERNAME"), get("KAFKA_SASL_PASSWORD")
+    if protocol.startswith("SASL_"):
+        if not (mechanism and username and password):
+            raise ValueError("KAFKA_SECURITY_PROTOCOL=SASL_* cần đủ KAFKA_SASL_MECHANISM, _USERNAME và _PASSWORD")
+    elif mechanism or username or password:
+        # Có thông tin đăng nhập mà quên đặt giao thức: client sẽ nối không đăng nhập, không mã hóa.
+        raise ValueError("KAFKA_SASL_* chỉ dùng được khi KAFKA_SECURITY_PROTOCOL là SASL_SSL hoặc SASL_PLAINTEXT")
     return BridgeConfig(
         greenhouse_scope_key=load_greenhouse_scope_key(env),
         mqtt_host=get("MQTT_HOST", "localhost"),
@@ -185,10 +206,11 @@ def from_env(env: Mapping[str, str] = os.environ) -> BridgeConfig:
         downlink=_bool(env.get("BRIDGE_DOWNLINK"), True),
         kafka_command_topic=get("BRIDGE_KAFKA_COMMAND_TOPIC", "iot.actuator.commands"),
         downlink_group=get("BRIDGE_DOWNLINK_GROUP", "bridge-downlink"),
-        kafka_security_protocol=get("KAFKA_SECURITY_PROTOCOL"),
-        kafka_sasl_mechanism=get("KAFKA_SASL_MECHANISM"),
-        kafka_sasl_username=get("KAFKA_SASL_USERNAME"),
-        kafka_sasl_password=get("KAFKA_SASL_PASSWORD"),
+        kafka_security_protocol=protocol,
+        kafka_sasl_mechanism=mechanism,
+        kafka_sasl_username=username,
+        kafka_sasl_password=password,
+        kafka_compression=compression,
         ingest_channel=ingest_channel,
         max_payload_bytes=int(get("BRIDGE_MAX_PAYLOAD_BYTES", str(64 * 1024))),
         metrics_port=int(get("BRIDGE_METRICS_PORT", "9108")),

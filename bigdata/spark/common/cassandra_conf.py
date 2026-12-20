@@ -6,6 +6,8 @@ Biến môi trường (để trống = không bật, như Cassandra local trong 
 - `CASSANDRA_SSL`: `true` để mã hóa kết nối client và kiểm chứng chỉ của server.
 - `CASSANDRA_SSL_CA_FILE`: file PEM chứa CA của cluster (một hoặc nhiều chứng chỉ). Trống thì dùng kho CA của JVM.
   Connector cần truststore Java nên file PEM được đổi sang JKS bằng `keytool` lúc tạo SparkSession.
+- `CASSANDRA_WRITE_CONCURRENCY`/`CASSANDRA_WRITE_BATCH_ROWS`: số batch ghi đồng thời và số dòng mỗi batch của một task
+  (trống = mặc định của connector). Cosmos DB tính tiền và giới hạn theo throughput nên cần ghi đều, từng dòng một.
 
 Connector 3.5.1 luôn tắt kiểm hostname (`SSL_HOSTNAME_VALIDATION` = false, không có option để bật): Spark kiểm chứng
 chỉ có do CA tin cậy ký, không kiểm tên. Core (driver Python) thì có kiểm, xem `CASSANDRA_SSL_CHECK_HOSTNAME`.
@@ -76,6 +78,13 @@ def spark_conf(env: Optional[Mapping[str, str]] = None, host: Optional[str] = No
     env = os.environ if env is None else env
     conf = {"spark.cassandra.connection.host": host or env.get("CASSANDRA_HOST") or "cassandra",
             "spark.cassandra.connection.port": str(port or env.get("CASSANDRA_PORT") or "9042")}
+    for name, key in (("CASSANDRA_WRITE_CONCURRENCY", "spark.cassandra.output.concurrent.writes"),
+                      ("CASSANDRA_WRITE_BATCH_ROWS", "spark.cassandra.output.batch.size.rows")):
+        raw = (env.get(name) or "").strip()
+        if raw:
+            if not raw.isdigit() or int(raw) < 1:
+                raise ValueError(f"{name} phải là số nguyên ≥ 1, nhận {raw!r}")
+            conf[key] = str(int(raw))
     creds = credentials(env)
     if creds:
         # Spark che giá trị của key có chữ "password" trong UI/log (spark.redaction.regex mặc định).

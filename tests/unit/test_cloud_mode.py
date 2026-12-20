@@ -1,0 +1,134 @@
+"""Chế độ cloud (ADR-0014): core nối Kafka SASL và Redis TLS; overlay infra/compose/cloud-*.yaml chỉ thay phần được chọn.
+
+Phần overlay dùng `docker compose config` (không cần Docker daemon); máy không có Docker CLI thì bỏ qua.
+"""
+import itertools
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "core-operations"))
+
+from src.adapters.bigdata.kafka_security import client_security_options  # noqa: E402
+from src.infrastructure.database import connections, redis_client  # noqa: E402
+
+PARTS = ("lake", "kafka", "cassandra", "redis")
+LOCAL_ONLY = {"lake": {"namenode", "datanode"}, "kafka": {"kafka"}, "cassandra": {"cassandra"}, "redis": {"redis"}}
+BASE_ENV = {"MONGO_PASSWORD": "x", "JWT_SECRET": "x" * 40}
+CLOUD_ENV = {
+    "lake": {"LAKE_URI": "s3a://bucket/iot", "LAKE_S3_ENDPOINT": "https://acc.r2.cloudflarestorage.com",
+             "LAKE_S3_ACCESS_KEY_ID": "lake-id", "LAKE_S3_SECRET_ACCESS_KEY": "lake-secret"},
+    "kafka": {"KAFKA_BOOTSTRAP_SERVERS": "ns.example:9093", "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+              "KAFKA_SASL_MECHANISM": "PLAIN", "KAFKA_SASL_USERNAME": "$ConnectionString",
+              "KAFKA_SASL_PASSWORD": "Endpoint=sb://ns.example/;SharedAccessKey=a+/b=="},
+    "cassandra": {"CASSANDRA_HOST": "acc.cassandra.example", "CASSANDRA_PORT": "10350",
+                  "CASSANDRA_USERNAME": "acc", "CASSANDRA_PASSWORD": "cassandra-secret"},
+    "redis": {"REDIS_HOST": "r.example", "REDIS_PORT": "10000", "REDIS_PASSWORD": "redis-secret", "REDIS_SSL": "true"},
+}
+
+
+class CoreKafkaTest(unittest.TestCase):
+    def test_empty_env_changes_nothing(self):
+        self.assertEqual(client_security_options({}), {})
+
+    def test_sasl_ssl(self):
+        options = client_security_options(CLOUD_ENV["kafka"])
+        self.assertEqual((options["security.protocol"], options["sasl.mechanism"], options["sasl.username"],
+                          options["sasl.password"]),
+                         ("SASL_SSL", "PLAIN", "$ConnectionString", CLOUD_ENV["kafka"]["KAFKA_SASL_PASSWORD"]))
+
+    def test_never_falls_back_to_plaintext(self):
+        for key in ("KAFKA_SECURITY_PROTOCOL", "KAFKA_SASL_MECHANISM", "KAFKA_SASL_USERNAME", "KAFKA_SASL_PASSWORD"):
+            with self.assertRaises(ValueError, msg=key):
+                client_security_options({k: v for k, v in CLOUD_ENV["kafka"].items() if k != key})
+
+
+class CoreRedisTest(unittest.TestCase):
+    def connect(self, env):
+        with patch.object(redis_client.redis, "Redis") as fake, patch.dict("os.environ", env, clear=True):
+            connections.init_redis_connection()
+        return fake.call_args.kwargs
+
+    def test_tls(self):
+        kwargs = self.connect(CLOUD_ENV["redis"])
+        self.assertEqual((kwargs["host"], kwargs["port"], kwargs["password"]), ("r.example", 10000, "redis-secret"))
+        self.assertEqual((kwargs["ssl"], kwargs["ssl_cert_reqs"], kwargs["ssl_check_hostname"]),
+                         (True, "required", True))
+
+    def test_local_default_has_no_tls(self):
+        self.assertNotIn("ssl", self.connect({"REDIS_HOST": "redis", "REDIS_PASSWORD": "", "REDIS_SSL": "false"}))
+
+
+def env_line(key, value):
+    return f"{key}='{value}'\n"
+
+
+@unittest.skipIf(shutil.which("docker") is None, "cần Docker CLI (docker compose config)")
+class OverlayTest(unittest.TestCase):
+    def config(self, parts, env, check=True):
+        files = ["-f", "compose.yaml"]
+        for part in parts:
+            files += ["-f", f"infra/compose/cloud-{part}.yaml"]
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = pathlib.Path(tmp, ".env")
+            env_file.write_text("".join(env_line(k, v) for k, v in {**BASE_ENV, **env}.items()), encoding="utf-8")
+            result = subprocess.run(
+                ["docker", "compose", "--env-file", str(env_file), *files, "--profile", "bigdata", "--profile",
+                 "pipeline", "config", "--format", "json"], cwd=ROOT, capture_output=True, text=True,
+                env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": tmp})
+        if check:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)["services"]
+        return result
+
+    def test_each_part_replaces_only_its_own_container(self):
+        local = set(self.config((), {}))
+        for size in range(1, len(PARTS) + 1):
+            for parts in itertools.combinations(PARTS, size):
+                env = {k: v for part in parts for k, v in CLOUD_ENV[part].items()}
+                services = self.config(parts, env)
+                removed = set().union(*(LOCAL_ONLY[part] for part in parts))
+                self.assertEqual(set(services), local - removed, parts)
+                # Không service nào còn chờ một container đã tắt, và các bước kiểm tra vẫn chặn pipeline.
+                for name, service in services.items():
+                    self.assertFalse(set(service.get("depends_on") or {}) & removed, (parts, name))
+                self.assertLessEqual({"kafka_init", "hdfs_init"}, set(services["spark_bronze"]["depends_on"]))
+                self.assertLessEqual({"kafka_init", "cassandra_init"}, set(services["spark_streaming"]["depends_on"]))
+
+    def test_every_client_gets_the_cloud_address(self):
+        services = self.config(PARTS, {k: v for part in PARTS for k, v in CLOUD_ENV[part].items()})
+        clients = {"KAFKA_BOOTSTRAP_SERVERS": ("mqtt_bridge", "spark_bronze", "spark_streaming", "data_processor",
+                                               "kafka_init"),
+                   "LAKE_URI": ("spark_bronze", "spark_batch", "hdfs_init"),
+                   "CASSANDRA_HOST": ("spark_streaming", "spark_batch", "data_processor", "cassandra_init"),
+                   "REDIS_HOST": ("spark_bronze", "spark_streaming", "data_processor")}
+        wanted = {k: v for part in PARTS for k, v in CLOUD_ENV[part].items()}
+        for key, names in clients.items():
+            group = key.split("_")[0] + "_"
+            for name in names:
+                env = services[name]["environment"]
+                for other in (k for k in wanted if k.startswith(group)):
+                    # `config` viết `$` thành `$$`; container nhận lại một dấu `$`.
+                    self.assertEqual(env[other].replace("$$", "$"), wanted[other], (name, other))
+
+    def test_missing_settings_stop_before_anything_starts(self):
+        for part in PARTS:
+            result = self.config((part,), {}, check=False)
+            self.assertNotEqual(result.returncode, 0, part)
+            self.assertIn("trong .env", result.stderr)
+
+    def test_cosmos_capacity_mode_reaches_schema_initializer(self):
+        for mode in ("provisioned", "serverless"):
+            env = {**CLOUD_ENV["cassandra"], "COSMOS_CAPACITY_MODE": mode}
+            services = self.config(("cassandra",), env)
+            self.assertEqual(services["cassandra_init"]["environment"]["COSMOS_CAPACITY_MODE"], mode)
+
+
+if __name__ == "__main__":
+    unittest.main()

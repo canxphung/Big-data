@@ -35,8 +35,8 @@ from typing import Mapping
 if __package__ in (None, ""):  # chạy bằng spark-submit đường dẫn file
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from common import kafka_conf, lake, redis_conf  # noqa: E402
 from common.catalog import catalog_path, load_catalog  # noqa: E402
-from common.lake import DEFAULT_LAKE_URI  # noqa: E402
 from streaming.pipeline_metrics import PipelineMetrics  # noqa: E402
 
 log = logging.getLogger("bronze_stream")
@@ -104,7 +104,7 @@ def config_from_env(catalog: dict, env: Mapping[str, str] = os.environ) -> Bronz
         # Bronze là lịch sử: offset hết retention là mất dữ liệu thật, phải dừng để người vận hành biết.
         fail_on_data_loss=get("Q1_FAIL_ON_DATA_LOSS", "true").lower() in ("1", "true", "yes", "on"),
         trigger_interval=get("Q1_TRIGGER_INTERVAL", "60 seconds"),
-        lake_uri=get("LAKE_URI", DEFAULT_LAKE_URI),
+        lake_uri=get("LAKE_URI", lake.DEFAULT_LAKE_URI),
         replication=replication,
         greenhouse_tz=get("GREENHOUSE_TZ", catalog["topology"]["timezone"]),
         max_future_s=int(get("MAX_FUTURE_S", "60")),
@@ -126,15 +126,15 @@ def config_from_env(catalog: dict, env: Mapping[str, str] = os.environ) -> Bronz
 def build_spark(cfg: BronzeConfig):
     from pyspark.sql import SparkSession
 
-    spark = (SparkSession.builder.appName("greenhouse-bronze")
-             .config("spark.sql.session.timeZone", "UTC")
-             .config("spark.sql.shuffle.partitions", str(cfg.shuffle_partitions))
-             .config("spark.sql.streaming.stopGracefullyOnShutdown", "true")
-             # Client HDFS tự chọn số bản sao khi tạo file (mặc định 3): một datanode thì phải là 1.
-             .config("spark.hadoop.dfs.replication", str(cfg.replication))
-             .config("spark.sql.parquet.compression.codec", "snappy")
-             .config("spark.scheduler.mode", "FAIR")
-             .getOrCreate())
+    builder = (SparkSession.builder.appName("greenhouse-bronze")
+               .config("spark.sql.session.timeZone", "UTC")
+               .config("spark.sql.shuffle.partitions", str(cfg.shuffle_partitions))
+               .config("spark.sql.streaming.stopGracefullyOnShutdown", "true")
+               # Client HDFS tự chọn số bản sao khi tạo file (mặc định 3): một datanode thì phải là 1.
+               .config("spark.hadoop.dfs.replication", str(cfg.replication))
+               .config("spark.sql.parquet.compression.codec", "snappy")
+               .config("spark.scheduler.mode", "FAIR"))
+    spark = lake.configure(builder).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
 
@@ -143,7 +143,7 @@ def start_q1(spark, cfg: BronzeConfig, catalog):
     from common.transforms import BRONZE_COLUMNS, BRONZE_PARTITIONS, bronze_rows
 
     kafka = (spark.readStream.format("kafka")
-             .option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
+             .options(**kafka_conf.options(cfg.kafka_bootstrap))
              .option("subscribe", cfg.kafka_topic)
              .option("startingOffsets", cfg.starting_offsets)
              .option("maxOffsetsPerTrigger", str(cfg.max_offsets_per_trigger))
@@ -168,7 +168,7 @@ def start_q6(spark, cfg: BronzeConfig):
 
     def source(topics, fail_on_data_loss):
         return (spark.readStream.format("kafka")
-                .option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
+                .options(**kafka_conf.options(cfg.kafka_bootstrap))
                 .option("subscribe", ",".join(topics))
                 .option("startingOffsets", "earliest")
                 .option("maxOffsetsPerTrigger", str(cfg.max_offsets_per_trigger))
@@ -216,10 +216,7 @@ def main() -> int:
     from common.transforms import catalog_frame
 
     catalog = catalog_frame(spark, catalog_doc).cache()
-    import redis
-
-    redis_client = redis.Redis(host=cfg.redis_host, port=cfg.redis_port, db=cfg.redis_db,
-                               password=cfg.redis_password or None, socket_timeout=10)
+    redis_client = redis_conf.connect(cfg)
     metrics = PipelineMetrics()
     queries = [start_q1(spark, cfg, catalog)]
     log.info("Q1 (%s, tối đa %d record/batch, trigger %s, failOnDataLoss=%s): Kafka %s '%s' → %s (checkpoint %s), "

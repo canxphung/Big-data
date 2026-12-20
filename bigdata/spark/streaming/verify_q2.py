@@ -21,6 +21,7 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from common import kafka_conf  # noqa: E402
 from common.catalog import load_catalog  # noqa: E402
 from common.transforms import cassandra_rows, catalog_frame, parse_readings  # noqa: E402
 from streaming.stream_processor import build_spark, config_from_env  # noqa: E402
@@ -45,7 +46,7 @@ def main() -> int:
     end_ms = now_ms - int(args.settle_s * 1000)
 
     raw = (spark.read.format("kafka")
-           .option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
+           .options(**kafka_conf.options(cfg.kafka_bootstrap))
            .option("subscribe", cfg.kafka_topic)
            .option("startingTimestamp", str(start_ms))
            .option("endingOffsets", "latest")

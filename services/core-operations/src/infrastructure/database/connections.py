@@ -4,6 +4,8 @@ Thiết lập kết nối Redis (kho tài liệu và dữ liệu mới nhất c�
 import os
 import logging
 
+from src.adapters.bigdata.cassandra_security import env_flag
+
 from .redis_client import RedisClient
 
 # Khởi tạo logger
@@ -28,12 +30,14 @@ def init_redis_connection():
         port = int(os.getenv("REDIS_PORT", 6379))
         db = int(os.getenv("REDIS_DB", 0))
         password = os.getenv("REDIS_PASSWORD", None)
+        use_ssl = env_flag(os.environ, "REDIS_SSL", False)
 
         client = RedisClient(
             host=host,
             port=port,
             db=db,
-            password=password
+            password=password,
+            use_ssl=use_ssl
         )
 
         logger.info(f"Redis connection established: {host}:{port}")

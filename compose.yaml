@@ -10,11 +10,39 @@ x-logging: &default-logging
 # Đăng nhập/TLS tới Cassandra cho mọi client (core, Spark, cassandra_init). Để trống = Cassandra local trong stack,
 # không auth, không TLS. CASSANDRA_SSL_CA_FILE là đường dẫn trong container: file CA phải được mount vào (overlay).
 x-cassandra-client-env: &cassandra-client-env
+  CASSANDRA_HOST: ${CASSANDRA_HOST:-cassandra}
+  CASSANDRA_PORT: ${CASSANDRA_PORT:-9042}
   CASSANDRA_USERNAME: ${CASSANDRA_USERNAME:-}
   CASSANDRA_PASSWORD: ${CASSANDRA_PASSWORD:-}
   CASSANDRA_SSL: ${CASSANDRA_SSL:-false}
   CASSANDRA_SSL_CA_FILE: ${CASSANDRA_SSL_CA_FILE:-}
   CASSANDRA_SSL_CHECK_HOSTNAME: ${CASSANDRA_SSL_CHECK_HOSTNAME:-true}
+  CASSANDRA_WRITE_CONCURRENCY: ${CASSANDRA_WRITE_CONCURRENCY:-}
+  CASSANDRA_WRITE_BATCH_ROWS: ${CASSANDRA_WRITE_BATCH_ROWS:-}
+
+# Kết nối tới dịch vụ dữ liệu. Mặc định là container trong stack, không đăng nhập, không TLS. Dùng dịch vụ cloud: đặt các
+# biến này trong .env và chạy với CLOUD=... (infra/compose/cloud-*.yaml, docs/runbooks/cloud-deployment.md).
+x-kafka-client-env: &kafka-client-env
+  KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+  KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:-}
+  KAFKA_SASL_MECHANISM: ${KAFKA_SASL_MECHANISM:-}
+  KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:-}
+  KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:-}
+
+x-redis-client-env: &redis-client-env
+  REDIS_HOST: ${REDIS_HOST:-redis}
+  REDIS_PORT: ${REDIS_PORT:-6379}
+  REDIS_DB: "0"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+  REDIS_SSL: ${REDIS_SSL:-false}
+
+x-lake-env: &lake-env
+  LAKE_URI: ${LAKE_URI:-hdfs://namenode:8020/iot}
+  LAKE_REPLICATION: ${LAKE_REPLICATION:-1}
+  LAKE_S3_ENDPOINT: ${LAKE_S3_ENDPOINT:-}
+  LAKE_S3_REGION: ${LAKE_S3_REGION:-auto}
+  LAKE_S3_ACCESS_KEY_ID: ${LAKE_S3_ACCESS_KEY_ID:-}
+  LAKE_S3_SECRET_ACCESS_KEY: ${LAKE_S3_SECRET_ACCESS_KEY:-}
 
 services:
   web:
@@ -80,16 +108,10 @@ services:
     environment:
       API_HOST: 0.0.0.0
       API_PORT: "8000"
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      REDIS_DB: "0"
-      REDIS_PASSWORD: ""
-      # Lệnh bơm (iot.actuator.commands) và phản hồi (iot.actuator.state/results), ADR-0002. Không có
-      # profile pipeline thì Kafka vắng: API bơm trả 503, phần còn lại của core vẫn chạy.
-      KAFKA_BOOTSTRAP_SERVERS: ${CORE_KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
-      # Lịch sử (/api/bigdata/readings) đọc Cassandra iot.sensor_readings; vắng thì API đó trả 503.
-      CASSANDRA_HOST: ${CORE_CASSANDRA_HOST:-cassandra}
-      <<: *cassandra-client-env
+      # Kafka: lệnh bơm (iot.actuator.commands) và phản hồi (iot.actuator.state/results), ADR-0002. Không có profile
+      # pipeline thì Kafka vắng: API bơm trả 503, phần còn lại của core vẫn chạy.
+      # Cassandra: lịch sử (/api/bigdata/readings) đọc iot.sensor_readings; vắng thì API đó trả 503.
+      <<: [*redis-client-env, *kafka-client-env, *cassandra-client-env]
     depends_on:
       redis:
         condition: service_healthy
@@ -292,7 +314,8 @@ services:
     environment:
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      <<: *kafka-client-env
+      KAFKA_COMPRESSION: ${KAFKA_COMPRESSION:-zstd}
       # Client ID cố định: broker giữ session (subscription + tin chưa ACK) theo ID này.
       BRIDGE_CLIENT_ID: ${BRIDGE_CLIENT_ID:-bridge-uplink-1}
       BRIDGE_RECEIVE_MAXIMUM: ${BRIDGE_RECEIVE_MAXIMUM:-1000}
@@ -447,7 +470,6 @@ services:
       additional_contexts:
         contracts: ./packages/contracts
     environment:
-      CASSANDRA_HOST: cassandra
       <<: *cassandra-client-env
     depends_on:
       cassandra:
@@ -533,9 +555,7 @@ services:
     image: da_cnpm_242-spark:local
     command: [/opt/spark/bin/spark-submit, --master, "local[2]", --driver-memory, 1g, /opt/app/streaming/bronze_stream.py]
     environment:
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      LAKE_URI: ${LAKE_URI:-hdfs://namenode:8020/iot}
-      LAKE_REPLICATION: ${LAKE_REPLICATION:-1}
+      <<: [*kafka-client-env, *lake-env, *redis-client-env]
       HADOOP_USER_NAME: spark
       GREENHOUSE_TZ: ${GREENHOUSE_TZ:-}  # trống: theo topology.timezone của catalog
       Q1_STARTING_OFFSETS: ${Q1_STARTING_OFFSETS:-earliest}
@@ -543,10 +563,6 @@ services:
       Q1_TRIGGER_INTERVAL: ${Q1_TRIGGER_INTERVAL:-60 seconds}
       Q6_ENABLED: ${Q6_ENABLED:-true}
       Q6_TRIGGER_INTERVAL: ${Q6_TRIGGER_INTERVAL:-5 minutes}
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      REDIS_DB: "0"
-      REDIS_PASSWORD: ""
     ports:
       - "127.0.0.1:${SPARK_BRONZE_UI_PUBLISH_PORT:-4041}:4040"
     healthcheck:
@@ -576,14 +592,9 @@ services:
         app: ./bigdata/spark
         contracts: ./packages/contracts
     environment:
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      REDIS_DB: "0"
+      <<: [*kafka-client-env, *redis-client-env, *cassandra-client-env]
       GREENHOUSE_TZ: ${GREENHOUSE_TZ:-}  # trống: theo topology.timezone của catalog
       Q5_STARTING_OFFSETS: ${Q5_STARTING_OFFSETS:-latest}
-      CASSANDRA_HOST: cassandra
-      <<: *cassandra-client-env
       Q2_STARTING_OFFSETS: ${Q2_STARTING_OFFSETS:-earliest}
       Q2_MAX_OFFSETS_PER_TRIGGER: ${Q2_MAX_OFFSETS_PER_TRIGGER:-50000}
     ports:
@@ -622,13 +633,10 @@ services:
     volumes:
       - batch_state:/var/lib/batch
     environment:
-      CASSANDRA_HOST: cassandra
-      <<: *cassandra-client-env
+      <<: [*cassandra-client-env, *lake-env]
       DAILY_STATS_INTERVAL_S: ${DAILY_STATS_INTERVAL_S:-900}
       DAILY_STATS_FINALIZE_AFTER: ${DAILY_STATS_FINALIZE_AFTER:-00:10}
       DAILY_STATS_SOURCE: ${DAILY_STATS_SOURCE:-silver}
-      LAKE_URI: ${LAKE_URI:-hdfs://namenode:8020/iot}
-      LAKE_REPLICATION: ${LAKE_REPLICATION:-1}
       HADOOP_USER_NAME: spark
       B0_LOOKBACK_DAYS: ${B0_LOOKBACK_DAYS:-2}
       B0_ORPHAN_MIN_AGE_S: ${B0_ORPHAN_MIN_AGE_S:-3600}

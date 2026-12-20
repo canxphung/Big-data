@@ -204,7 +204,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     builder = (SparkSession.builder.appName("greenhouse-daily-stats")
                .config("spark.sql.session.timeZone", "UTC")
                .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4")))
-    spark = cassandra_conf.configure(builder).getOrCreate()
+    spark = cassandra_conf.configure(lake.configure(builder)).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     try:
         for day in days:

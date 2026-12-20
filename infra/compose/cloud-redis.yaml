@@ -1,0 +1,16 @@
+# Redis dạng dịch vụ (Azure Managed Redis, chính sách NoCluster): `make up CLOUD=redis` (hoặc CLOUD=1). ADR-0014.
+# Tắt Redis local. AI Service chỉ nối được Redis local nên Makefile không cho dùng chung AI=1.
+services:
+  redis:
+    profiles: !override [local-only]
+  data_processor:
+    environment:
+      REDIS_HOST: ${REDIS_HOST:?đặt REDIS_HOST trong .env (docs/runbooks/cloud-deployment.md)}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?đặt REDIS_PASSWORD trong .env}
+    depends_on: !reset {}
+  spark_streaming:
+    depends_on: !override
+      kafka_init:
+        condition: service_completed_successfully
+      cassandra_init:
+        condition: service_completed_successfully

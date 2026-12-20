@@ -29,6 +29,7 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from common import kafka_conf  # noqa: E402
 from common.catalog import load_catalog  # noqa: E402
 from common.transforms import bronze_schema  # noqa: E402
 from streaming.bronze_stream import build_spark, config_from_env  # noqa: E402
@@ -106,7 +107,7 @@ def main() -> int:
                          for p, v in per_partition.items()}}
         end = {topic: {str(p): v["max_offset"] + 1 for p, v in per_partition.items()}}
         kafka = (spark.read.format("kafka")
-                 .option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
+                 .options(**kafka_conf.options(cfg.kafka_bootstrap))
                  .option("subscribe", topic)
                  .option("startingOffsets", json.dumps(start))
                  .option("endingOffsets", json.dumps(end))

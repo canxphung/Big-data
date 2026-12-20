@@ -8,3 +8,8 @@
 9d0a9058c8ede79db6e54ae378ed16fe8d1bead2894635a4aa6aa0b7981668c6 org/apache/kafka/kafka-clients/3.4.1/kafka-clients-3.4.1.jar
 ea0505ee7515e58b1ac0e686e4d1a5d9f7d808e251a61bc371aa0595b9963f83 org/apache/commons/commons-pool2/2.11.1/commons-pool2-2.11.1.jar
 d9ad7f7eec75b256a809b2f7df9b20a5f1d44e2dc5a54082a7f7ead27a8b9ab0 com/datastax/spark/spark-cassandra-connector-assembly_2.12/3.5.1/spark-cassandra-connector-assembly_2.12-3.5.1.jar
+# Lake trên s3a:// (Cloudflare R2, ADR-0014). hadoop-aws phải cùng phiên bản với hadoop-client trong image (3.3.4) và
+# aws-java-sdk-bundle theo POM của nó; spark-hadoop-cloud có trình quản lý checkpoint ghi nguyên tử trên S3.
+53f9ae03c681a30a50aa17524bd9790ab596b28481858e54efd989a826ed3a4a org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar
+873fe7cf495126619997bec21c44de5d992544aea7e632fdc77adb1a0915bae5 com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar
+2b70d491d61c736cd9721e61936e802cb9150048d50eeca3ee1d14fc21011027 org/apache/spark/spark-hadoop-cloud_2.12/3.5.7/spark-hadoop-cloud_2.12-3.5.7.jar

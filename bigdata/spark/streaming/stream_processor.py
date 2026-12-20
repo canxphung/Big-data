@@ -33,6 +33,7 @@ from typing import Mapping
 if __package__ in (None, ""):  # chạy bằng spark-submit đường dẫn file
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+from common import kafka_conf, redis_conf  # noqa: E402
 from common.catalog import catalog_path, load_catalog  # noqa: E402
 from common.transforms import (ALERT_EVENT_FIELDS, agg_rows, aggregate_1m, alert_inputs_from_readings,  # noqa: E402
                                alert_rows, cassandra_rows, catalog_frame, latest_per_key, parse_pump_states,
@@ -155,7 +156,7 @@ def build_spark(cfg: Config):
 def kafka_stream(spark, cfg: Config, starting_offsets: str, max_offsets: int, fail_on_data_loss: bool,
                  topic: str = None):
     return (spark.readStream.format("kafka")
-            .option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
+            .options(**kafka_conf.options(cfg.kafka_bootstrap))
             .option("subscribe", topic or cfg.kafka_topic)
             .option("startingOffsets", starting_offsets)
             .option("maxOffsetsPerTrigger", str(max_offsets))
@@ -288,7 +289,7 @@ def start_q4(spark, cfg: Config, catalog, catalog_doc: dict):
                 payload = F.to_json(F.struct(*ALERT_EVENT_FIELDS), {"ignoreNullFields": "false"})
                 (events.select(F.col("greenhouse_id").alias("key"), payload.alias("value"))
                  .write.format("kafka")
-                 .option("kafka.bootstrap.servers", cfg.kafka_bootstrap)
+                 .options(**kafka_conf.options(cfg.kafka_bootstrap))
                  .option("topic", cfg.kafka_alerts_topic)
                  .save())
                 write_cassandra(alert_rows(events, cfg.greenhouse_scope_key), cfg, "alerts")
@@ -339,10 +340,7 @@ def main() -> int:
     log.info("Kafka %s '%s', catalog %s v%s, tz %s, checkpoint %s", cfg.kafka_bootstrap, cfg.kafka_topic,
              catalog_path(), catalog_doc["catalog_version"], cfg.greenhouse_tz, cfg.checkpoint_dir)
 
-    import redis
-
-    client = redis.Redis(host=cfg.redis_host, port=cfg.redis_port, db=cfg.redis_db,
-                         password=cfg.redis_password or None, socket_timeout=10)
+    client = redis_conf.connect(cfg)
     metrics = PipelineMetrics()
     queries = []
     if cfg.q5_enabled:

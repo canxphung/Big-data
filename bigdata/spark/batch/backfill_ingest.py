@@ -87,7 +87,9 @@ def count_checks(manifest: dict, bronze: dict, ground_truth: dict, silver: dict)
 # --- Spark -------------------------------------------------------------------------------------------
 
 def kafka_frame(spark, bootstrap: str, topic: str, min_partitions: int = 1):
-    return (spark.read.format("kafka").option("kafka.bootstrap.servers", bootstrap)
+    from common import kafka_conf
+
+    return (spark.read.format("kafka").options(**kafka_conf.options(bootstrap))
             .option("subscribe", topic).option("startingOffsets", "earliest").option("endingOffsets", "latest")
             .option("minPartitions", str(max(1, min_partitions))).option("failOnDataLoss", "true").load())
 
@@ -166,12 +168,14 @@ def ingest(spark, sensor_kafka, ground_truth_kafka, manifest: dict, root: str, c
 def build_spark(app: str = "greenhouse-backfill-ingest"):
     from pyspark.sql import SparkSession
 
-    spark = (SparkSession.builder.appName(app)
-             .config("spark.sql.session.timeZone", "UTC")
-             .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4"))
-             .config("spark.hadoop.dfs.replication", os.environ.get("LAKE_REPLICATION", "1"))
-             .config("spark.sql.parquet.compression.codec", "snappy")
-             .getOrCreate())
+    from common import lake
+
+    builder = (SparkSession.builder.appName(app)
+               .config("spark.sql.session.timeZone", "UTC")
+               .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4"))
+               .config("spark.hadoop.dfs.replication", os.environ.get("LAKE_REPLICATION", "1"))
+               .config("spark.sql.parquet.compression.codec", "snappy"))
+    spark = lake.configure(builder).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
 

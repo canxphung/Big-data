@@ -15,7 +15,7 @@ class RedisClient:
     Lớp wrapper cung cấp các tiện ích để làm việc với Redis.
     """
     
-    def __init__(self, host: str, port: int, db: int = 0, password: Optional[str] = None):
+    def __init__(self, host: str, port: int, db: int = 0, password: Optional[str] = None, use_ssl: bool = False):
         """
         Khởi tạo kết nối Redis.
         
@@ -24,6 +24,7 @@ class RedisClient:
             port: Cổng Redis
             db: Số database Redis
             password: Mật khẩu Redis (nếu có)
+            use_ssl: Bật TLS (Redis dạng dịch vụ), kiểm chứng chỉ và tên host bằng kho CA của hệ điều hành
         """
         # Redis bị dừng thì IP container không còn: không có timeout, connect/đọc chờ tới timeout TCP của hệ điều
         # hành (hàng phút) và request API treo theo. Có timeout thì lỗi về nhanh thành RedisError → 503.
@@ -38,6 +39,8 @@ class RedisClient:
         
         if password:
             self.connection_params['password'] = password
+        if use_ssl:
+            self.connection_params.update(ssl=True, ssl_cert_reqs='required', ssl_check_hostname=True)
             
         self.redis = self._create_connection()
         
