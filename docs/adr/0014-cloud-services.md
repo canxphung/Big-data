@@ -1,8 +1,9 @@
-# ADR-0014: Chế độ cloud: lake trên Cloudflare R2, Kafka/Cassandra/Redis dạng dịch vụ
+# ADR-0014: Chế độ cloud: lake trên Cloudflare R2, Kafka/Cassandra/Redis/MongoDB dạng dịch vụ
 
-- Trạng thái: chấp nhận (2026-12-21, A08-01, A08-02, A08-03). Contract không đổi. **Chưa chạy với tài khoản cloud thật.**
+- Trạng thái: chấp nhận (2026-12-21, A08-01, A08-02, A08-03). Contract không đổi. **Đã kiểm kết nối chỉ đọc bốn dịch vụ;
+  chưa chạy cả stack cloud, chưa kiểm MongoDB cloud.**
 - Phạm vi:
-  - `infra/compose/cloud-{lake,kafka,cassandra,redis}.yaml`, biến `CLOUD` và `make cloud-check` trong Makefile;
+  - `infra/compose/cloud-{lake,kafka,cassandra,redis,mongo}.yaml`, biến `CLOUD` và `make cloud-check` trong Makefile;
   - `bigdata/spark/common/{lake,kafka_conf,redis_conf,cassandra_conf}.py`, `batch/lake_probe.py`;
   - cầu nối MQTT (`KAFKA_COMPRESSION`, kiểm cấu hình SASL), core (`kafka_security.py`, Redis TLS);
   - `infra/kafka/check_topics.py`, `infra/cassandra/apply_schema.py`, `infra/spark/connectors.txt`.
@@ -12,6 +13,7 @@
 Chủ repo muốn chuyển các kho dữ liệu lên cloud, chọn Cloudflare cho phần HDFS và giao phần còn lại cho người làm quyết
 định. Bản local phải giữ nguyên làm mặc định để phát triển, demo không cần mạng và chạy lại số đo.
 Lựa chọn Cassandra hiện tại do chủ repo chốt là **Azure Cosmos DB for Apache Cassandra, Capacity mode Serverless**.
+MongoDB cho auth cũng dùng cloud; chủ repo chọn database mới, không migrate dữ liệu local.
 
 ## Quyết định
 
@@ -21,12 +23,14 @@ Lựa chọn Cassandra hiện tại do chủ repo chốt là **Azure Cosmos DB f
 | Kafka | Kafka 3.8 KRaft | Azure Event Hubs, gói Standard trở lên | `CLOUD=kafka` |
 | Cassandra | Cassandra 4.1 | Azure Cosmos DB for Apache Cassandra, Serverless | `CLOUD=cassandra` |
 | Redis | Redis 7.2 | Azure Managed Redis, chính sách `NoCluster` | `CLOUD=redis` |
-| Spark, API, web, auth, MongoDB, Mosquitto, simulator | container | vẫn là container, trên một máy ảo | |
+| MongoDB (auth) | MongoDB 7 | MongoDB cloud qua URI đầy đủ `MONGODB_URI` | `CLOUD=mongo` |
+| Spark, API, web, auth, Mosquitto, simulator | container | vẫn là container, trên một máy ảo | |
 
 1. **Chỉ đổi biến môi trường và overlay.** Code xử lý, schema, topic và API không đổi. `compose.yaml` đọc địa chỉ và đăng
    nhập từ `.env`; overlay chỉ tắt container local và thay bước init. `make up` không có `CLOUD` cho cấu hình như cũ
    (đã so `docker compose config` trước và sau: chỉ thêm biến mới để trống).
-2. **Chuyển từng phần được.** Bốn overlay độc lập, ghép tùy ý; `CLOUD=1` là cả bốn.
+2. **Chuyển từng phần được.** Năm overlay độc lập, ghép tùy ý; `CLOUD=1` là cả năm và cần `MONGODB_URI`. Dùng danh sách
+   `CLOUD=lake,kafka,cassandra,redis` nếu muốn giữ MongoDB local.
 3. **Ba service init giữ tên, đổi việc.** `hdfs_init` thử ghi/đọc/xóa trên lake, `kafka_init` kiểm đăng nhập và đủ topic,
    `cassandra_init` tạo bảng. Sai cấu hình thì pipeline không khởi động, như khi local chưa sẵn sàng.
 4. **Cấu hình thiếu hoặc mâu thuẫn là lỗi.** Có mật khẩu mà quên bật SASL/TLS thì dừng, không âm thầm nối bằng plaintext.
@@ -38,6 +42,9 @@ Lựa chọn Cassandra hiện tại do chủ repo chốt là **Azure Cosmos DB f
 7. **Capacity mode Cosmos phải khớp tài khoản.** `.env` đặt `COSMOS_CAPACITY_MODE=serverless`: init giữ cú pháp CREATE
    KEYSPACE chuẩn (Cosmos bỏ qua replication), không gửi throughput. Schema/TTL giữ nguyên. Mặc định biến này vẫn là
    `provisioned` để giữ cấu hình cũ; chỉ chế độ đó đọc `COSMOS_KEYSPACE_RUS` và cấp throughput dùng chung cho keyspace.
+8. **MongoDB cloud chỉ thay kết nối auth.** Overlay tắt container `mongodb` và bỏ dependency của auth lên MongoDB local;
+   không đổi volume, không restore/seed. `make cloud-check CLOUD=mongo` dùng Mongoose có sẵn trong image auth để đăng nhập
+   và PING, không import models, không tạo collection/index/user và không log URI chứa mật khẩu.
 
 ## Khác biệt của từng dịch vụ và cách xử lý
 
@@ -87,10 +94,16 @@ Suy ra cho 30 ngày, chỉ tính Q1 và B0 của ngày hiện tại (R2 miễn p
 - **Cosmos Serverless (offline):** schema plan không gửi throughput, bỏ qua RU/s còn sót, giữ nguyên bảng/TTL; mode sai
   bị từ chối. `test_cloud_conf` 23 PASS; `test_cloud_mode` 9 PASS kiểm cả việc truyền capacity mode vào init; env examples
   6 PASS, contracts 19 PASS. Chưa xác nhận CQL này trên tài khoản Cosmos thật.
-- Đủ 15 tổ hợp bật/tắt của bốn overlay (`docker compose config`), cùng các bộ test offline.
+- **MongoDB cloud (offline):** `test_cloud_mode` 10 PASS, gồm đủ 31 tổ hợp của năm overlay và giữ MongoDB local khi chưa
+  bật `CLOUD=mongo`; env examples 6 PASS, contracts 19 PASS. Script check MongoDB qua kiểm tra cú pháp Node và từ chối URI
+  trống/sai định dạng mà không lộ mật khẩu. Chưa thử URI cloud thật.
 
-**Chưa chạy:** R2, Event Hubs, Cosmos DB và Managed Redis thật; build image và cả stack bằng Docker ở chế độ cloud; hiệu
-năng và chi phí. Không coi A08 hay G5 đạt khi chưa có `make cloud-check CLOUD=1` và một lượt chạy trên tài khoản thật.
+Kiểm tra kết nối chỉ đọc với tài khoản thật: R2 liệt kê bucket/prefix, Event Hubs đăng nhập Kafka/metadata (sau khi sửa
+bootstrap từ 443 sang 9093), Cosmos DB đăng nhập/CQL SELECT, Redis PING và Lua nhiều khóa đều đạt. Event Hubs còn thiếu
+8 topic, Cosmos còn thiếu keyspace `iot`/5 bảng, prefix R2 đang trống; chưa thử ghi hoặc khởi tạo tài nguyên qua các check này.
+
+**Chưa chạy:** MongoDB cloud; build image và cả stack bằng Docker ở chế độ cloud; hiệu năng và chi phí. Không coi A08 hay
+G5 đạt khi chưa có `make cloud-check CLOUD=1` và một lượt chạy trên tài khoản thật.
 
 ## Hệ quả
 

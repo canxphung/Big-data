@@ -3,8 +3,9 @@
 Đưa từng kho dữ liệu lên dịch vụ cloud, phần còn lại vẫn chạy bằng Docker Compose trên một máy ảo. Quyết định và giới hạn:
 [ADR-0014](../adr/0014-cloud-services.md). Cài máy ảo, tên miền, HTTPS: [server-deployment.md](server-deployment.md).
 
-> **Trạng thái:** đã kiểm bằng Kafka SASL thật và S3 giả lập trên máy dev, **chưa chạy với tài khoản cloud thật**. Các lệnh
-> `az` dưới đây viết theo tài liệu, chưa chạy. Chuyển từng phần, bắt đầu từ `CLOUD=lake`.
+> **Trạng thái:** đã kiểm đăng nhập/đọc trên R2, Event Hubs, Cosmos DB Cassandra và Managed Redis thật; **chưa chạy cả stack
+> Docker ở chế độ cloud hoặc kiểm tra ghi end-to-end**. MongoDB cloud chưa thử khi `MONGODB_URI` còn trống. Các lệnh `az`
+> dưới đây viết theo tài liệu, chưa chạy. Chuyển từng phần được bằng `CLOUD=lake`, `CLOUD=mongo`, v.v.
 
 ## 0. Chuẩn bị
 
@@ -135,7 +136,29 @@ REDIS_SSL=true
 Redis còn giữ cấu hình và lịch tưới, không chỉ là cache: giữ `NoEviction` và bật persistence nếu dùng lâu dài. Không dùng
 chung với `AI=1`.
 
-## 5. Chạy và kiểm tra
+## 5. MongoDB cloud cho auth
+
+Chủ repo chọn **database mới**, tạo lại tài khoản demo; không migrate hoặc seed dữ liệu local. Tạo tài nguyên MongoDB cloud,
+database user có quyền đọc/ghi `auth_db`, cho phép IP đầu ra của VM trong Network Access hoặc cấu hình private networking.
+Chép URI ứng dụng từ **Connect → Drivers** vào `.env` gốc. Ví dụ MongoDB Atlas:
+
+```bash
+MONGODB_URI='mongodb+srv://<db-user>:<encoded-password>@<cluster>/auth_db?retryWrites=true&w=majority'
+```
+
+URI phải có tên database `/auth_db` trước dấu `?`; username/password có ký tự đặc biệt phải URL-encode. Giữ TLS theo URI
+nhà cung cấp (`mongodb+srv` bật TLS mặc định). `MONGO_USERNAME`, `MONGO_PASSWORD`, `MONGO_DB` chỉ cấu hình MongoDB local,
+không thay thông tin trong URI cloud; giữ các biến local do `make bootstrap` sinh để Compose nội suy được file nền.
+
+Chạy `make cloud-check CLOUD=mongo`: build image auth và thử đăng nhập/PING, không tạo collection/index/user. Sau khi đạt,
+`make up CLOUD=mongo` chạy auth với URI cloud và tắt container `mongodb`; volume local giữ nguyên. Nếu dùng cả pipeline
+cloud thì chạy các lệnh `CLOUD=1` bên dưới. `.env` của `services/auth` chỉ dùng khi chạy Node trực tiếp, không qua Docker.
+
+**`CLOUD=1` hiện gồm cả MongoDB cloud**, nên cần điền `MONGODB_URI`. Muốn dùng bốn dịch vụ cloud và giữ MongoDB local thì
+truyền `CLOUD=lake,kafka,cassandra,redis`. Tài khoản web/admin trên database mới cần tạo lại theo runbook server; giữ
+`JWT_SECRET` dùng chung giữa auth/gateway. Không dùng `seed` để thay cho tạo tài khoản.
+
+## 6. Chạy và kiểm tra
 
 ```bash
 make cloud-check CLOUD=1                        # thử từng dịch vụ, chưa khởi động gì khác
@@ -156,10 +179,13 @@ cần `CLOUD`.
 | `kafka_init` báo `Authentication failed` | Thiếu nháy đơn quanh connection string hoặc `$ConnectionString` |
 | `mqtt_bridge` báo lỗi message format | `KAFKA_COMPRESSION` khác `none` ở gói Standard |
 | `redis_check` báo `CROSSSLOT` | Redis không phải `NoCluster`; phải tạo lại |
+| Compose báo thiếu `MONGODB_URI` | `CLOUD=mongo`/`CLOUD=1` đã chọn nhưng chưa điền URI trong `.env` gốc |
+| MongoDB báo `MongoServerSelectionError` | Kiểm URI, Network Access/IP của VM, DNS và kết nối TLS |
 
-## 6. Quay lại local và dọn tài nguyên
+## 7. Quay lại local và dọn tài nguyên
 
 - Quay lại local: bỏ các biến cloud và `COMPOSE_PROJECT_NAME` khỏi `.env`, chạy `make up PIPELINE=1`. Volume local còn nguyên;
   dữ liệu đã ghi trên cloud không tự chép về.
 - Dừng tính tiền: `make down` **không** xóa dịch vụ cloud. Xóa cả resource group Azure (`az group delete -n greenhouse`, mất hết
   dữ liệu trong đó) và bucket R2 (phải xóa hết object trước), rồi thu hồi API token.
+- MongoDB cloud nằm ở dịch vụ quản lý riêng (ví dụ Atlas) cần được dừng/xóa ở dịch vụ đó nếu không dùng nữa.

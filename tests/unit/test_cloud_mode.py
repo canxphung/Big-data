@@ -18,8 +18,9 @@ sys.path.insert(0, str(ROOT / "services" / "core-operations"))
 from src.adapters.bigdata.kafka_security import client_security_options  # noqa: E402
 from src.infrastructure.database import connections, redis_client  # noqa: E402
 
-PARTS = ("lake", "kafka", "cassandra", "redis")
-LOCAL_ONLY = {"lake": {"namenode", "datanode"}, "kafka": {"kafka"}, "cassandra": {"cassandra"}, "redis": {"redis"}}
+PARTS = ("lake", "kafka", "cassandra", "redis", "mongo")
+LOCAL_ONLY = {"lake": {"namenode", "datanode"}, "kafka": {"kafka"}, "cassandra": {"cassandra"},
+              "redis": {"redis"}, "mongo": {"mongodb"}}
 BASE_ENV = {"MONGO_PASSWORD": "x", "JWT_SECRET": "x" * 40}
 CLOUD_ENV = {
     "lake": {"LAKE_URI": "s3a://bucket/iot", "LAKE_S3_ENDPOINT": "https://acc.r2.cloudflarestorage.com",
@@ -30,6 +31,7 @@ CLOUD_ENV = {
     "cassandra": {"CASSANDRA_HOST": "acc.cassandra.example", "CASSANDRA_PORT": "10350",
                   "CASSANDRA_USERNAME": "acc", "CASSANDRA_PASSWORD": "cassandra-secret"},
     "redis": {"REDIS_HOST": "r.example", "REDIS_PORT": "10000", "REDIS_PASSWORD": "redis-secret", "REDIS_SSL": "true"},
+    "mongo": {"MONGODB_URI": "mongodb+srv://app:p%40ss@cluster.example/auth_db?retryWrites=true&w=majority"},
 }
 
 
@@ -107,7 +109,8 @@ class OverlayTest(unittest.TestCase):
                                                "kafka_init"),
                    "LAKE_URI": ("spark_bronze", "spark_batch", "hdfs_init"),
                    "CASSANDRA_HOST": ("spark_streaming", "spark_batch", "data_processor", "cassandra_init"),
-                   "REDIS_HOST": ("spark_bronze", "spark_streaming", "data_processor")}
+                   "REDIS_HOST": ("spark_bronze", "spark_streaming", "data_processor"),
+                   "MONGODB_URI": ("user_auth_service",)}
         wanted = {k: v for part in PARTS for k, v in CLOUD_ENV[part].items()}
         for key, names in clients.items():
             group = key.split("_")[0] + "_"
@@ -128,6 +131,13 @@ class OverlayTest(unittest.TestCase):
             env = {**CLOUD_ENV["cassandra"], "COSMOS_CAPACITY_MODE": mode}
             services = self.config(("cassandra",), env)
             self.assertEqual(services["cassandra_init"]["environment"]["COSMOS_CAPACITY_MODE"], mode)
+
+    def test_mongo_uri_does_not_replace_local_database_without_cloud_flag(self):
+        services = self.config((), CLOUD_ENV["mongo"])
+        self.assertIn("mongodb", services)
+        self.assertEqual(services["user_auth_service"]["environment"]["MONGODB_URI"],
+                         "mongodb://root:x@mongodb:27017/auth_db?authSource=admin")
+        self.assertIn("mongodb", services["user_auth_service"]["depends_on"])
 
 
 if __name__ == "__main__":

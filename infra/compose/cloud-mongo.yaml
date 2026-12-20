@@ -1,0 +1,9 @@
+# MongoDB cloud: `make up CLOUD=mongo` (hoặc CLOUD=1). URI đầy đủ nằm trong .env gốc.
+# Auth dùng MongoDB cloud; volume mongodb_data local được giữ nguyên. Không chạy seed hoặc migrate dữ liệu.
+services:
+  mongodb:
+    profiles: !override [local-only]
+  user_auth_service:
+    environment:
+      MONGODB_URI: ${MONGODB_URI:?đặt MONGODB_URI trong .env (docs/runbooks/cloud-deployment.md)}
+    depends_on: !reset {}

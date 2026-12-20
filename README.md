@@ -97,7 +97,7 @@ Chạy `make bootstrap` (hoặc copy `*.env.example` → `.env` trong từng th�
 
 - **Phát triển local, biến môi trường, backup/restore & rollback:** [docs/runbooks/local-development.md](docs/runbooks/local-development.md)
 - **Triển khai lên server cloud (HTTPS/Caddy & Infisical):** [docs/runbooks/server-deployment.md](docs/runbooks/server-deployment.md)
-- **Dùng dịch vụ cloud cho lake, Kafka, Cassandra, Redis (Cloudflare R2, Azure):** [docs/runbooks/cloud-deployment.md](docs/runbooks/cloud-deployment.md)
+- **Dùng dịch vụ cloud cho lake, Kafka, Cassandra, Redis, MongoDB:** [docs/runbooks/cloud-deployment.md](docs/runbooks/cloud-deployment.md)
 - **Kịch bản demo & kiểm chứng checkout sạch:** [docs/reports/demo-script.md](docs/reports/demo-script.md)
 - **Chi tiết pipeline Big Data:** [bigdata/spark/README.md](bigdata/spark/README.md) · [bigdata/ingestion/README.md](bigdata/ingestion/README.md) · [bigdata/simulator/README.md](bigdata/simulator/README.md)
 - **Thiết kế tổng thể & Kế hoạch nâng cấp:** [docs/design/bigdata-design.md](docs/design/bigdata-design.md) · [docs/PROJECT_UPGRADE_PLAN.md](docs/PROJECT_UPGRADE_PLAN.md)

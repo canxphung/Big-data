@@ -12,7 +12,7 @@ DEV_SMALL ?= 0
 # CLOUD: phần nào dùng dịch vụ cloud thay container local (docs/runbooks/cloud-deployment.md). 0 = không, 1 = tất cả, hoặc
 # liệt kê, ví dụ CLOUD=lake hay CLOUD=lake,redis. Địa chỉ và thông tin đăng nhập nằm trong .env.
 CLOUD ?= 0
-CLOUD_PARTS = lake kafka cassandra redis
+CLOUD_PARTS = lake kafka cassandra redis mongo
 comma := ,
 CLOUD_ON := $(if $(filter 1,$(CLOUD)),$(CLOUD_PARTS),$(filter-out 0,$(subst $(comma), ,$(CLOUD))))
 ifneq ($(filter-out $(CLOUD_PARTS),$(CLOUD_ON)),)
@@ -48,7 +48,7 @@ help:
 	@echo "  make build           - Build selected images"
 	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0, PIPELINE=0, SERVER=0)"
 	@echo "                         SERVER=1: chỉ Caddy mở 80/443 với HTTPS cho DOMAIN (xem docs/runbooks/server-deployment.md)"
-	@echo "                         CLOUD=1 hoặc CLOUD=lake,kafka,cassandra,redis: dùng dịch vụ cloud (docs/runbooks/cloud-deployment.md)"
+	@echo "                         CLOUD=1 hoặc CLOUD=lake,kafka,cassandra,redis,mongo: dùng dịch vụ cloud (docs/runbooks/cloud-deployment.md)"
 	@echo "  make cloud-check CLOUD=... - Thử từng dịch vụ cloud trước khi make up (phần cassandra có tạo keyspace/bảng nếu chưa có)"
 	@echo "  make smoke           - Build/test an isolated stack, including Redis recovery"
 	@echo "  make logs            - Follow selected stack logs"
@@ -134,14 +134,16 @@ up:
 
 # Chạy đúng các bước kiểm tra mà `make up` chờ, không khởi động phần còn lại của stack.
 cloud-check:
-	@test -n "$(CLOUD_ON)" || { echo "cần CLOUD=1 hoặc CLOUD=lake,kafka,cassandra,redis"; exit 2; }
+	@test -n "$(CLOUD_ON)" || { echo "cần CLOUD=1 hoặc CLOUD=lake,kafka,cassandra,redis,mongo"; exit 2; }
 	$(if $(filter lake,$(CLOUD_ON)),$(COMPOSE) build spark_streaming)
 	$(if $(filter kafka,$(CLOUD_ON)),$(COMPOSE) build mqtt_bridge)
 	$(if $(filter cassandra redis,$(CLOUD_ON)),$(COMPOSE) build data_processor)
+	$(if $(filter mongo,$(CLOUD_ON)),$(COMPOSE) build user_auth_service)
 	$(if $(filter lake,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps hdfs_init)
 	$(if $(filter kafka,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps kafka_init)
 	$(if $(filter cassandra,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps cassandra_init)
 	$(if $(filter redis,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps data_processor python -m src.infrastructure.database.redis_check)
+	$(if $(filter mongo,$(CLOUD_ON)),$(COMPOSE) run --rm --no-deps user_auth_service node src/infrastructure/database/check-cloud.js)
 
 down:
 	docker compose -f compose.yaml --profile '*' down --remove-orphans
