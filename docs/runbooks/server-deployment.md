@@ -130,12 +130,55 @@ MQTT (Mosquitto) đang cho phép kết nối ẩn danh và không có TLS. An to
 
 ## Vận hành
 
-- Cập nhật: `git pull && make up MODE=bigdata PIPELINE=1 SERVER=1` (chỉ tạo lại container có image/cấu hình đổi).
+- Cập nhật: tự động sau mỗi lần push lên `master` ([bên dưới](#tự-cập-nhật-từ-github)); chạy lại tay bằng
+  `gh workflow run deploy.yml`. `make up` chỉ tạo lại container có image/cấu hình đổi.
 - Dừng: `make down` (dọn cả Caddy). Không dùng `docker compose down -v`.
 - Log Docker mỗi container giới hạn 3 file × 10 MB (`x-logging` trong `compose.yaml`); core còn file log riêng
   trong volume `data_processor_logs` (5 × 10 MB). Xem log: `make logs MODE=bigdata PIPELINE=1 SERVER=1`.
 - Theo dõi đĩa: `docker system df -v`.
 - Chứng chỉ nằm trong volume `caddy_data`; giữ lại để không bị Let's Encrypt giới hạn khi tạo lại container.
 - Backup MongoDB/Redis bằng tay: xem [local-development.md](local-development.md#dữ-liệu-và-rollback).
-- **Chưa có:** backup định kỳ (MongoDB, Redis, Cassandra, HDFS), giám sát/cảnh báo ngoài `/health`, triển khai tự
-  động (CD).
+- **Chưa có:** backup định kỳ (MongoDB, Redis, Cassandra, HDFS), giám sát/cảnh báo ngoài `/health`, tự quay lại
+  bản cũ khi deploy hỏng.
+
+## Tự cập nhật từ GitHub
+
+Không cần vào VM. Mỗi lần push lên `master` và CI đạt, workflow [deploy.yml](../../.github/workflows/deploy.yml) SSH vào
+VM và chỉ gửi `deploy <commit>`. Khóa của GitHub bị khóa vào một lệnh duy nhất là
+[deploy/vm-deploy.sh](../../deploy/vm-deploy.sh) (forced command). Script đó:
+
+1. kiểm commit nằm trên `master` của GitHub, rồi fast-forward tới đúng commit CI đã kiểm, không lùi về bản cũ hơn;
+2. tự lấy 6 file `.env` từ Infisical (environment `prod`) bằng [infisical_env.py](../../scripts/infisical_env.py) và
+   **ghi đè** bản trên VM. Sửa env trên Infisical, không sửa trên VM;
+3. chạy `make up` với tham số ghi sẵn trên VM, mặc định `CLOUD=1 PIPELINE=1 SERVER=1`.
+
+Chạy lại tay: tab **Actions → Deploy VM → Run workflow**, hoặc `gh workflow run deploy.yml`.
+
+Cài một lần, chạy **trên máy dev** ở gốc repo. Cần `gh` đã đăng nhập, SSH được vào VM bằng khóa của bạn, và machine
+identity Infisical role **Viewer** (mục [Lưu env trên Infisical](#lưu-env-trên-infisical), bước 1):
+
+```bash
+deploy/setup-github-deploy.sh azureuser@<IP-public-của-VM>                       # tham số make mặc định
+deploy/setup-github-deploy.sh azureuser@<IP> CLOUD=lake,kafka PIPELINE=1          # hoặc tự chọn
+```
+
+Script dùng quyền SSH của bạn để chạy [deploy/vm-bootstrap.sh](../../deploy/vm-bootstrap.sh) trên VM (cài Docker,
+Infisical CLI, git, make; clone repo vào `~/Big-data`), lưu machine identity vào `~/.config/greenhouse/infisical.env`
+trên VM (quyền 600), cài khóa deploy dạng `restrict,command="…/deploy/vm-deploy.sh <tham số>"`, kiểm `check` đạt và lệnh
+khác bị từ chối, rồi đặt 4 secret của repo: `VM_HOST`, `VM_USER`, `VM_SSH_KEY`, `VM_KNOWN_HOSTS`. Thông tin Infisical
+lấy từ `~/.config/greenhouse/infisical.env` trên máy dev nếu có, không thì hỏi. Đổi tham số make: chạy lại script.
+
+- **Lộ secret của GitHub** thì người có khóa chỉ deploy lại được code đã có trên `master`: không mở được shell, không gửi
+  được file, env hay tham số make. Thu hồi: xóa dòng `github-deploy` trong `~/.ssh/authorized_keys` trên VM, hoặc chạy
+  lại script (thay bằng khóa mới).
+- **Ai push được lên `master` vẫn điều khiển được VM** (code chạy trong Docker, Docker tương đương root). Khóa hạn chế
+  chỉ chặn trường hợp lộ secret, không thay cho việc giữ quyền push.
+- Client secret Infisical (role Viewer) nằm trên VM, không nằm trên GitHub. Nghi lộ thì thu hồi trên Infisical, tạo mới,
+  chạy lại script.
+- NSG của Azure phải cho cổng 22 từ runner GitHub. IP runner thay đổi liên tục nên thực tế là mở 22 cho mọi nơi; chỉ cho
+  đăng nhập SSH bằng khóa (mặc định khi tạo VM bằng khóa SSH).
+- Repo public nên **không** cài self-hosted runner lên VM: người ngoài có thể chạy code trên VM qua pull request.
+- Lượt deploy sau chờ lượt trước xong. VM có file tracked bị sửa tay hoặc nhánh lệch với GitHub thì dừng, không ghi đè.
+- `make up` lỗi (container chưa healthy sau 180 giây) thì workflow báo đỏ. Không tự quay lại bản cũ: xem log trên VM,
+  sửa rồi push lại. Lần đầu build image Spark/Hadoop trên VM mất khá lâu (workflow cho tối đa 90 phút).
+- Chưa đặt secret `VM_*` thì workflow bỏ qua, không báo lỗi.

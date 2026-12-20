@@ -1,0 +1,46 @@
+name: Deploy VM
+
+# CI đạt trên master thì bảo VM deploy đúng commit đó. Khóa SSH trong secret chỉ chạy được deploy/vm-deploy.sh trên VM
+# (forced command): VM tự kéo code từ GitHub, tự lấy .env từ Infisical, rồi `make up` với tham số ghi sẵn trên VM.
+# Workflow không gửi lệnh, file hay env nào khác. Cài đặt một lần từ máy dev: deploy/setup-github-deploy.sh
+# (docs/runbooks/server-deployment.md#tự-cập-nhật-từ-github). Chưa đặt secret VM_* thì bỏ qua.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-vm
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Deploy trên VM
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if [ -z "$VM_HOST" ] || [ -z "$VM_USER" ] || [ -z "$VM_SSH_KEY" ] || [ -z "$VM_KNOWN_HOSTS" ]; then
+            echo "::notice::Chưa đặt secret VM_HOST, VM_USER, VM_SSH_KEY, VM_KNOWN_HOSTS: bỏ qua deploy."
+            exit 0
+          fi
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Commit không hợp lệ: $DEPLOY_SHA"; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            -o ServerAliveInterval=30 -o ConnectTimeout=20 "$VM_USER@$VM_HOST" "deploy $DEPLOY_SHA"
