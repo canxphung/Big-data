@@ -758,6 +758,13 @@ paths:
                     type: string
                     format: date-time
                     nullable: true
+                  mode:
+                    type: string
+                    enum: [core, local]
+                    description: >-
+                      Cách zone được tưới khi không có lệnh giữ quyền. core: thiết bị không tự tưới, bơm chỉ chạy
+                      theo lệnh (tưới tự động, lịch tưới của core hoặc lệnh tay). local: thiết bị tự tưới theo độ ẩm
+                      đất và vẫn nhận lệnh tay; hết lệnh thì tự tưới tiếp. Theo cấu hình PUMP_CORE_ZONES của core.
                   control:
                     type: object
                     nullable: true
