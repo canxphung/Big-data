@@ -6,13 +6,16 @@ import os
 from typing import Dict, Any, Optional, List
 from src.core.data.data_manager import DataManager
 from fastapi import APIRouter, HTTPException, Query, Body, Path, Depends
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime, timezone
 
+from src.infrastructure import get_service_factory
 from src.infrastructure.config.system_config import SystemConfigManager
 from src.infrastructure.dependencies import handle_exceptions
 from src.infrastructure.exceptions import ValidationError, ConfigurationError
 from src.infrastructure.monitoring.performance_monitor import PerformanceMonitor
+from src.infrastructure.telegram_runtime import TelegramTestError
 # Khởi tạo logger
 logger = logging.getLogger(__name__)
 
@@ -26,6 +29,17 @@ class ConfigUpdate(BaseModel):
 
 class BulkConfigUpdate(BaseModel):
     updates: List[ConfigUpdate] = Field(..., description="Danh sách các cập nhật cấu hình")
+
+
+class TelegramTestRequest(BaseModel):
+    """Không nhận token, URL, chat_id hay nội dung tùy ý từ request."""
+    model_config = ConfigDict(extra="forbid")
+
+
+def _touches_telegram(path: Optional[str]) -> bool:
+    if path is None:
+        return True
+    return path == "notifications" or path.startswith("notifications.telegram")
 
 @router.get("/config", summary="Lấy cấu hình hệ thống")
 @handle_exceptions
@@ -70,6 +84,8 @@ async def update_system_config(update: ConfigUpdate):
                 message=f"Failed to update configuration at '{update.path}'",
                 details={"path": update.path, "value": update.value}
             )
+        if _touches_telegram(update.path):
+            get_service_factory().sync_telegram_runtime()
             
         return {
             "success": True,
@@ -77,7 +93,7 @@ async def update_system_config(update: ConfigUpdate):
             "path": update.path,
             "value": update.value
         }
-    except ConfigurationError as e:
+    except (ConfigurationError, ValidationError) as e:
         raise e
     except Exception as e:
         raise ConfigurationError(
@@ -104,13 +120,15 @@ async def bulk_update_system_config(updates: BulkConfigUpdate):
                 message="Failed to update some configuration values",
                 details={"updates": updates_dict}
             )
+        if any(_touches_telegram(path) for path in updates_dict):
+            get_service_factory().sync_telegram_runtime()
             
         return {
             "success": True,
             "message": f"Updated {len(updates.updates)} configuration values",
             "updated_paths": list(updates_dict.keys())
         }
-    except ConfigurationError as e:
+    except (ConfigurationError, ValidationError) as e:
         raise e
     except Exception as e:
         raise ConfigurationError(
@@ -136,6 +154,8 @@ async def reset_system_config(
     if not success:
         message = f"Failed to reset configuration at '{path}'" if path else "Failed to reset configuration"
         raise ConfigurationError(message=message)
+    if _touches_telegram(path):
+        get_service_factory().sync_telegram_runtime()
         
     message = f"Configuration reset at '{path}'" if path else "Configuration reset to defaults"
     return {
@@ -173,3 +193,31 @@ async def get_performance_metrics():
         metrics["data_collection"] = data_manager.get_collection_stats()
     
     return metrics
+
+
+@router.get("/notifications/telegram/status", summary="Trạng thái sẵn sàng của thông báo Telegram")
+def get_telegram_notification_status():
+    """Chỉ trả cờ sẵn sàng và danh sách enum; không trả token, chat_id, ánh xạ hay secret."""
+    return get_service_factory().get_telegram_runtime().status()
+
+
+@router.post("/notifications/telegram/test", summary="Gửi tin nhắn kiểm thử Telegram")
+def send_telegram_test_notification(body: Optional[TelegramTestRequest] = Body(None)):
+    """Gửi nội dung kiểm thử cố định tới chat Telegram đã cấu hình (kể cả khi tự động đang tắt).
+
+    Qua gateway, method POST yêu cầu quyền ghi (CORE_WRITE_ROLES: mặc định admin,manager).
+    """
+    _ = body
+    try:
+        return get_service_factory().get_telegram_runtime().send_test_message()
+    except TelegramTestError as exc:
+        headers = {"Retry-After": str(exc.retry_after_s)} if exc.retry_after_s is not None else None
+        content = {
+            "success": False,
+            "error_code": exc.code,
+            "message": exc.message,
+            "detail": exc.message,
+        }
+        if exc.retry_after_s is not None:
+            content["retry_after_s"] = exc.retry_after_s
+        return JSONResponse(status_code=exc.status_code, content=content, headers=headers)

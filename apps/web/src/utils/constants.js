@@ -60,6 +60,8 @@ export const API_ENDPOINTS = {
     SYSTEM_CONFIG_BULK: `/core-operations/system/config/bulk`,
     SYSTEM_CONFIG_RESET: `/core-operations/system/config/reset`,
     SYSTEM_INFO: `/core-operations/system/info`,
+    TELEGRAM_STATUS: `/core-operations/system/notifications/telegram/status`,
+    TELEGRAM_TEST: `/core-operations/system/notifications/telegram/test`,
     // Sensor routes
     SENSORS: {
       LIST_AVAILABLE: `/core-operations/sensors`,

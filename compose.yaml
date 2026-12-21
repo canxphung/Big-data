@@ -115,6 +115,12 @@ services:
       PUMP_CORE_ZONES: ${SIM_PRIMARY_ZONES:-gh01/z1}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET chưa đặt trong .env - chạy make bootstrap hoặc openssl rand -hex 32}
       CORE_WRITE_ROLES: ${CORE_WRITE_ROLES:-admin,manager}
+      USER_AUTH_SERVICE_URL: http://user_auth_service:3001
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TELEGRAM_USER_MAP: ${TELEGRAM_USER_MAP:-}
+      TELEGRAM_AUTH_SECRET: ${TELEGRAM_AUTH_SECRET:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       # Kafka: lệnh bơm (iot.actuator.commands) và phản hồi (iot.actuator.state/results), ADR-0002. Không có profile
       # pipeline thì Kafka vắng: API bơm trả 503, phần còn lại của core vẫn chạy.
       # Cassandra: lịch sử (/api/bigdata/readings) đọc iot.sensor_readings; vắng thì API đó trả 503.
@@ -147,6 +153,7 @@ services:
       JWT_REFRESH_EXPIRATION: 7d
       API_GATEWAY_ENABLED: "false"
       SERVICE_REGISTRY_ENABLED: "false"
+      TELEGRAM_AUTH_SECRET: ${TELEGRAM_AUTH_SECRET:-}
     depends_on:
       mongodb:
         condition: service_healthy
