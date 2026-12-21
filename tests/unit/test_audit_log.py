@@ -646,9 +646,15 @@ class AuditLogAcceptanceTest(unittest.TestCase):
             self.svc.send("gh03", "z1", "on", 120, actor="user", idempotency_key="idem-1", audit_source="web", audit_user_id="u01")
         gh03_items, _ = self.audit.query(start=ts_vn(9, 59, 0), end=ts_vn(10, 5, 0), gh="gh03", zone="z1")
         self.assertEqual(len(gh03_items), 2)
-        self.assertEqual(gh03_items[0]["reason"], "idempotency_conflict")
-        self.assertIsNone(gh03_items[0]["command_id"])
-        self.assertEqual(gh03_items[0]["blocking_command_id"], r1["command_id"])
+        # Hai dòng cùng mốc requested_at nên thứ tự giữa chúng không xác định (Redis xếp điểm trùng theo audit_id,
+        # mà dòng bị từ chối có audit_id ngẫu nhiên): tìm theo trạng thái, không theo vị trí.
+        by_status = {item["status"]: item for item in gh03_items}
+        self.assertEqual(set(by_status), {"pending", "rejected"})
+        self.assertEqual(by_status["pending"]["command_id"], r1["command_id"])
+        rejected = by_status["rejected"]
+        self.assertEqual(rejected["reason"], "idempotency_conflict")
+        self.assertIsNone(rejected["command_id"])
+        self.assertEqual(rejected["blocking_command_id"], r1["command_id"])
 
         # Sweep đánh dấu quá hạn -> failed/no_result.
         self.now = ts_vn(10, 5, 0)
