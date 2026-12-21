@@ -161,8 +161,14 @@ func TestGatewayStripsSpoofedIdentityAndProtectsAuditLog(t *testing.T) {
 		t.Fatalf("spoofed headers leaked on public route: id=%q role=%q secret=%q", gotUserID, gotUserRole, gotGatewaySecret)
 	}
 
-	// 2. Audit log & CSV export: không token -> 401; role user -> 403; manager -> 200 với header tin cậy.
-	for _, path := range []string{"/api/v1/core-operations/audit-log", "/api/v1/core-operations/audit-log/export"} {
+	// 2. Audit log, CSV export và phân tích hiệu quả tưới: không token -> 401; role user -> 403; manager -> 200 với header tin cậy.
+	for _, path := range []string{
+		"/api/v1/core-operations/audit-log",
+		"/api/v1/core-operations/audit-log/export",
+		"/api/v1/core-operations/irrigation-analytics/weekly",
+		"/api/v1/core-operations/irrigation-analytics/runs",
+		"/api/v1/core-operation/irrigation-analytics/weekly",
+	} {
 		anonReq := httptest.NewRequest(http.MethodGet, path, nil)
 		anonRes := httptest.NewRecorder()
 		router.ServeHTTP(anonRes, anonReq)

@@ -19,6 +19,7 @@ import {
   TrendingUp,
   User,
   Users,
+  Waves,
   X,
 } from "lucide-react";
 import { AdminGate, PermissionGate } from "../contexts/AuthContext";
@@ -55,6 +56,7 @@ const NAV_GROUPS = [
   {
     label: "Phân tích",
     items: [
+      { name: "Hiệu quả tưới", path: "/irrigation-analytics", icon: Waves, roles: ["admin", "manager"] },
       { name: "Báo cáo", path: "/reports", icon: FileText, permission: PERMISSIONS.VIEW_REPORTS },
       ...(AI_ENABLED
         ? [
@@ -82,6 +84,7 @@ const ROUTE_TITLES = {
   "/audit-log": "Nhật ký điều khiển",
   "/config-device": "Cấu hình thiết bị",
   "/reports": "Báo cáo dữ liệu",
+  "/irrigation-analytics": "Hiệu quả tưới",
   "/ai-chat": "Trợ lý AI nhà kính",
   "/ai-recommendations": "Khuyến nghị tưới AI",
   "/advanced-analytics": "Phân tích nâng cao",

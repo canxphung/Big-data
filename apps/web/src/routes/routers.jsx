@@ -17,6 +17,7 @@ const User = lazy(() => import("../pages/Authentication/User"));
 const Admin = lazy(() => import("../pages/Authentication/Admin"));
 const ConfigDevice = lazy(() => import("../pages/Configdevice/ConfigDevice"));
 const AuditLog = lazy(() => import("../pages/AuditLog/AuditLog"));
+const IrrigationAnalytics = lazy(() => import("../pages/IrrigationAnalytics/IrrigationAnalytics"));
 // Trang AI chỉ có khi build với VITE_AI_ENABLED=true (utils/constants.js); tắt thì /ai-* rơi vào NotFound.
 const AIRecommendations = AI_ENABLED ? lazy(() => import("../pages/AI/AIRecommendations")) : null;
 const AIChat = AI_ENABLED ? lazy(() => import("../pages/AI/AIChat")) : null;
@@ -101,6 +102,10 @@ export const router = createBrowserRouter([
               {
                 path: "/config-device",
                 element: <ConfigDevice />,
+              },
+              {
+                path: "/irrigation-analytics",
+                element: <IrrigationAnalytics />,
               },
               {
                 path: "/audit-log",

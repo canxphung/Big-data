@@ -16,6 +16,7 @@ def register_routes(app):
     from .simulator_routes import router as simulator_router
     from .bigdata_routes import router as bigdata_router
     from .audit_routes import router as audit_router
+    from .irrigation_analytics_routes import router as irrigation_analytics_router
     
     # Đăng ký routers với ứng dụng
     app.include_router(sensor_router, prefix="/api/sensors", tags=["sensors"])
@@ -23,4 +24,5 @@ def register_routes(app):
     app.include_router(system_router, prefix="/api/system", tags=["system"])
     app.include_router(bigdata_router, prefix="/api/bigdata", tags=["bigdata"])
     app.include_router(audit_router, prefix="/api/audit-log", tags=["audit"])
+    app.include_router(irrigation_analytics_router, prefix="/api/irrigation-analytics", tags=["irrigation-analytics"])
     app.include_router(simulator_router, prefix="/api/simulator", tags=["simulator"])
