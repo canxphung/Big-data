@@ -20,6 +20,7 @@ const permissionRoutes = require('./api/permission.routes');
 const roleRoutes = require('./api/role.routes');
 const userRoleRoutes = require('./api/user-role.routes');
 const monitoringRoutes = require('./api/monitoring.routes');
+const internalTelegramRoutes = require('./api/internal-telegram.routes');
 
 // Khởi tạo app
 const app = express();
@@ -44,6 +45,8 @@ app.use(httpLogger);
 
 // Middleware cơ bản
 app.use(helmet()); // Bảo mật HTTP headers
+// Route nội bộ cho bot Telegram: ngoài /api/v1 (gateway không proxy), không CORS/rate-limit trình duyệt.
+app.use('/internal/telegram', internalTelegramRoutes);
 app.use(cors(config.cors)); // Xử lý CORS
 app.use(express.json({ limit: '1mb' })); // Parse JSON requests
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
