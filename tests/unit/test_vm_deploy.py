@@ -173,7 +173,7 @@ class VmDeployTest(unittest.TestCase):
         self.assertEqual(self.head(), self.c["c2"])       # không phải đầu master lúc clone (c4)
         self.assertEqual(self.ran_on(out), ["v2"])
         self.assertIn("CLOUD=1", out)                     # tham số make từ forced command
-        self.assertIn("PULL --env prod --force", out)
+        self.assertIn("PULL --env prod --only root --force", out)  # chỉ .env gốc, file duy nhất Compose đọc
         self.assertEqual(self.recorded(), self.c["c2"])
         self.assertEqual(FakeGitHub.queries[-1]["head_sha"], self.c["c2"])
         self.assertEqual((FakeGitHub.queries[-1]["event"], FakeGitHub.queries[-1]["branch"]), ("push", "master"))

@@ -7,8 +7,8 @@
 # Tham số make nằm ở VM, GitHub không đổi được. Yêu cầu từ GitHub đến qua SSH_ORIGINAL_COMMAND, chỉ nhận:
 #   check            Docker dùng được và đăng nhập Infisical được; không ghi gì
 #   deploy <commit>  commit 40 ký tự hex phải nằm trên origin/master VÀ có lượt CI (ci.yml, push lên master) đạt; VM tự
-#                    hỏi GitHub, không tin người gửi. Code về ĐÚNG commit đó, kéo 6 file .env từ Infisical (environment
-#                    prod, ghi đè bản trên VM), rồi `make up <tham số>`. Chỉ khi make up đạt mới ghi nhận là đã deploy
+#                    hỏi GitHub, không tin người gửi. Code về ĐÚNG commit đó, kéo .env gốc từ Infisical (environment
+#                    prod, folder /, ghi đè bản trên VM), rồi `make up <tham số>`. Chỉ khi make up đạt mới ghi nhận là đã deploy
 #                    (git config greenhouse.deployed). Commit cũ hơn bản đã deploy thành công thì bỏ qua, không lùi bản;
 #                    lượt deploy hỏng không được ghi nhận, nên vẫn deploy được commit nằm giữa.
 # Không nhận lệnh, file hay stdin nào khác. VM có file tracked sửa tay hoặc commit không có trên GitHub thì dừng, không ghi đè.
@@ -86,7 +86,9 @@ deploy() {
   git checkout --quiet -B "$BRANCH" "$sha"
   [ "$(git rev-parse HEAD)" = "$sha" ] || fail "không đưa được code về ${sha:0:7}"
   echo "deploy: code $before -> ${sha:0:7}"
-  python3 scripts/infisical_env.py pull --env "$INFISICAL_ENVIRONMENT" --force
+  # Chỉ .env gốc: Docker Compose chỉ đọc file này (services/ai/.env là tùy chọn và AI tắt trên VM). Năm file .env của
+  # service chỉ dùng khi chạy npm/go trực tiếp, không cần trên VM; Infisical không có folder của chúng thì pull cũng lỗi.
+  python3 scripts/infisical_env.py pull --env "$INFISICAL_ENVIRONMENT" --only root --force
   deployed=${deployed:0:7}
   make up "$@" || fail "make up lỗi ở ${sha:0:7}; chưa ghi nhận là đã deploy (bản đã ghi nhận: ${deployed:-chưa có})"
   git config greenhouse.deployed "$sha"

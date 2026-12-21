@@ -149,8 +149,10 @@ VM và chỉ gửi `deploy <commit>`. Khóa của GitHub bị khóa vào một l
 
 1. kiểm commit nằm trên `master` của GitHub **và** đã có lượt CI (push lên `master`) đạt. VM tự hỏi API công khai của
    GitHub, không tin người gửi, nên VM phải ra được `api.github.com`. Rồi đưa code về **đúng** commit đó;
-2. tự lấy 6 file `.env` từ Infisical (environment `prod`) bằng [infisical_env.py](../../scripts/infisical_env.py) và
-   **ghi đè** bản trên VM. Sửa env trên Infisical, không sửa trên VM;
+2. tự lấy `.env` gốc từ Infisical (environment `prod`, folder `/`) bằng
+   [infisical_env.py](../../scripts/infisical_env.py) và **ghi đè** bản trên VM. Sửa env trên Infisical, không sửa trên VM.
+   Docker chỉ đọc file này, nên Infisical prod chỉ cần folder `/`: năm file `.env` của service dùng khi chạy npm/go
+   trực tiếp, không cần cho VM;
 3. chạy `make up` với tham số ghi sẵn trên VM, mặc định `CLOUD=1 PIPELINE=1 SERVER=1`. Chỉ khi `make up` đạt, commit mới
    được ghi nhận là đã deploy (`git config greenhouse.deployed` trên VM).
 
