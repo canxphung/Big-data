@@ -29,6 +29,7 @@ import {
   updateMyTelegramLink,
 } from "../utils/telegramLinkService";
 import { deliveryErrorLabel } from "../utils/telegramLinkHelpers";
+import TelegramLinkQr from "./TelegramLinkQr";
 
 const TelegramLinkCard = ({ onNotify }) => {
   const [links, setLinks] = useState([]);
@@ -238,7 +239,8 @@ const TelegramLinkCard = ({ onNotify }) => {
           <div>
             <p className="text-sm font-semibold text-ink">Thêm cuộc trò chuyện riêng hoặc nhóm mới</p>
             <p className="mt-0.5 text-xs text-ink-muted">
-              Tạo mã dùng một lần (hiệu lực 10 phút) rồi gửi lệnh <code className="font-mono">/link &lt;MÃ&gt;</code> cho bot trong DM hoặc nhóm Telegram.
+              Tạo mã dùng một lần (hiệu lực 10 phút), rồi quét mã QR bằng điện thoại hoặc gửi lệnh{" "}
+              <code className="font-mono">/link &lt;MÃ&gt;</code> cho bot trong DM hoặc nhóm Telegram.
             </p>
           </div>
           <Button variant="primary" size="sm" onClick={handleGenerateCode} disabled={generating} className="w-full sm:w-auto shrink-0">
@@ -248,7 +250,8 @@ const TelegramLinkCard = ({ onNotify }) => {
         </div>
 
         {pendingCode?.code && (
-          <div className="mt-4 space-y-3 rounded-lg border border-brand-200 bg-surface p-3.5">
+          <div className="mt-4 flex gap-4 rounded-lg border border-brand-200 bg-surface p-3.5">
+          <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-ink-muted">
@@ -278,9 +281,12 @@ const TelegramLinkCard = ({ onNotify }) => {
             </div>
             <ol className="list-decimal space-y-1 pl-5 text-xs text-ink-muted">
               <li>
-                Nếu liên kết <strong>tin nhắn riêng</strong>: mở bot{botUsername ? ` @${botUsername}` : ""} và gửi{" "}
-                <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono text-ink">{linkCommand}</code>
-                {deepLinkUrl ? " (hoặc bấm nút Mở bot Telegram ở trên)." : "."}
+                Nếu liên kết <strong>tin nhắn riêng</strong>:{" "}
+                {deepLinkUrl
+                  ? "quét mã QR bằng điện thoại (hoặc bấm Mở bot Telegram) rồi bấm Start. Cũng có thể mở bot"
+                  : "mở bot"}
+                {botUsername ? ` @${botUsername}` : ""} và gửi{" "}
+                <code className="rounded bg-surface-subtle px-1 py-0.5 font-mono text-ink">{linkCommand}</code>.
               </li>
               <li>
                 Nếu liên kết <strong>nhóm Telegram</strong>: thêm bot vào nhóm rồi gửi{" "}
@@ -290,6 +296,13 @@ const TelegramLinkCard = ({ onNotify }) => {
               </li>
               <li>Sau khi bot báo thành công, bấm <strong>Làm mới</strong> để thấy chat mới trong danh sách bên dưới.</li>
             </ol>
+            {!deepLinkUrl && (
+              <p className="text-xs text-ink-muted">
+                Chưa có mã QR và nút mở bot vì máy chủ chưa cấu hình đúng tên bot (<code className="font-mono">TELEGRAM_BOT_USERNAME</code>).
+              </p>
+            )}
+          </div>
+          {deepLinkUrl && <TelegramLinkQr url={deepLinkUrl} />}
           </div>
         )}
       </div>
