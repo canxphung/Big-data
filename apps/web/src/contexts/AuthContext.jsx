@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../utils/api";
+import { roleNames } from "../utils/roles";
 import { API_ENDPOINTS, STORAGE_KEYS, ERROR_MESSAGES } from "../utils/constants";
 import {
   AuthContext,
@@ -64,18 +65,13 @@ export const AuthProvider = ({ children }) => {
 
       if (completeUserData && (completeUserData.id || completeUserData._id)) {
         let permissions = completeUserData.customPermissions || completeUserData.permissions || [];
-        let roles = completeUserData.roles || [];
-
-        if ((!roles || roles.length === 0) && completeUserData.role) {
-          roles = [completeUserData.role];
-        }
-
         if (permissions.length === 0 && completeUserData.role) {
           permissions = DEFAULT_ROLE_PERMISSIONS[completeUserData.role] || [];
         }
 
         const permissionStrings = permissions.map((p) => (typeof p === "string" ? p : p.name));
-        const roleStrings = roles.map((r) => (typeof r === "string" ? r : r.name));
+        // `role` là nguồn chuẩn (JWT, gateway); `roles` có thể chỉ là ObjectId của vai trò RBAC (utils/roles.js).
+        const roleStrings = roleNames(completeUserData);
 
         setCurrentUser(completeUserData);
         setUserPermissions(permissionStrings);

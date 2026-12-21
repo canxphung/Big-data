@@ -8,6 +8,7 @@ import Modal from "../../components/Modal";
 import NotificationToast from "../../components/NotificationToast";
 import { PlusCircle, Trash2, UserX, UserCheck, Users, Info } from 'lucide-react';
 import Loading from "../../components/Loading"; // General loading component
+import { roleNames } from "../../utils/roles";
 
 
 // CreateUserModal (cân nhắc nâng cấp dropdown vai trò)
@@ -284,11 +285,8 @@ const Admin = () => {
                       <td className="px-5 py-3 font-medium text-gray-900 whitespace-nowrap">{user.email}</td>
                       <td className="px-5 py-3 text-gray-700 whitespace-nowrap">{user.firstName} {user.lastName}</td>
                       <td className="px-5 py-3 text-gray-700">
-                        {/* API User service /users returns 'roles' as an array of role objects [{id, name, permissions}]
-                            or could be array of strings. We need to display role names. */}
-                        {(user.roles && Array.isArray(user.roles)) ? 
-                            user.roles.map(role => typeof role === 'string' ? role : role.name).join(', ') 
-                            : (user.role || 'N/A')} {/* Fallback if structure is simpler user.role */}
+                        {/* `role` là nguồn chuẩn; `roles` có thể chỉ chứa ObjectId (utils/roles.js). */}
+                        {roleNames(user).join(', ') || 'N/A'}
                       </td>
                        <td className="px-5 py-3 text-center">
                         <span className={`px-2.5 py-1 text-xs rounded-full font-semibold ${

@@ -7,6 +7,7 @@ import NotificationToast from "../../components/NotificationToast";
 import Modal from "../../components/Modal";
 import api from "../../utils/api";
 import { API_ENDPOINTS } from "../../utils/constants"; // Import API_ENDPOINTS
+import { roleNames } from "../../utils/roles";
 import { Camera, Edit3, KeyRound, Activity, ShieldCheck, Users, LogIn, Mail, Phone, MapPin, CalendarDays, User as UserIcon } from 'lucide-react';
 
 const ChangePasswordModal = ({ isOpen, onClose, onChangePassword, isLoading }) => {
@@ -279,7 +280,7 @@ const User = () => {
     );
   }
   // Current user roles, ensure it's an array of strings or objects with name
-  const currentUserRoles = Array.isArray(currentUser.roles) ? currentUser.roles.map(r => typeof r === 'string' ? r : r.name) : [];
+  const currentUserRoles = roleNames(currentUser);
 
   return (
     <div>
