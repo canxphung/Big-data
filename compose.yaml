@@ -154,6 +154,7 @@ services:
       API_GATEWAY_ENABLED: "false"
       SERVICE_REGISTRY_ENABLED: "false"
       TELEGRAM_AUTH_SECRET: ${TELEGRAM_AUTH_SECRET:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
     depends_on:
       mongodb:
         condition: service_healthy
