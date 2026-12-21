@@ -20,6 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
+from .pump_audit import PumpAuditStore
 from .pump_commands import command_key, control_key, iso_utc, utc_now
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,8 @@ def _text(value: Any) -> Any:
 
 
 class ActuatorFeedback:
-    def __init__(self, redis, clock: Callable[[], datetime] = utc_now, no_result_grace_s: float = 10.0):
+    def __init__(self, redis, clock: Callable[[], datetime] = utc_now, no_result_grace_s: float = 10.0,
+                 audit_store: Optional[PumpAuditStore] = None):
         self.redis = redis
         self._clock = clock
         self.no_result_grace_s = no_result_grace_s
@@ -91,6 +93,7 @@ class ActuatorFeedback:
         self._apply_state = redis.register_script(APPLY_STATE)
         self._expire_pending = redis.register_script(EXPIRE_PENDING)
         self._release_if_owner = redis.register_script(RELEASE_IF_OWNER)
+        self.audit = audit_store if audit_store is not None else PumpAuditStore(redis)
 
     def handle(self, value: Optional[bytes]) -> str:
         """Xử lý một Kafka record (raw_envelope.v1). Trả nhãn kết quả để log/test."""
@@ -110,18 +113,33 @@ class ActuatorFeedback:
         if not isinstance(payload, dict):
             return "invalid_payload"
         greenhouse_id, zone_id, kind = match.groups()
-        return self._result(payload) if kind == "result" else self._state(greenhouse_id, zone_id, payload)
+        if kind == "result":
+            return self._result(payload, greenhouse_id=greenhouse_id, zone_id=zone_id)
+        return self._state(greenhouse_id, zone_id, payload, mqtt_retain=envelope.get("mqtt_retain"))
 
-    def _result(self, payload: dict) -> str:
+    def _result(self, payload: dict, greenhouse_id: str = "", zone_id: str = "") -> str:
         command_id, result, reason = payload.get("command_id"), payload.get("result"), payload.get("reason")
         if not isinstance(command_id, str) or not command_id or result not in RESULTS:
             return "invalid_result"
         if reason is not None and not isinstance(reason, str):
             return "invalid_result"
+        now = self._clock()
         outcome = int(self._apply_result(keys=[command_key(command_id)],
-                                         args=[result, reason or "", iso_utc(self._clock())]))
+                                         args=[result, reason or "", iso_utc(now)]))
         if outcome == 1 and result != "applied":
             self._release(command_id)
+        if self.audit is not None and outcome in (1, -1):
+            # Ghi cả khi cmd:{id} chưa kịp xuất hiện (phản hồi đến trước send()).
+            self.audit.record_result(
+                command_id,
+                result,
+                reason or "",
+                now,
+                result_event_time=_parse_time(payload.get("event_time")),
+                greenhouse_id=greenhouse_id,
+                zone_id=zone_id,
+                only_if_pending=False,
+            )
         return {1: f"result_{result}", 0: "result_already_final", -1: "result_unknown_command"}[outcome]
 
     def _release(self, command_id: str) -> None:
@@ -129,7 +147,8 @@ class ActuatorFeedback:
         if greenhouse_id and zone_id:
             self._release_if_owner(keys=[control_key(greenhouse_id, zone_id)], args=[command_id])
 
-    def _state(self, greenhouse_id: str, zone_id: str, payload: dict) -> str:
+    def _state(self, greenhouse_id: str, zone_id: str, payload: dict,
+               mqtt_retain: Optional[bool] = None) -> str:
         state, seq, boot_id = payload.get("state"), payload.get("seq"), payload.get("boot_id")
         event_time = _parse_time(payload.get("event_time"))
         command_id = payload.get("command_id")
@@ -140,6 +159,19 @@ class ActuatorFeedback:
         args = [stamp, str(seq), "state", state, "command_id", command_id or "", "event_time", stamp,
                 "boot_id", boot_id, "seq", str(seq)]
         written = int(self._apply_state(keys=[pump_state_key(greenhouse_id, zone_id)], args=args))
+        if self.audit is not None:
+            # Audit tự theo dõi boot_id nên vẫn ghi nhận đúng khi thiết bị reboot (seq reset về 0).
+            self.audit.record_pump_state(
+                greenhouse_id,
+                zone_id,
+                state,
+                event_time,
+                boot_id,
+                seq,
+                command_id,
+                self._clock(),
+                mqtt_retain=mqtt_retain,
+            )
         return "state_updated" if written else "state_stale"
 
     def sweep(self) -> int:
@@ -152,8 +184,11 @@ class ActuatorFeedback:
             expires = _parse_time(expires_at)
             if status == "pending" and expires is not None and expires < deadline:
                 if int(self._expire_pending(keys=[_text(key)], args=[iso_utc(now)])):
+                    cmd_id = _text(key)[len("cmd:"):]
                     marked += 1
-                    self._release(_text(key)[len("cmd:"):])
+                    self._release(cmd_id)
+                    if self.audit is not None:
+                        self.audit.record_result(cmd_id, "failed", "no_result", now, only_if_pending=True)
         if marked:
             logger.warning("%d lệnh bơm quá hạn không có kết quả: failed/no_result", marked)
         return marked

@@ -104,6 +104,23 @@ var publicReadPrefixes = []string{
 // coreServicePrefixes: các thao tác ghi tới đây cần role được phép (xem RequireRoleForWrites).
 var coreServicePrefixes = []string{"/api/v1/core-operations", "/api/v1/core-operation"}
 
+// auditReadPrefixes: GET/HEAD nhật ký điều khiển và xuất CSV cũng yêu cầu role trong CORE_WRITE_ROLES.
+var auditReadPrefixes = []string{"/api/v1/core-operations/audit-log", "/api/v1/core-operation/audit-log"}
+
+// Header danh tính nội bộ chỉ do gateway gắn từ JWT context; mọi giá trị client gửi đều bị xóa.
+const (
+	HeaderAuthUserID       = "X-Auth-User-ID"
+	HeaderAuthUserRole     = "X-Auth-User-Role"
+	HeaderGatewayAuthToken = "X-Gateway-Auth-Secret"
+)
+
+// StripIdentityHeaders loại bỏ header danh tính/kênh nội bộ do client tự khai.
+func StripIdentityHeaders(h http.Header) {
+	h.Del(HeaderAuthUserID)
+	h.Del(HeaderAuthUserRole)
+	h.Del(HeaderGatewayAuthToken)
+}
+
 func trimSlash(p string) string {
 	if len(p) > 1 {
 		return strings.TrimRight(p, "/")
@@ -142,6 +159,9 @@ func isPublicRequest(method, path string) bool {
 // Nó cho phép các request công khai (path + method) đi qua mà không cần xác thực.
 func (m *AuthMiddleware) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Không bao giờ tin header danh tính nội bộ từ client gửi lên.
+		StripIdentityHeaders(r.Header)
+
 		// Always allow OPTIONS requests (CORS preflight) to pass through
 		if r.Method == http.MethodOptions {
 			next.ServeHTTP(w, r)
@@ -189,8 +209,8 @@ func (m *AuthMiddleware) Authenticate(next http.Handler) http.Handler {
 }
 
 // RequireRoleForWrites chặn thao tác ghi (mọi method khác GET/HEAD/OPTIONS) tới core-operations
-// nếu người dùng không có role trong allowedRoles. Core không tự kiểm tra quyền, nên
-// đây là chốt chặn duy nhất cho bơm, lịch tưới và cấu hình. Phải gắn SAU Authenticate.
+// và thao tác đọc/xuất nhật ký điều khiển (/audit-log) nếu người dùng không có role trong allowedRoles.
+// Phải gắn SAU Authenticate.
 func RequireRoleForWrites(allowedRoles []string, logger *zap.Logger) func(http.Handler) http.Handler {
 	allowed := make(map[string]bool, len(allowedRoles))
 	for _, role := range allowedRoles {
@@ -200,8 +220,10 @@ func RequireRoleForWrites(allowedRoles []string, logger *zap.Logger) func(http.H
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isReadMethod(r.Method) || r.Method == http.MethodOptions ||
-				!matchesPath(r.URL.Path, nil, coreServicePrefixes) {
+			isAuditRead := isReadMethod(r.Method) && matchesPath(r.URL.Path, nil, auditReadPrefixes)
+			isCoreWrite := !isReadMethod(r.Method) && r.Method != http.MethodOptions &&
+				matchesPath(r.URL.Path, nil, coreServicePrefixes)
+			if !isAuditRead && !isCoreWrite {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -211,7 +233,7 @@ func RequireRoleForWrites(allowedRoles []string, logger *zap.Logger) func(http.H
 				return
 			}
 			if !allowed[user.Role] {
-				logger.Warn("Write to core denied for role",
+				logger.Warn("Access to core denied for role",
 					zap.String("user_id", user.ID),
 					zap.String("role", user.Role),
 					zap.String("method", r.Method),

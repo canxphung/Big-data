@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/canxphung/DA_CNPM_242/api_gateway/internal/auth"
 	"go.uber.org/zap"
 )
 
@@ -158,6 +160,17 @@ func NewServiceProxy(targetURL string, serviceID string, logger *zap.Logger) (*S
 		}
 		req.Header.Set("X-Gateway-Service", serviceID)
 		req.Header.Set("X-Original-Path", originalPath)
+
+		// Luôn xóa header danh tính do client gửi trước khi gắn danh tính đã xác thực từ JWT context.
+		auth.StripIdentityHeaders(req.Header)
+		if user := auth.GetUserFromContext(req.Context()); user != nil {
+			req.Header.Set(auth.HeaderAuthUserID, user.ID)
+			req.Header.Set(auth.HeaderAuthUserRole, user.Role)
+			if secret := strings.TrimSpace(os.Getenv("CORE_GATEWAY_SECRET")); secret != "" &&
+				(serviceID == "core-operations" || serviceID == "core-operation") {
+				req.Header.Set(auth.HeaderGatewayAuthToken, secret)
+			}
+		}
 	}
 
 	// Custom error handler with better error handling

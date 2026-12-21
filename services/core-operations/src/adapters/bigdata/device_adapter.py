@@ -85,11 +85,17 @@ class BigDataDeviceAdapter:
         from src.infrastructure import get_service_factory
         return get_service_factory().create_pump_command_service()
 
-    def _send(self, action: str, duration_s: Optional[int] = None, actor: str = "user") -> bool:
+    def _send(self, action: str, duration_s: Optional[int] = None, actor: str = "user",
+              audit_source: Optional[str] = None, audit_user_id: Optional[str] = None) -> bool:
         if action == "on" and duration_s is None:
             duration_s = self.default_duration_s
+        kwargs: Dict[str, Any] = {}
+        if audit_source is not None:
+            kwargs["audit_source"] = audit_source
+        if audit_user_id is not None:
+            kwargs["audit_user_id"] = audit_user_id
         try:
-            result = self._command_service().send(self.greenhouse_id, self.zone_id, action, duration_s, actor)
+            result = self._command_service().send(self.greenhouse_id, self.zone_id, action, duration_s, actor, **kwargs)
         except Exception as exc:  # noqa: BLE001 - Kafka/Redis lỗi, lệnh sai, zone đang do actor ưu tiên cao hơn giữ
             self.last_error = f"Lệnh bơm {action} không được gửi: {exc}"
             logger.warning("Không gửi được lệnh bơm %s cho %s/%s (actor %s): %s", action, self.greenhouse_id,
@@ -104,13 +110,30 @@ class BigDataDeviceAdapter:
         if action is None:
             logger.warning("Giá trị lệnh bơm không hợp lệ: %r", value)
             return False
-        return self._send(action, kwargs.get("duration_s"), kwargs.get("actor", "user"))
+        return self._send(
+            action,
+            kwargs.get("duration_s"),
+            kwargs.get("actor", "user"),
+            audit_source=kwargs.get("audit_source"),
+            audit_user_id=kwargs.get("audit_user_id"),
+        )
 
     def turn_actuator_on(self, feed_key: str = "water_pump", *args, **kwargs) -> bool:
-        return self._send("on", kwargs.get("duration_s"), kwargs.get("actor", "user"))
+        return self._send(
+            "on",
+            kwargs.get("duration_s"),
+            kwargs.get("actor", "user"),
+            audit_source=kwargs.get("audit_source"),
+            audit_user_id=kwargs.get("audit_user_id"),
+        )
 
     def turn_actuator_off(self, feed_key: str = "water_pump", *args, **kwargs) -> bool:
-        return self._send("off", actor=kwargs.get("actor", "user"))
+        return self._send(
+            "off",
+            actor=kwargs.get("actor", "user"),
+            audit_source=kwargs.get("audit_source"),
+            audit_user_id=kwargs.get("audit_user_id"),
+        )
 
     def get_actuator_state(self, feed_key: str = "water_pump", *args, **kwargs) -> Optional[bool]:
         try:

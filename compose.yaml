@@ -113,6 +113,8 @@ services:
       # Zone có thiết bị không tự tưới (mode "core" ở GET …/pump). Cùng nguồn với simulator để nhãn trên web khớp
       # hành vi thiết bị.
       PUMP_CORE_ZONES: ${SIM_PRIMARY_ZONES:-gh01/z1}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET chưa đặt trong .env - chạy make bootstrap hoặc openssl rand -hex 32}
+      CORE_WRITE_ROLES: ${CORE_WRITE_ROLES:-admin,manager}
       # Kafka: lệnh bơm (iot.actuator.commands) và phản hồi (iot.actuator.state/results), ADR-0002. Không có profile
       # pipeline thì Kafka vắng: API bơm trả 503, phần còn lại của core vẫn chạy.
       # Cassandra: lịch sử (/api/bigdata/readings) đọc iot.sensor_readings; vắng thì API đó trả 503.
