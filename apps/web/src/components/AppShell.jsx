@@ -6,6 +6,7 @@ import {
   CalendarClock,
   ChevronDown,
   FileText,
+  History,
   Info,
   LayoutDashboard,
   LayoutGrid,
@@ -47,6 +48,7 @@ const NAV_GROUPS = [
     label: "Vận hành",
     items: [
       { name: "Lịch tưới", path: "/schedule", icon: CalendarClock, permission: PERMISSIONS.MANAGE_SCHEDULES },
+      { name: "Nhật ký điều khiển", path: "/audit-log", icon: History, roles: ["admin", "manager"] },
       { name: "Cấu hình", path: "/config-device", icon: Settings, permission: PERMISSIONS.VIEW_SETTINGS },
     ],
   },
@@ -77,6 +79,7 @@ const ROUTE_TITLES = {
   "/bigdata": "Giám sát 12 zone",
   "/alerts": "Cảnh báo hệ thống",
   "/schedule": "Lịch tưới tự động",
+  "/audit-log": "Nhật ký điều khiển",
   "/config-device": "Cấu hình thiết bị",
   "/reports": "Báo cáo dữ liệu",
   "/ai-chat": "Trợ lý AI nhà kính",
@@ -121,7 +124,7 @@ async function fetchShellAlerts(signal) {
 }
 
 const AppShell = () => {
-  const { currentUser, logout, loading: authLoading } = useAuth();
+  const { currentUser, logout, loading: authLoading, hasRole } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -255,6 +258,9 @@ const AppShell = () => {
                     {renderNavLink(item, onItemClick)}
                   </AdminGate>
                 );
+              }
+              if (Array.isArray(item.roles)) {
+                return item.roles.some((r) => hasRole(r)) ? renderNavLink(item, onItemClick) : null;
               }
               if (item.permission) {
                 return (

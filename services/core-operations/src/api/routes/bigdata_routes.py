@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Body, Header, HTTPException, Query
+from fastapi import APIRouter, Body, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from redis import RedisError
@@ -27,6 +27,7 @@ from src.adapters.bigdata.pipeline_metrics_reader import read_pipeline_metrics
 from src.adapters.bigdata.pump_commands import (DEFAULT_CORE_ZONES, GREENHOUSE_ID_RE, MAX_DURATION_S, ZONE_ID_RE,
                                                 PumpCommandConflict, PumpCommandError, control_mode, parse_zones)
 from src.adapters.bigdata.redis_latest_repository import latest_key
+from src.api.audit_auth import extract_verified_identity
 from src.core.ports import DependencyUnavailable
 from src.infrastructure import get_service_factory
 
@@ -233,14 +234,18 @@ class PumpRequest(BaseModel):
 
 
 @router.post("/zones/{gh}/{zone}/pump/{action}", status_code=202)
-def control_pump(gh: str, zone: str, action: str, body: Optional[PumpRequest] = Body(None),
+def control_pump(gh: str, zone: str, action: str, request: Request, body: Optional[PumpRequest] = Body(None),
                  idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     if action not in ("on", "off"):
         raise HTTPException(status_code=400, detail="action phải là on hoặc off")
     duration_s = (body.duration_s if body else DEFAULT_DURATION_S) if action == "on" else None
+    identity = extract_verified_identity(request.headers)
+    audit_kwargs = {"audit_source": "web", "audit_user_id": identity.user_id} if identity is not None else {}
     try:
         service = get_service_factory().create_pump_command_service()
-        result = service.send(gh, zone, action, duration_s, actor="user", idempotency_key=idempotency_key)
+        result = service.send(
+            gh, zone, action, duration_s, actor="user", idempotency_key=idempotency_key, **audit_kwargs,
+        )
     except PumpCommandError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except PumpCommandConflict as exc:

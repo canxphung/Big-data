@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Optional
 
+from src.adapters.bigdata.pump_audit import PumpAuditStore
 from src.core.ports import DependencyUnavailable
 
 logger = logging.getLogger(__name__)
@@ -140,7 +141,8 @@ def producer_config(bootstrap: str, delivery_timeout_s: float) -> Dict[str, Any]
 class PumpCommandService:
     def __init__(self, redis, producer, topic: str = "iot.actuator.commands", expires_s: int = 60,
                  delivery_timeout_s: float = 5.0, manual_hold_s: int = 900,
-                 clock: Callable[[], datetime] = utc_now, new_id: Callable[[], str] = lambda: str(uuid.uuid4())):
+                 clock: Callable[[], datetime] = utc_now, new_id: Callable[[], str] = lambda: str(uuid.uuid4()),
+                 audit_store: Optional[PumpAuditStore] = None):
         self.redis = redis
         self.producer = producer
         self.topic = topic
@@ -151,10 +153,25 @@ class PumpCommandService:
         self._new_id = new_id
         self._acquire = redis.register_script(ACQUIRE) if producer is not None else None
         self._restore = redis.register_script(RESTORE) if producer is not None else None
+        self.audit = audit_store if audit_store is not None else (
+            PumpAuditStore(redis) if producer is not None else None
+        )
+
+    @staticmethod
+    def _default_audit_source(actor: str, audit_source: Optional[str]) -> str:
+        if audit_source is not None:
+            return audit_source
+        if actor == "schedule":
+            return "schedule"
+        if actor == "auto":
+            return "auto"
+        return "unknown"
 
     def send(self, greenhouse_id: str, zone_id: str, action: str, duration_s: Optional[int] = None,
              actor: str = "user", correlation_id: Optional[str] = None,
-             idempotency_key: Optional[str] = None) -> Dict[str, Any]:
+             idempotency_key: Optional[str] = None,
+             audit_source: Optional[str] = None,
+             audit_user_id: Optional[str] = None) -> Dict[str, Any]:
         if not (isinstance(greenhouse_id, str) and GREENHOUSE_ID_RE.match(greenhouse_id)):
             raise PumpCommandError("greenhouse_id phải có dạng ghNN")
         if not (isinstance(zone_id, str) and ZONE_ID_RE.match(zone_id)):
@@ -168,13 +185,16 @@ class PumpCommandService:
                 raise PumpCommandError(f"duration_s phải là số nguyên trong [1, {MAX_DURATION_S}]")
         else:
             duration_s = None
+        eff_source = self._default_audit_source(actor, audit_source)
+        eff_user_id = audit_user_id if eff_source in ("web", "telegram") else None
         if idempotency_key is not None:
             if not isinstance(idempotency_key, str) or not IDEMPOTENCY_KEY_RE.match(idempotency_key):
                 raise PumpCommandError("Idempotency-Key phải là 1–128 ký tự ASCII in được, không khoảng trắng")
             command_id = str(uuid.uuid5(IDEMPOTENCY_NAMESPACE, f"{greenhouse_id}/{zone_id}/{idempotency_key}"))
             existing = self.get(command_id)
             if existing is not None:
-                return self._replay(existing, action, duration_s)
+                return self._replay_audited(existing, greenhouse_id, zone_id, action, duration_s, actor,
+                                            eff_source, eff_user_id)
         else:
             command_id = self._new_id()
 
@@ -216,19 +236,88 @@ class PumpCommandService:
         keys = [control_key(greenhouse_id, zone_id), command_key(command_id)]
         reply = [_text(v) for v in self._acquire(keys=keys, args=args)]
         if reply[0] == "exists":  # cùng Idempotency-Key gửi đồng thời
-            return self._replay(self.get(command_id), action, duration_s)
+            return self._replay_audited(self.get(command_id), greenhouse_id, zone_id, action, duration_s, actor,
+                                        eff_source, eff_user_id)
         if reply[0] == "held":
-            raise PumpCommandConflict(f"Zone {greenhouse_id}/{zone_id} đang do '{reply[1]}' điều khiển tới {reply[2]}; "
-                                      f"'{actor}' có ưu tiên thấp hơn", holder=reply[1], until=reply[2],
-                                      command_id=reply[3] or None)
+            message = (f"Zone {greenhouse_id}/{zone_id} đang do '{reply[1]}' điều khiển tới {reply[2]}; "
+                       f"'{actor}' có ưu tiên thấp hơn")
+            if self.audit is not None:
+                # Yêu cầu bị từ chối KHÔNG được gán vào command_id của lệnh đang giữ quyền.
+                self.audit.record_command(
+                    audit_id=uuid.uuid4().hex,
+                    command_id=None,
+                    greenhouse_id=greenhouse_id,
+                    zone_id=zone_id,
+                    source=eff_source,
+                    user_id=eff_user_id,
+                    actor=actor,
+                    action=action,
+                    requested_duration_s=duration_s,
+                    requested_at=now,
+                    status="rejected",
+                    reason="control_held",
+                    reason_detail=message,
+                    blocking_command_id=reply[3] or None,
+                )
+            raise PumpCommandConflict(message, holder=reply[1], until=reply[2], command_id=reply[3] or None)
+        # Ghi nhật ký pending trước khi produce: phản hồi thiết bị có thể về trước khi send() trả về.
+        if self.audit is not None:
+            self.audit.record_command(
+                audit_id=command_id,
+                command_id=command_id,
+                greenhouse_id=greenhouse_id,
+                zone_id=zone_id,
+                source=eff_source,
+                user_id=eff_user_id,
+                actor=actor,
+                action=action,
+                requested_duration_s=duration_s,
+                requested_at=now,
+                status="pending",
+            )
         error = self._produce(f"{greenhouse_id}-{zone_id}", command)
         if error is not None:
             self._restore(keys=keys, args=[command_id] + reply[1:])  # không để lại lệnh pending hay quyền giả
+            if self.audit is not None:
+                self.audit.mark_command_failed(
+                    command_id,
+                    "kafka_error",
+                    f"Kafka không nhận lệnh bơm: {error}",
+                    self._clock(),
+                    greenhouse_id=greenhouse_id,
+                    zone_id=zone_id,
+                )
             raise DependencyUnavailable(f"Kafka không nhận lệnh bơm: {error}")
         logger.info("Lệnh %s %s %s/%s (%s s) đã vào %s", command_id, action, greenhouse_id, zone_id,
                     duration_s, self.topic)
         return {"command_id": command_id, "status": "pending", "issued_at": command["issued_at"],
                 "expires_at": command["expires_at"]}
+
+    def _replay_audited(self, existing: Dict[str, Any], greenhouse_id: str, zone_id: str, action: str,
+                        duration_s: Optional[int], actor: str, audit_source: str,
+                        audit_user_id: Optional[str]) -> Dict[str, Any]:
+        if existing["action"] != action or existing["duration_s"] != duration_s:
+            msg = "Idempotency-Key đã dùng cho một lệnh khác ở zone này"
+            if self.audit is not None:
+                self.audit.record_command(
+                    audit_id=uuid.uuid4().hex,
+                    command_id=None,
+                    greenhouse_id=greenhouse_id,
+                    zone_id=zone_id,
+                    source=audit_source,
+                    user_id=audit_user_id,
+                    actor=actor,
+                    action=action,
+                    requested_duration_s=duration_s,
+                    requested_at=self._clock(),
+                    status="rejected",
+                    reason="idempotency_conflict",
+                    reason_detail=msg,
+                    blocking_command_id=existing["command_id"],
+                )
+            raise PumpCommandConflict(msg, command_id=existing["command_id"])
+        return {"command_id": existing["command_id"], "status": existing["status"], "issued_at": existing["issued_at"],
+                "expires_at": existing["expires_at"], "replayed": True}
 
     @staticmethod
     def _replay(existing: Dict[str, Any], action: str, duration_s: Optional[int]) -> Dict[str, Any]:
