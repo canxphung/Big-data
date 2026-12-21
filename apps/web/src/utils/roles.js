@@ -20,3 +20,17 @@ export function roleNames(user) {
   }
   return names;
 }
+
+// Quyền mặc định của từng vai trò khi tài khoản không có quyền riêng, ghi bằng TÊN KHÓA của PERMISSIONS
+// (utils/constants.js; contexts/authContextStore.js đổi ra giá trị). Mọi vai trò trong enum User.role của auth phải có
+// mặt: thiếu thì mọi mục menu và trang bọc PermissionGate bị ẩn với vai trò đó (manager từng bị như vậy). Khớp backend
+// (services/auth seed-permissions): manager có mọi quyền trừ xóa và quản trị người dùng/vai trò/quyền; gateway cũng cho
+// manager ghi vào core (CORE_WRITE_ROLES), nên manager điều khiển được thiết bị.
+const USER_PERMISSION_KEYS = ["VIEW_DASHBOARD", "VIEW_REPORTS", "MANAGE_SCHEDULES", "VIEW_SETTINGS", "EDIT_PROFILE"];
+
+export const ROLE_PERMISSION_KEYS = {
+  admin: ["ADMIN_ACCESS", "MANAGE_USERS", "MANAGE_DEVICES", ...USER_PERMISSION_KEYS, "MANAGE_ROLES", "MANAGE_PERMISSIONS"],
+  manager: [...USER_PERMISSION_KEYS, "MANAGE_DEVICES"],
+  user: USER_PERMISSION_KEYS,
+  customer: ["VIEW_DASHBOARD", "VIEW_REPORTS", "EDIT_PROFILE"],
+};

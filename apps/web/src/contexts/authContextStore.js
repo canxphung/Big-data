@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { PERMISSIONS as APP_PERMISSIONS } from "../utils/constants";
+import { ROLE_PERMISSION_KEYS } from "../utils/roles";
 
 export const AuthContext = createContext();
 
@@ -13,32 +14,10 @@ export const DEFAULT_ROLES = {
   OPERATOR: "operator",
 };
 
-export const DEFAULT_ROLE_PERMISSIONS = {
-  admin: [
-    PERMISSIONS.ADMIN_ACCESS,
-    PERMISSIONS.MANAGE_USERS,
-    PERMISSIONS.MANAGE_DEVICES,
-    PERMISSIONS.VIEW_DASHBOARD,
-    PERMISSIONS.VIEW_REPORTS,
-    PERMISSIONS.MANAGE_SCHEDULES,
-    PERMISSIONS.VIEW_SETTINGS,
-    PERMISSIONS.EDIT_PROFILE,
-    PERMISSIONS.MANAGE_ROLES,
-    PERMISSIONS.MANAGE_PERMISSIONS,
-  ],
-  user: [
-    PERMISSIONS.VIEW_DASHBOARD,
-    PERMISSIONS.VIEW_REPORTS,
-    PERMISSIONS.MANAGE_SCHEDULES,
-    PERMISSIONS.VIEW_SETTINGS,
-    PERMISSIONS.EDIT_PROFILE,
-  ],
-  customer: [
-    PERMISSIONS.VIEW_DASHBOARD,
-    PERMISSIONS.VIEW_REPORTS,
-    PERMISSIONS.EDIT_PROFILE,
-  ],
-};
+// Bảng chuẩn nằm ở utils/roles.js (thuần JS, có test); ở đây đổi tên khóa ra giá trị quyền.
+export const DEFAULT_ROLE_PERMISSIONS = Object.fromEntries(
+  Object.entries(ROLE_PERMISSION_KEYS).map(([role, keys]) => [role, keys.map((key) => PERMISSIONS[key])])
+);
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
