@@ -36,8 +36,11 @@ const app = express();
 app.set('trust proxy', process.env.TRUST_PROXY || 'loopback, linklocal, uniquelocal');
 // ----------------------------------------------------
 
-// Thiết lập status monitor
-app.use(statusMonitor());
+// Thiết lập status monitor (trang /status). Không bật khi chạy test: status monitor gọi pidusage mỗi giây,
+// và pidusage giữ một setInterval không unref, nên Jest không tự thoát nếu bộ test chạy quá 1 giây.
+if (config.env !== 'test') {
+  app.use(statusMonitor());
+}
 
 // HTTP request logging
 app.use(httpLogger);
