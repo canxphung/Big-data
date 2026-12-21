@@ -32,6 +32,9 @@ LEASE_KEY = "telegram:bot:lease"
 OFFSET_KEY = "telegram:bot:offset"
 SEEN_UPDATE_PREFIX = "telegram:bot:seen_update:"
 CONFIRM_PREFIX = "telegram:bot:confirm:"
+LINK_RATE_PREFIX = "telegram:bot:link_rate:"
+LINK_RATE_MAX_ATTEMPTS = 10
+LINK_RATE_WINDOW_S = 300
 
 ALLOWED_ON_DURATIONS: Tuple[int, ...] = (60, 300)
 TERMINAL_COMMAND_STATUSES = frozenset({"applied", "rejected", "expired", "failed"})
@@ -181,8 +184,27 @@ def _help_text() -> str:
         "• /zone gh01 z1 — chi tiết cảm biến và điều khiển bơm zone\n"
         "• /alerts [gh01] — cảnh báo đang mở (7 ngày gần nhất)\n"
         "• /pipeline — chỉ số xử lý Spark streaming\n"
-        "• /report [gh01] — thống kê ngày theo múi giờ nhà kính"
+        "• /report [gh01] — thống kê ngày theo múi giờ nhà kính\n"
+        "• /link <MÃ> — liên kết tài khoản hoặc nhóm bằng mã trên trang Hồ sơ (/profile)\n"
+        "• /unlink — hủy liên kết chat hiện tại"
     )
+
+
+def _format_chat_title(chat: Mapping[str, Any], from_user: Mapping[str, Any]) -> str:
+    title = chat.get("title")
+    if isinstance(title, str) and title.strip():
+        return title.strip()[:160]
+    parts = []
+    for key in ("first_name", "last_name"):
+        val = from_user.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val.strip())
+    if parts:
+        return " ".join(parts)[:160]
+    username = from_user.get("username")
+    if isinstance(username, str) and username.strip():
+        return f"@{username.strip().lstrip('@')}"[:160]
+    return ""
 
 
 class TelegramBotRunner(threading.Thread):
@@ -278,6 +300,9 @@ class TelegramBotRunner(threading.Thread):
     def _now_ts(self) -> float:
         return self._now().timestamp()
 
+    def _supports_self_link(self) -> bool:
+        return bool(getattr(self.access, "supports_self_link", False))
+
     def _snapshot(self) -> Tuple[bool, str]:
         try:
             snap = self._settings() or {}
@@ -286,7 +311,20 @@ class TelegramBotRunner(threading.Thread):
             return False, ""
         enabled = snap.get("enabled") is True
         chat_id = str(snap.get("chat_id") or "").strip()
-        return enabled and bool(chat_id), chat_id
+        return enabled and (bool(chat_id) or self._supports_self_link()), chat_id
+
+    def _check_link_rate_limit(self, tg_user_id: str) -> bool:
+        """Trả True nếu được phép thử `/link`, False nếu vượt ngưỡng tạm thời."""
+        key = f"{LINK_RATE_PREFIX}{tg_user_id}"
+        try:
+            if hasattr(self.redis, "incr"):
+                count = int(self.redis.incr(key))
+                if count == 1 and hasattr(self.redis, "expire"):
+                    self.redis.expire(key, LINK_RATE_WINDOW_S)
+                return count <= LINK_RATE_MAX_ATTEMPTS
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Không kiểm tra được giới hạn tần suất /link (%s)", type(exc).__name__)
+        return True
 
     def _lease_ttl_ms(self) -> int:
         return max(100, int(self.lease_ttl_s * 1000))
@@ -504,6 +542,27 @@ class TelegramBotRunner(threading.Thread):
         from_user = message.get("from")
         chat_id = chat.get("id") if isinstance(chat, Mapping) else None
         user_id = from_user.get("id") if isinstance(from_user, Mapping) else None
+        reply_chat_id = normalize_chat_id(chat_id) or expected_chat_id
+
+        # Tự liên kết bằng mã một lần: `/link <MÃ>` (cả DM lẫn nhóm) hoặc `/start <MÃ>` (deep link DM).
+        if command == "/link" or (command == "/start" and len(args) == 1):
+            self._handle_link_command(
+                code=args[0] if args else "",
+                chat=chat if isinstance(chat, Mapping) else {},
+                from_user=from_user if isinstance(from_user, Mapping) else None,
+                sender_chat=message.get("sender_chat"),
+                reply_chat_id=reply_chat_id,
+            )
+            return
+
+        if command == "/unlink":
+            self._handle_unlink_command(
+                chat=chat if isinstance(chat, Mapping) else {},
+                from_user=from_user if isinstance(from_user, Mapping) else None,
+                sender_chat=message.get("sender_chat"),
+                reply_chat_id=reply_chat_id,
+            )
+            return
 
         decision = self.access.authorize(
             chat_id=chat_id,
@@ -515,12 +574,133 @@ class TelegramBotRunner(threading.Thread):
         )
         if not decision.allowed:
             if decision.reason != "wrong_chat":
-                self._send(expected_chat_id, f"⛔ {decision.message}")
+                self._send(reply_chat_id, f"⛔ {decision.message}")
             return
 
         result = self._dispatch_command(command, args, decision)
         if result is not None:
-            self._send(expected_chat_id, result.text, reply_markup=result.reply_markup)
+            self._send(reply_chat_id, result.text, reply_markup=result.reply_markup)
+
+    def _handle_link_command(
+        self,
+        *,
+        code: str,
+        chat: Mapping[str, Any],
+        from_user: Optional[Mapping[str, Any]],
+        sender_chat: Optional[Any],
+        reply_chat_id: str,
+    ) -> None:
+        from src.adapters.telegram_access import normalize_telegram_user_id
+
+        actual_chat = normalize_chat_id(chat.get("id"))
+        if not actual_chat:
+            return
+        if sender_chat is not None:
+            self._send(actual_chat, "⛔ Không chấp nhận liên kết ẩn danh hoặc dưới danh nghĩa kênh/nhóm.")
+            return
+        if isinstance(from_user, Mapping) and from_user.get("is_bot") is True:
+            return
+        tg_user_id = normalize_telegram_user_id(from_user.get("id") if isinstance(from_user, Mapping) else None)
+        if not tg_user_id:
+            self._send(actual_chat, "⛔ Không xác định được ID người gửi Telegram hợp lệ.")
+            return
+        if not self._supports_self_link():
+            self._send(actual_chat, "⛔ Tính năng tự liên kết Telegram chưa được cấu hình trên máy chủ.")
+            return
+        if not code.strip():
+            self._send(
+                actual_chat,
+                "Cách liên kết:\n1. Mở trang Hồ sơ (/profile) trên SmartWater.\n"
+                "2. Bấm \"Tạo mã liên kết Telegram\".\n"
+                "3. Gửi lệnh /link <MÃ> tại đây (hiệu lực 10 phút, dùng một lần).",
+            )
+            return
+        if not self._check_link_rate_limit(tg_user_id):
+            self._send(actual_chat, "⛔ Bạn thử mã liên kết quá nhiều lần. Vui lòng chờ 5 phút rồi thử lại.")
+            return
+
+        raw_type = str(chat.get("type") or "private").lower()
+        chat_type = raw_type if raw_type in ("private", "group", "supergroup", "channel") else "private"
+        chat_title = _format_chat_title(chat, from_user or {})
+        tg_username = str((from_user or {}).get("username") or "").strip().lstrip("@")
+        try:
+            outcome = self.access.consume_link_code(
+                code=code.strip(),
+                telegram_user_id=tg_user_id,
+                chat_id=actual_chat,
+                chat_type=chat_type,
+                chat_title=chat_title,
+                telegram_username=tg_username,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Lỗi xác thực mã liên kết Telegram (%s)", type(exc).__name__)
+            self._send(actual_chat, "⛔ Không thể kết nối dịch vụ tài khoản lúc này. Vui lòng thử lại sau.")
+            return
+
+        if not isinstance(outcome, Mapping) or outcome.get("ok") is not True:
+            err = (outcome or {}).get("error") if isinstance(outcome, Mapping) else "error"
+            if err == "telegram_user_already_linked":
+                self._send(
+                    actual_chat,
+                    "⛔ Tài khoản Telegram này đã được liên kết với một tài khoản SmartWater khác. "
+                    "Hãy hủy liên kết cũ trên web (/profile) hoặc dùng lệnh /unlink trước.",
+                )
+            elif err == "account_inactive":
+                self._send(actual_chat, "⛔ Tài khoản SmartWater đang bị khóa hoặc ngừng hoạt động.")
+            else:
+                self._send(
+                    actual_chat,
+                    "⛔ Mã liên kết không hợp lệ, đã sử dụng hoặc đã hết hạn. "
+                    "Vui lòng tạo mã mới trên trang Hồ sơ (/profile).",
+                )
+            return
+
+        role = str(outcome.get("role") or "user")
+        write_roles = getattr(self.access, "write_roles", frozenset({"admin", "manager"}))
+        perm_text = "xem và điều khiển bơm" if role in write_roles else "chỉ xem"
+        scope_text = "nhóm" if chat_type in ("group", "supergroup") else "trò chuyện riêng"
+        label = f" ({chat_title})" if chat_title else ""
+        self._send(
+            actual_chat,
+            (
+                f"✅ Đã liên kết SmartWater với {scope_text}{label}!\n"
+                f"• Vai trò: {role} ({perm_text})\n"
+                f"• Bạn có thể tùy chỉnh bộ lọc cảnh báo hoặc hủy liên kết tại trang Hồ sơ (/profile).\n"
+                f"• Gõ /help để xem danh sách lệnh."
+            ),
+        )
+
+    def _handle_unlink_command(
+        self,
+        *,
+        chat: Mapping[str, Any],
+        from_user: Optional[Mapping[str, Any]],
+        sender_chat: Optional[Any],
+        reply_chat_id: str,
+    ) -> None:
+        from src.adapters.telegram_access import normalize_telegram_user_id
+
+        actual_chat = normalize_chat_id(chat.get("id"))
+        if not actual_chat:
+            return
+        if sender_chat is not None or (isinstance(from_user, Mapping) and from_user.get("is_bot") is True):
+            return
+        tg_user_id = normalize_telegram_user_id(from_user.get("id") if isinstance(from_user, Mapping) else None)
+        if not tg_user_id:
+            return
+        if not self._supports_self_link():
+            self._send(actual_chat, "⛔ Tính năng hủy liên kết động chưa được cấu hình trên máy chủ.")
+            return
+        try:
+            removed = self.access.unlink_binding(tg_user_id, actual_chat)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Lỗi hủy liên kết Telegram (%s)", type(exc).__name__)
+            self._send(actual_chat, "⛔ Không thể hủy liên kết lúc này. Vui lòng thử lại sau.")
+            return
+        if removed:
+            self._send(actual_chat, "✅ Đã hủy liên kết tài khoản SmartWater khỏi chat này.")
+        else:
+            self._send(actual_chat, "ℹ️ Bạn chưa có liên kết SmartWater nào trong chat này.")
 
     def _dispatch_command(self, command: str, args: List[str], decision: AccessDecision) -> Optional[QueryResult]:
         now = self._now()
@@ -556,6 +736,7 @@ class TelegramBotRunner(threading.Thread):
         chat_id = chat.get("id") if isinstance(chat, Mapping) else None
         from_user = callback.get("from")
         user_id = from_user.get("id") if isinstance(from_user, Mapping) else None
+        reply_chat_id = normalize_chat_id(chat_id) or expected_chat_id
 
         if not isinstance(data, str) or not data:
             self._answer_callback(callback_id, "Dữ liệu nút không hợp lệ.")
@@ -572,7 +753,7 @@ class TelegramBotRunner(threading.Thread):
             if not decision.allowed:
                 self._answer_callback(callback_id, decision.message)
                 return
-            self._handle_query_callback(callback_id, data, expected_chat_id, decision)
+            self._handle_query_callback(callback_id, data, reply_chat_id, decision)
             return
 
         if data.startswith("pmp:ask:"):
@@ -658,13 +839,18 @@ class TelegramBotRunner(threading.Thread):
             self._answer_callback(callback_id, decision.message)
             return
 
+        reply_chat_id = normalize_chat_id(chat_id)
+        if not reply_chat_id:
+            self._answer_callback(callback_id, "Chat này không được phép sử dụng bot vận hành.")
+            return
+
         if action == "on":
             safety = check_zone_pump_on_safety(self.factory, gh, zone, now=self._now())
             if not safety.allow_on:
                 self._answer_callback(callback_id, "Không gợi ý bật bơm do trạng thái hiện tại.")
                 detail = "\n".join(f"• {reason}" for reason in safety.reasons[:4])
                 self._send(
-                    expected_chat_id,
+                    reply_chat_id,
                     f"⛔ Chưa cho phép bật bơm {gh}/{zone}:\n{detail}",
                     reply_markup={
                         "inline_keyboard": [
@@ -685,7 +871,7 @@ class TelegramBotRunner(threading.Thread):
             "nonce": nonce,
             "telegram_user_id": decision.telegram_user_id,
             "app_user_id": decision.app_user_id,
-            "chat_id": normalize_chat_id(expected_chat_id),
+            "chat_id": reply_chat_id,
             "greenhouse_id": gh,
             "zone_id": zone,
             "action": action,
@@ -707,7 +893,7 @@ class TelegramBotRunner(threading.Thread):
         action_text = f"BẬT {duration_s // 60} phút ({duration_s} giây)" if action == "on" else "TẮT bơm"
         self._answer_callback(callback_id, f"Vui lòng xác nhận {action_text} cho {gh}/{zone}.")
         self._send(
-            expected_chat_id,
+            reply_chat_id,
             (
                 f"❓ Xác nhận điều khiển bơm\n"
                 f"• Zone: {gh}/{zone}\n"
@@ -769,8 +955,8 @@ class TelegramBotRunner(threading.Thread):
             return
 
         # Người khác bấm nút xác nhận -> từ chối nhưng không hủy yêu cầu của người tạo.
-        norm_chat = normalize_chat_id(expected_chat_id)
-        if rec.get("telegram_user_id") != decision.telegram_user_id or rec.get("chat_id") != norm_chat:
+        norm_chat = normalize_chat_id(chat_id)
+        if not norm_chat or rec.get("telegram_user_id") != decision.telegram_user_id or rec.get("chat_id") != norm_chat:
             self._answer_callback(callback_id, "Chỉ người tạo yêu cầu trong đúng chat mới được xác nhận.")
             return
 
@@ -819,7 +1005,7 @@ class TelegramBotRunner(threading.Thread):
                 self._answer_callback(callback_id, "Điều kiện an toàn đã đổi; đã hủy lệnh bật bơm.")
                 detail = "\n".join(f"• {reason}" for reason in safety.reasons[:4])
                 self._send(
-                    expected_chat_id,
+                    norm_chat,
                     f"⛔ Đã chặn lệnh bật bơm {gh}/{zone} lúc xác nhận:\n{detail}",
                     reply_markup={
                         "inline_keyboard": [
@@ -876,7 +1062,7 @@ class TelegramBotRunner(threading.Thread):
         idempotency_key = (reply[1] if len(reply) > 1 and reply[1] else "") or f"tg-{nonce}"
         self._dispatch_pump_command(
             callback_id=callback_id,
-            expected_chat_id=expected_chat_id,
+            expected_chat_id=norm_chat,
             gh=gh,
             zone=zone,
             action=action,
@@ -973,7 +1159,7 @@ class TelegramBotRunner(threading.Thread):
             deadline = self._now_ts() + self.feedback_wait_s
             try:
                 while not self._stop_event.wait(self.feedback_poll_interval_s):
-                    enabled_now, target_chat = self._snapshot()
+                    enabled_now, _ = self._snapshot()
                     if not enabled_now:
                         return
                     try:
@@ -983,7 +1169,7 @@ class TelegramBotRunner(threading.Thread):
                         latest = None
                     if isinstance(latest, Mapping) and _text(latest.get("status")) in TERMINAL_COMMAND_STATUSES:
                         self._send(
-                            target_chat or chat_id,
+                            chat_id,
                             format_command_result(
                                 latest,
                                 command_id=command_id,
@@ -996,7 +1182,7 @@ class TelegramBotRunner(threading.Thread):
                         return
                     if self._now_ts() >= deadline:
                         self._send(
-                            target_chat or chat_id,
+                            chat_id,
                             (
                                 f"⏳ Hết thời gian theo dõi nhưng thiết bị chưa xác nhận cuối cùng.\n"
                                 f"• Zone: {gh}/{zone}\n"
@@ -1039,7 +1225,10 @@ class TelegramBotRunner(threading.Thread):
             return
 
         key = f"{CONFIRM_PREFIX}{nonce}"
-        norm_chat = normalize_chat_id(expected_chat_id)
+        norm_chat = normalize_chat_id(chat_id)
+        if not norm_chat:
+            self._answer_callback(callback_id, "Chat này không được phép sử dụng bot vận hành.")
+            return
         try:
             reply = [
                 _text(v)
@@ -1064,4 +1253,4 @@ class TelegramBotRunner(threading.Thread):
             self._answer_callback(callback_id, "Yêu cầu đã hết hạn hoặc đã được hủy.")
             return
         self._answer_callback(callback_id, "Đã hủy yêu cầu.")
-        self._send(expected_chat_id, "Đã hủy yêu cầu điều khiển bơm.")
+        self._send(norm_chat, "Đã hủy yêu cầu điều khiển bơm.")

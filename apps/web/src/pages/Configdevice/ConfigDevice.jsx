@@ -1,5 +1,6 @@
 // src/pages/Configdevice/ConfigDevice.jsx
 import React, { useState, useEffect, useCallback } from "react";
+import { Link } from "react-router-dom";
 import PageHeader from "../../components/PageHeader";
 import deviceControlService from "../../utils/deviceControlService"; // Updated service
 import { Clock, Sun, Settings, Droplet, Power, Zap, AlertTriangle, CheckCircle, RefreshCw, Info, Send, Bell, Lock } from "lucide-react";
@@ -551,7 +552,10 @@ const ConfigDevice = () => {
                 <div className="min-w-0">
                   <h2 className="text-lg font-semibold text-ink sm:text-xl">Thông báo & Bot Telegram</h2>
                   <p className="mt-0.5 text-sm text-ink-muted">
-                    Quản lý bật/tắt và bộ lọc cảnh báo chủ động. Token, chat vận hành và ánh xạ tài khoản chỉ cấu hình ở biến môi trường máy chủ.
+                    Quản lý bật/tắt chung và bộ lọc cho nhóm vận hành mặc định (nếu cấu hình <code className="font-mono">TELEGRAM_CHAT_ID</code>). Mỗi tài khoản có thể tự liên kết tin nhắn riêng hoặc nhiều nhóm tại{" "}
+                    <Link to="/profile" className="font-semibold text-brand-700 hover:underline">
+                      trang Hồ sơ
+                    </Link>.
                   </p>
                 </div>
               </div>
@@ -584,11 +588,12 @@ const ConfigDevice = () => {
             </div>
 
             {telegramStatus && (
-              <div className="mt-4 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-5">
+              <div className="mt-4 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
                 {[
                   { label: "Bot token", ok: telegramStatus.token_configured },
-                  { label: "Chat vận hành", ok: telegramStatus.chat_id_configured },
-                  { label: "Ánh xạ user", ok: telegramStatus.user_map_configured && telegramStatus.user_map_valid },
+                  { label: "Tự liên kết (/link)", ok: telegramStatus.self_link_configured },
+                  { label: "Chat vận hành (tùy chọn)", ok: telegramStatus.chat_id_configured },
+                  { label: "Ánh xạ user (cũ)", ok: telegramStatus.user_map_configured && telegramStatus.user_map_valid },
                   { label: "Auth nội bộ", ok: telegramStatus.auth_secret_configured },
                   { label: "Kafka cảnh báo", ok: telegramStatus.kafka_configured },
                 ].map((item) => (
@@ -608,6 +613,23 @@ const ConfigDevice = () => {
                     <span className="truncate font-medium">{item.label}</span>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {telegramStatus && telegramStatus.linked_chats_count !== null && telegramStatus.linked_chats_count !== undefined && (
+              <div className="mt-3 flex flex-col gap-2 rounded-lg border border-border bg-surface-subtle px-3.5 py-2.5 text-xs text-ink-muted sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  Liên kết tự phục vụ: <strong className="text-ink">{telegramStatus.linked_chats_count}</strong> chat ·{" "}
+                  <strong className="text-ink">{telegramStatus.linked_users_count ?? 0}</strong> tài khoản
+                  {telegramStatus.bot_username ? (
+                    <>
+                      {" "}· Bot <code className="font-mono text-ink">@{telegramStatus.bot_username}</code>
+                    </>
+                  ) : null}
+                </span>
+                <Link to="/profile" className="font-semibold text-brand-700 hover:underline shrink-0">
+                  Quản lý liên kết của tôi →
+                </Link>
               </div>
             )}
 

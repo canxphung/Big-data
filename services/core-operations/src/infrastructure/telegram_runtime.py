@@ -173,6 +173,8 @@ class TelegramRuntime:
         self._alert_runner = None
         self._bot_runner = None
         self._last_test_at: Optional[float] = None
+        self._access_checker = None
+        self._access_checker_sig: Optional[Tuple[str, str, str, str]] = None
 
     def _get_token(self) -> str:
         return str(self._env.get("TELEGRAM_BOT_TOKEN") or "").strip()
@@ -185,6 +187,24 @@ class TelegramRuntime:
 
     def _get_user_map_raw(self) -> str:
         return str(self._env.get("TELEGRAM_USER_MAP") or "")
+
+    def _get_bot_username(self) -> str:
+        raw = str(self._env.get("TELEGRAM_BOT_USERNAME") or "").strip().lstrip("@")
+        return raw if re.fullmatch(r"[A-Za-z0-9_]{3,64}", raw) else ""
+
+    def _get_access_checker(self):
+        from src.adapters.telegram_access import TelegramAccessChecker
+
+        sig = (
+            self._get_auth_secret(),
+            str(self._env.get("USER_AUTH_SERVICE_URL") or ""),
+            self._get_user_map_raw(),
+            str(self._env.get("CORE_WRITE_ROLES") or ""),
+        )
+        if self._access_checker is None or self._access_checker_sig != sig:
+            self._access_checker = TelegramAccessChecker.from_env(self._env)
+            self._access_checker_sig = sig
+        return self._access_checker
 
     def _get_config(self) -> Dict[str, Any]:
         defaults = default_telegram_config()
@@ -208,7 +228,8 @@ class TelegramRuntime:
         cfg = self._get_config()
         token_ok = bool(self._get_token())
         chat_id = self._get_chat_id()
-        effective_enabled = bool(cfg["enabled"] and token_ok and chat_id)
+        auth_ok = bool(self._get_auth_secret())
+        effective_enabled = bool(cfg["enabled"] and token_ok and (chat_id or auth_ok))
         return {
             "enabled": effective_enabled,
             "chat_id": chat_id,
@@ -225,18 +246,35 @@ class TelegramRuntime:
         user_map_configured, user_map_valid = _inspect_user_map(self._get_user_map_raw())
         auth_secret_ok = bool(self._get_auth_secret())
         kafka_ok = bool(getattr(self.factory, "kafka_bootstrap", ""))
+        self_link_ok = token_ok and auth_secret_ok
         missing: List[str] = []
         if not token_ok:
             missing.append("TELEGRAM_BOT_TOKEN")
-        if not chat_ok:
+        if not chat_ok and not auth_secret_ok:
             missing.append("TELEGRAM_CHAT_ID")
+            missing.append("TELEGRAM_AUTH_SECRET")
+        linked_chats_count: Optional[int] = None
+        linked_users_count: Optional[int] = None
+        if auth_secret_ok:
+            try:
+                stats = self._get_access_checker().get_link_stats()
+                if isinstance(stats, Mapping):
+                    linked_chats_count = int(stats.get("linked_chats") or 0)
+                    linked_users_count = int(stats.get("linked_users") or 0)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Không lấy được thống kê liên kết Telegram (%s)", type(exc).__name__)
         with self._lock:
             bot_running = _is_alive(self._bot_runner)
             alerts_running = _is_alive(self._alert_runner)
-        configured = token_ok and chat_ok
+        configured = token_ok and (chat_ok or auth_secret_ok)
+        ready_to_send_test = token_ok and chat_ok
         return {
             "configured": configured,
-            "ready_to_send_test": configured,
+            "ready_to_send_test": ready_to_send_test,
+            "self_link_configured": self_link_ok,
+            "bot_username": self._get_bot_username(),
+            "linked_chats_count": linked_chats_count,
+            "linked_users_count": linked_users_count,
             "token_configured": token_ok,
             "chat_id_configured": chat_ok,
             "user_map_configured": user_map_configured,
@@ -285,7 +323,8 @@ class TelegramRuntime:
     def _start_runners_locked(self) -> Dict[str, bool]:
         snap = self.settings()
         token = self._get_token()
-        if not snap["enabled"] or not token or not snap["chat_id"]:
+        auth_secret = self._get_auth_secret()
+        if not snap["enabled"] or not token or (not snap["chat_id"] and not auth_secret):
             return {"bot": False, "alerts": False}
 
         try:
@@ -296,7 +335,7 @@ class TelegramRuntime:
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Không tạo được TelegramClient: %s",
-                redact_secrets(exc, token, self._get_auth_secret()),
+                redact_secrets(exc, token, auth_secret),
             )
             return {"bot": False, "alerts": False}
 
@@ -306,16 +345,31 @@ class TelegramRuntime:
             logger.warning("Không lấy được Redis cho Telegram runtime (%s)", type(exc).__name__)
             return {"bot": False, "alerts": False}
 
+        access_checker = None
+        targets_provider = None
+        if auth_secret:
+            try:
+                access_checker = self._get_access_checker()
+                targets_provider = access_checker.list_alert_targets
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Không tạo được TelegramAccessChecker (%s)", type(exc).__name__)
+
         # Bot runner: không phụ thuộc Kafka.
         if not _is_alive(self._bot_runner):
             self._bot_runner = None
             try:
-                bot_runner = self._bot_runner_factory(
-                    client=client,
-                    redis=raw_redis,
-                    factory=self.factory,
-                    settings=self.settings,
-                )
+                bot_kwargs: Dict[str, Any] = {
+                    "client": client,
+                    "redis": raw_redis,
+                    "factory": self.factory,
+                    "settings": self.settings,
+                }
+                if access_checker is not None:
+                    bot_kwargs["access_checker"] = access_checker
+                bot_username = self._get_bot_username()
+                if bot_username:
+                    bot_kwargs["bot_username"] = bot_username
+                bot_runner = self._bot_runner_factory(**bot_kwargs)
                 bot_runner.start()
                 self._bot_runner = bot_runner
                 logger.info("Đã khởi động TelegramBotRunner")
@@ -324,7 +378,7 @@ class TelegramRuntime:
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Không khởi động được TelegramBotRunner: %s",
-                    redact_secrets(exc, token, self._get_auth_secret()),
+                    redact_secrets(exc, token, auth_secret),
                 )
 
         # Alert runner: cần Kafka consumer chưa subscribe.
@@ -333,13 +387,16 @@ class TelegramRuntime:
             consumer_factory = self._build_consumer_factory()
             if consumer_factory is not None:
                 try:
-                    alert_runner = self._alert_runner_factory(
-                        client=client,
-                        redis=raw_redis,
-                        consumer_factory=consumer_factory,
-                        settings=self.settings,
-                        keyboard_for=self._resolve_keyboard_for(),
-                    )
+                    alert_kwargs: Dict[str, Any] = {
+                        "client": client,
+                        "redis": raw_redis,
+                        "consumer_factory": consumer_factory,
+                        "settings": self.settings,
+                        "keyboard_for": self._resolve_keyboard_for(),
+                    }
+                    if targets_provider is not None:
+                        alert_kwargs["targets_provider"] = targets_provider
+                    alert_runner = self._alert_runner_factory(**alert_kwargs)
                     alert_runner.start()
                     self._alert_runner = alert_runner
                     logger.info("Đã khởi động TelegramAlertRunner")
@@ -348,7 +405,7 @@ class TelegramRuntime:
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
                         "Không khởi động được TelegramAlertRunner: %s",
-                        redact_secrets(exc, token, self._get_auth_secret()),
+                        redact_secrets(exc, token, auth_secret),
                     )
 
         return {"bot": _is_alive(self._bot_runner), "alerts": _is_alive(self._alert_runner)}

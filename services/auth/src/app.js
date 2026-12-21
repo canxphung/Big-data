@@ -21,6 +21,7 @@ const roleRoutes = require('./api/role.routes');
 const userRoleRoutes = require('./api/user-role.routes');
 const monitoringRoutes = require('./api/monitoring.routes');
 const internalTelegramRoutes = require('./api/internal-telegram.routes');
+const telegramLinksRoutes = require('./api/telegram-links.routes');
 
 // Khởi tạo app
 const app = express();
@@ -64,6 +65,7 @@ app.use(`${config.apiPrefix}/docs`, swaggerUi.serve, swaggerUi.setup(swaggerSpec
 
 // Đăng ký routes
 app.use(`${config.apiPrefix}/auth`, authRoutes);
+app.use(`${config.apiPrefix}/users/me/telegram`, telegramLinksRoutes);
 app.use(`${config.apiPrefix}/users`, userRoutes);
 app.use(`${config.apiPrefix}/permissions`, permissionRoutes);
 app.use(`${config.apiPrefix}/roles`, roleRoutes);

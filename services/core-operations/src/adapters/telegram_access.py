@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, FrozenSet, Iterable, Mapping, Optional
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -138,49 +138,168 @@ class HttpAuthUserLookup:
     def configured(self) -> bool:
         return bool(self._auth_secret.strip())
 
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        payload: Optional[Mapping[str, Any]] = None,
+        *,
+        allow_statuses: FrozenSet[int] = frozenset(),
+    ) -> Tuple[int, Optional[Dict[str, Any]]]:
+        if not self.configured:
+            raise AuthLookupError("Chưa cấu hình TELEGRAM_AUTH_SECRET")
+        url = f"{self.base_url}{path}"
+        headers = {
+            AUTH_SECRET_HEADER: self._auth_secret,
+            "Accept": "application/json",
+        }
+        data = None
+        if payload is not None:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with self._opener.open(req, timeout=self.timeout_s) as resp:
+                status = int(getattr(resp, "status", None) or resp.getcode())
+                body = resp.read()
+        except urllib.error.HTTPError as exc:
+            status = int(exc.code)
+            try:
+                body = exc.read()
+            except Exception:  # noqa: BLE001
+                body = b""
+            if status not in allow_statuses:
+                raise AuthLookupError(f"Dịch vụ auth trả mã lỗi HTTP {status}") from None
+        except AuthLookupError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - timeout, URLError, OSError...
+            raise AuthLookupError(f"Không kết nối được dịch vụ auth ({type(exc).__name__})") from None
+
+        if status not in allow_statuses and status != 200:
+            raise AuthLookupError(f"Dịch vụ auth trả mã trạng thái không mong đợi ({status})")
+        if not body:
+            return status, None
+        try:
+            decoded = json.loads(body.decode("utf-8") if isinstance(body, (bytes, bytearray)) else body)
+        except Exception:  # noqa: BLE001
+            if status in allow_statuses:
+                return status, None
+            raise AuthLookupError("Phản hồi từ dịch vụ auth không phải JSON hợp lệ") from None
+        if not isinstance(decoded, dict):
+            if status in allow_statuses:
+                return status, None
+            raise AuthLookupError("Phản hồi từ dịch vụ auth phải là JSON object")
+        return status, decoded
+
     def lookup(self, app_user_id: str) -> Optional[Dict[str, Any]]:
         if not self.configured:
             raise AuthLookupError("Chưa cấu hình TELEGRAM_AUTH_SECRET")
         if not isinstance(app_user_id, str) or not APP_USER_ID_RE.fullmatch(app_user_id):
             return None
         quoted_id = urllib.parse.quote(app_user_id, safe="")
-        url = f"{self.base_url}/internal/telegram/users/{quoted_id}"
-        req = urllib.request.Request(
-            url,
-            method="GET",
-            headers={
-                AUTH_SECRET_HEADER: self._auth_secret,
-                "Accept": "application/json",
-            },
+        status, payload = self._request_json(
+            "GET",
+            f"/internal/telegram/users/{quoted_id}",
+            allow_statuses=frozenset({404}),
         )
-        try:
-            with self._opener.open(req, timeout=self.timeout_s) as resp:
-                status = int(getattr(resp, "status", None) or resp.getcode())
-                body = resp.read()
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                return None
-            raise AuthLookupError(f"Dịch vụ auth trả mã lỗi HTTP {exc.code}") from None
-        except AuthLookupError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - timeout, URLError, OSError...
-            raise AuthLookupError(f"Không kết nối được dịch vụ auth ({type(exc).__name__})") from None
-
-        if status == 404:
+        if status == 404 or payload is None:
             return None
-        if status != 200:
-            raise AuthLookupError(f"Dịch vụ auth trả mã trạng thái không mong đợi ({status})")
-        try:
-            payload = json.loads(body.decode("utf-8") if isinstance(body, (bytes, bytearray)) else body)
-        except Exception:  # noqa: BLE001
-            raise AuthLookupError("Phản hồi từ dịch vụ auth không phải JSON hợp lệ") from None
-        if not isinstance(payload, dict) or not isinstance(payload.get("isActive"), bool):
+        if not isinstance(payload.get("isActive"), bool):
             raise AuthLookupError("Phản hồi từ dịch vụ auth thiếu trường isActive hợp lệ")
         is_active = payload["isActive"]
         role = payload.get("role")
         if is_active and (not isinstance(role, str) or not role.strip()):
             raise AuthLookupError("Phản hồi từ dịch vụ auth thiếu trường role hợp lệ")
         return {"isActive": is_active, "role": role.strip() if isinstance(role, str) else None}
+
+    def resolve_binding(self, chat_id: str, telegram_user_id: str) -> Optional[Dict[str, Any]]:
+        norm_chat = normalize_chat_id(chat_id)
+        tg_id = normalize_telegram_user_id(telegram_user_id)
+        if not norm_chat or not tg_id:
+            return None
+        query = urllib.parse.urlencode({"chatId": norm_chat, "telegramUserId": tg_id})
+        status, payload = self._request_json(
+            "GET",
+            f"/internal/telegram/resolve?{query}",
+            allow_statuses=frozenset({404}),
+        )
+        if status == 404 or not payload or payload.get("linked") is not True:
+            return None
+        user_id = payload.get("userId")
+        if not isinstance(user_id, str) or not APP_USER_ID_RE.fullmatch(user_id):
+            raise AuthLookupError("Phản hồi resolve thiếu userId hợp lệ")
+        if payload.get("userFound") is False:
+            return {"userId": user_id, "isActive": False, "role": None, "userFound": False}
+        if not isinstance(payload.get("isActive"), bool):
+            raise AuthLookupError("Phản hồi resolve thiếu isActive hợp lệ")
+        is_active = payload["isActive"]
+        role = payload.get("role")
+        if is_active and (not isinstance(role, str) or not role.strip()):
+            raise AuthLookupError("Phản hồi resolve thiếu role hợp lệ")
+        return {
+            "userId": user_id,
+            "isActive": is_active,
+            "role": role.strip() if isinstance(role, str) else None,
+            "userFound": True,
+        }
+
+    def consume_link_code(
+        self,
+        code: str,
+        telegram_user_id: str,
+        chat_id: str,
+        chat_type: str = "private",
+        chat_title: str = "",
+        telegram_username: str = "",
+    ) -> Dict[str, Any]:
+        status, payload = self._request_json(
+            "POST",
+            "/internal/telegram/link/consume",
+            payload={
+                "code": str(code or ""),
+                "telegramUserId": str(telegram_user_id or ""),
+                "chatId": str(chat_id or ""),
+                "chatType": str(chat_type or "private"),
+                "chatTitle": str(chat_title or ""),
+                "telegramUsername": str(telegram_username or ""),
+            },
+            allow_statuses=frozenset({400, 403, 404, 409}),
+        )
+        if status == 200 and payload:
+            return {"ok": True, **payload}
+        error = payload.get("error") if isinstance(payload, dict) else None
+        return {"ok": False, "error": str(error or "invalid_or_expired_code"), "status": status}
+
+    def unlink_binding(self, telegram_user_id: str, chat_id: str) -> bool:
+        status, payload = self._request_json(
+            "POST",
+            "/internal/telegram/unlink",
+            payload={
+                "telegramUserId": str(telegram_user_id or ""),
+                "chatId": str(chat_id or ""),
+            },
+            allow_statuses=frozenset({400}),
+        )
+        if status != 200 or not payload:
+            return False
+        return payload.get("removed") is True
+
+    def list_alert_targets(self) -> list:
+        _, payload = self._request_json("GET", "/internal/telegram/targets")
+        targets = (payload or {}).get("targets")
+        if not isinstance(targets, list):
+            raise AuthLookupError("Phản hồi targets không hợp lệ")
+        return targets
+
+    def get_link_stats(self) -> Optional[Dict[str, int]]:
+        status, payload = self._request_json("GET", "/internal/telegram/stats", allow_statuses=frozenset({404}))
+        if status != 200 or not payload:
+            return None
+        return {
+            "linked_chats": int(payload.get("linkedChats") or 0),
+            "linked_users": int(payload.get("linkedUsers") or 0),
+            "active_alert_targets": int(payload.get("activeAlertTargets") or 0),
+        }
 
 
 class TelegramAccessChecker:
@@ -234,10 +353,126 @@ class TelegramAccessChecker:
             auth_configured=auth_configured,
         )
 
+    @property
+    def supports_self_link(self) -> bool:
+        return bool(
+            self.auth_configured
+            and self._auth_lookup is not None
+            and callable(getattr(self._auth_lookup, "consume_link_code", None))
+        )
+
     def _call_lookup(self, app_user_id: str) -> Optional[Dict[str, Any]]:
         if hasattr(self._auth_lookup, "lookup"):
             return self._auth_lookup.lookup(app_user_id)
         return self._auth_lookup(app_user_id)
+
+    def _resolve_dynamic_binding(
+        self,
+        actual_chat: str,
+        tg_user_id: str,
+        require_control: bool,
+    ) -> Optional[AccessDecision]:
+        resolve_fn = getattr(self._auth_lookup, "resolve_binding", None)
+        if not self.auth_configured or not callable(resolve_fn):
+            return None
+        try:
+            binding = resolve_fn(actual_chat, tg_user_id)
+        except Exception as exc:  # noqa: BLE001 - fail closed on auth lookup error
+            logger.warning("Tra cứu liên kết Telegram từ auth thất bại (%s)", type(exc).__name__)
+            return AccessDecision(
+                False,
+                "auth_unavailable",
+                "Không thể xác minh quyền hiện tại từ dịch vụ auth; vui lòng thử lại sau.",
+                telegram_user_id=tg_user_id,
+            )
+        if binding is None:
+            return None
+        app_user_id = binding.get("userId")
+        if binding.get("userFound") is False:
+            return AccessDecision(
+                False,
+                "user_not_found",
+                "Không tìm thấy tài khoản SmartWater được liên kết.",
+                telegram_user_id=tg_user_id,
+                app_user_id=app_user_id,
+            )
+        if binding.get("isActive") is not True:
+            return AccessDecision(
+                False,
+                "inactive_account",
+                "Tài khoản SmartWater đang bị khóa hoặc ngừng hoạt động.",
+                telegram_user_id=tg_user_id,
+                app_user_id=app_user_id,
+            )
+        role = binding.get("role")
+        if not isinstance(role, str) or not role.strip():
+            return AccessDecision(
+                False,
+                "invalid_role",
+                "Không xác định được vai trò hợp lệ của tài khoản từ auth.",
+                telegram_user_id=tg_user_id,
+                app_user_id=app_user_id,
+            )
+        role = role.strip()
+        can_control = role in self.write_roles
+        if require_control and not can_control:
+            return AccessDecision(
+                False,
+                "insufficient_role",
+                "Bạn chỉ có quyền xem; chỉ quản trị viên hoặc quản lý được điều khiển bơm.",
+                telegram_user_id=tg_user_id,
+                app_user_id=app_user_id,
+                role=role,
+                can_control=False,
+            )
+        return AccessDecision(
+            True,
+            "ok",
+            "ok",
+            telegram_user_id=tg_user_id,
+            app_user_id=app_user_id,
+            role=role,
+            can_control=can_control,
+        )
+
+    def consume_link_code(
+        self,
+        code: str,
+        telegram_user_id: str,
+        chat_id: str,
+        chat_type: str = "private",
+        chat_title: str = "",
+        telegram_username: str = "",
+    ) -> Dict[str, Any]:
+        consume_fn = getattr(self._auth_lookup, "consume_link_code", None)
+        if not self.auth_configured or not callable(consume_fn):
+            return {"ok": False, "error": "not_configured"}
+        return consume_fn(
+            code=code,
+            telegram_user_id=telegram_user_id,
+            chat_id=chat_id,
+            chat_type=chat_type,
+            chat_title=chat_title,
+            telegram_username=telegram_username,
+        )
+
+    def unlink_binding(self, telegram_user_id: str, chat_id: str) -> bool:
+        unlink_fn = getattr(self._auth_lookup, "unlink_binding", None)
+        if not self.auth_configured or not callable(unlink_fn):
+            raise AuthLookupError("Chưa cấu hình TELEGRAM_AUTH_SECRET")
+        return bool(unlink_fn(telegram_user_id=telegram_user_id, chat_id=chat_id))
+
+    def list_alert_targets(self) -> List[Dict[str, Any]]:
+        targets_fn = getattr(self._auth_lookup, "list_alert_targets", None)
+        if not self.auth_configured or not callable(targets_fn):
+            return []
+        return list(targets_fn())
+
+    def get_link_stats(self) -> Optional[Dict[str, int]]:
+        stats_fn = getattr(self._auth_lookup, "get_link_stats", None)
+        if not self.auth_configured or not callable(stats_fn):
+            return None
+        return stats_fn()
 
     def authorize(
         self,
@@ -250,16 +485,41 @@ class TelegramAccessChecker:
     ) -> AccessDecision:
         expected = normalize_chat_id(expected_chat_id)
         actual_chat = normalize_chat_id(chat_id)
-        if not expected or actual_chat != expected:
-            return AccessDecision(False, "wrong_chat", "Chat này không được phép sử dụng bot vận hành.")
 
         if sender_chat is not None:
+            if not actual_chat:
+                return AccessDecision(False, "wrong_chat", "Chat này không được phép sử dụng bot vận hành.")
             return AccessDecision(False, "anonymous_sender", "Không chấp nhận tin gửi ẩn danh hoặc dưới danh nghĩa kênh/nhóm.")
 
         if isinstance(from_user, Mapping) and from_user.get("is_bot") is True:
+            if not actual_chat:
+                return AccessDecision(False, "wrong_chat", "Chat này không được phép sử dụng bot vận hành.")
             return AccessDecision(False, "bot_sender", "Không chấp nhận lệnh từ tài khoản bot.")
 
         tg_user_id = normalize_telegram_user_id(user_id)
+        if not actual_chat:
+            return AccessDecision(False, "wrong_chat", "Chat này không được phép sử dụng bot vận hành.")
+
+        # Khi cấu hình ánh xạ tĩnh của chat vận hành bị hỏng, từ chối rõ ràng thay vì che khuất lỗi.
+        if self.user_map_error and expected and actual_chat == expected:
+            return AccessDecision(
+                False,
+                "invalid_user_map",
+                "Cấu hình ánh xạ tài khoản Telegram không hợp lệ; tạm từ chối mọi yêu cầu.",
+                telegram_user_id=tg_user_id,
+            )
+
+        # Ưu tiên liên kết động trong DB (hỗ trợ nhiều nhóm/DM tự liên kết bằng /link <MÃ>).
+        # Khi người gửi là bot/ẩn danh hoặc chat không hợp lệ đã bị từ chối ở trên.
+        if tg_user_id and self._auth_lookup is not None and callable(getattr(self._auth_lookup, "resolve_binding", None)):
+            if not (expected and actual_chat == expected and tg_user_id in self.user_map):
+                dynamic = self._resolve_dynamic_binding(actual_chat, tg_user_id, require_control)
+                if dynamic is not None:
+                    return dynamic
+
+        if not expected or actual_chat != expected:
+            return AccessDecision(False, "wrong_chat", "Chat này không được phép sử dụng bot vận hành.")
+
         if not tg_user_id:
             return AccessDecision(False, "missing_sender", "Không xác định được ID người gửi Telegram hợp lệ.")
 

@@ -94,6 +94,7 @@ class _Record:
     topic: str
     partition: int
     offset: int
+    pending_count: int = 0
 
 
 @dataclass
@@ -101,11 +102,13 @@ class _Entry:
     alert: dict
     record: _Record
     dedupe_key: str
+    chat_id: str
 
 
 @dataclass
 class _Batch:
     key: tuple
+    chat_id: str
     created_at: float
     entries: list = field(default_factory=list)
     next_attempt: float = 0.0
@@ -121,6 +124,7 @@ class _Partition:
 
 class TelegramAlertRunner(threading.Thread):
     def __init__(self, *, client, redis, consumer_factory: Callable[[], Any], settings, keyboard_for=None,
+                 targets_provider: Optional[Callable[[], list]] = None, targets_ttl_s: float = 15.0,
                  batch_window_s: float = 4.0, stale_after_s: float = 600.0, dedupe_ttl_s: int = 7 * 86400,
                  min_send_interval_s: float = 1.0, error_backoff_s: float = 5.0, poll_timeout_s: float = 1.0,
                  max_items: int = 5, max_message_chars: int = 4000, clock: Callable[[], datetime] = utc_now,
@@ -131,6 +135,8 @@ class TelegramAlertRunner(threading.Thread):
         self.consumer_factory = consumer_factory
         self.settings = settings
         self.keyboard_for = keyboard_for
+        self.targets_provider = targets_provider
+        self.targets_ttl_s = max(0.0, float(targets_ttl_s))
         self.batch_window_s = float(batch_window_s)
         self.stale_after_s = float(stale_after_s)
         self.dedupe_ttl_s = int(dedupe_ttl_s)
@@ -148,6 +154,8 @@ class TelegramAlertRunner(threading.Thread):
         self._partitions: Dict[tuple, _Partition] = {}
         self._pending_dedupe: Dict[str, _Batch] = {}
         self._next_send_at = 0.0
+        self._cached_dynamic_targets: list = []
+        self._dynamic_targets_refresh_at = 0.0
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -162,7 +170,7 @@ class TelegramAlertRunner(threading.Thread):
                     logger.exception("Không đọc được cấu hình cảnh báo Telegram")
                     self._stop_event.wait(self.poll_timeout_s)
                     continue
-                if not snapshot["enabled"] or not snapshot["chat_id"]:
+                if not snapshot["enabled"] or (not snapshot["chat_id"] and self.targets_provider is None):
                     self._stop_event.wait(min(self.poll_timeout_s, 0.25))
                     continue
                 try:
@@ -206,57 +214,170 @@ class TelegramAlertRunner(threading.Thread):
                                  record.topic, record.partition, record.offset)
                 self._stop_event.wait(self.error_backoff_s)
 
+    def _load_dynamic_targets(self) -> list:
+        if self.targets_provider is None:
+            return []
+        now = self._monotonic()
+        if now < self._dynamic_targets_refresh_at:
+            return self._cached_dynamic_targets
+        try:
+            raw = self.targets_provider() or []
+            parsed = []
+            for item in raw:
+                if not isinstance(item, Mapping):
+                    continue
+                chat_id = str(item.get("chatId") or item.get("chat_id") or "").strip()
+                if not chat_id:
+                    continue
+                severities = item.get("severities", SEVERITIES)
+                rules = item.get("rules", ALERT_RULES)
+                greenhouses = item.get("greenhouses")
+                gh_filter = None
+                if isinstance(greenhouses, (list, tuple, set, frozenset)) and len(greenhouses) > 0:
+                    gh_filter = frozenset(str(gh).strip().lower() for gh in greenhouses if str(gh).strip())
+                parsed.append({
+                    "chat_id": chat_id,
+                    "severities": None if severities is None else frozenset(severities),
+                    "rules": None if rules is None else frozenset(rules),
+                    "notify_resolved": bool(item.get("notifyResolved", item.get("notify_resolved", True))),
+                    "greenhouses": gh_filter,
+                })
+            self._cached_dynamic_targets = parsed
+            self._dynamic_targets_refresh_at = now + self.targets_ttl_s
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Không đọc được danh sách chat Telegram từ auth (%s)", type(exc).__name__)
+            self._dynamic_targets_refresh_at = now + min(self.targets_ttl_s or 5.0, 5.0)
+        return self._cached_dynamic_targets
+
+    def _targets_by_chat(self, snapshot: Mapping[str, Any]) -> Dict[str, list]:
+        grouped: Dict[str, list] = {}
+        legacy_chat = snapshot.get("chat_id") or ""
+        if legacy_chat:
+            grouped.setdefault(legacy_chat, []).append({
+                "chat_id": legacy_chat,
+                "severities": snapshot["severities"],
+                "rules": snapshot["rules"],
+                "notify_resolved": snapshot["notify_resolved"],
+                "greenhouses": None,
+            })
+        for target in self._load_dynamic_targets():
+            grouped.setdefault(target["chat_id"], []).append(target)
+        return grouped
+
+    @staticmethod
+    def _matches_target(alert: Mapping[str, Any], target: Mapping[str, Any]) -> bool:
+        gh_filter = target.get("greenhouses")
+        if gh_filter is not None and alert["greenhouse_id"].lower() not in gh_filter:
+            return False
+        severities = target.get("severities")
+        if severities is not None and alert["severity"] not in severities:
+            return False
+        rules = target.get("rules")
+        if rules is not None and alert["rule"] not in rules:
+            return False
+        if alert["transition"] == "resolved" and not target.get("notify_resolved", True):
+            return False
+        return True
+
+    def _is_base_eligible(self, alert: Mapping[str, Any]) -> bool:
+        if alert.get("source") in ("replay", "backfill") or alert.get("ingest_channel") in ("replay", "backfill"):
+            return False
+        if alert["greenhouse_id"] in self.replay_greenhouses:
+            return False
+        event_time = parse_event_time(alert["event_time"])
+        return event_time is not None and event_time >= self._clock() - timedelta(seconds=self.stale_after_s)
+
     def _accept(self, record: _Record, snapshot: Mapping[str, Any]) -> str:
         self._track(record)
         alert = self._decode(record.message.value())
         if alert is None or not self._valid(alert):
             self._mark_done(record)
             return "invalid"
-        if not self._eligible(alert, snapshot):
+        if not self._is_base_eligible(alert):
             self._mark_done(record)
             return "filtered"
-        dedupe_key = self._dedupe_key(alert)
-        if self.redis.get(dedupe_key) is not None:
+
+        targets = self._targets_by_chat(snapshot)
+        matched_chats = [
+            chat_id for chat_id, specs in targets.items()
+            if any(self._matches_target(alert, spec) for spec in specs)
+        ]
+        if not matched_chats:
             self._mark_done(record)
-            return "duplicate"
-        if dedupe_key in self._pending_dedupe:
+            return "filtered"
+
+        accepted = 0
+        had_duplicate = False
+        for chat_id in matched_chats:
+            dedupe_key = self._dedupe_key(alert, chat_id)
+            if self.redis.get(dedupe_key) is not None or dedupe_key in self._pending_dedupe:
+                had_duplicate = True
+                continue
+            key = (chat_id, alert["greenhouse_id"], alert.get("zone_id"), alert["rule"], alert["transition"])
+            batch = self._batches.get(key)
+            if batch is None:
+                batch = _Batch(key=key, chat_id=chat_id, created_at=self._monotonic())
+                self._batches[key] = batch
+            batch.entries.append(_Entry(alert=alert, record=record, dedupe_key=dedupe_key, chat_id=chat_id))
+            self._pending_dedupe[dedupe_key] = batch
+            record.pending_count += 1
+            accepted += 1
+
+        if accepted == 0:
             self._mark_done(record)
-            return "pending_duplicate"
-        key = (alert["greenhouse_id"], alert.get("zone_id"), alert["rule"], alert["transition"])
-        batch = self._batches.get(key)
-        if batch is None:
-            batch = _Batch(key=key, created_at=self._monotonic())
-            self._batches[key] = batch
-        batch.entries.append(_Entry(alert=alert, record=record, dedupe_key=dedupe_key))
-        self._pending_dedupe[dedupe_key] = batch
+            return "duplicate" if had_duplicate else "filtered"
         return "batched"
 
     def _flush_ready(self, snapshot: Mapping[str, Any]) -> float:
         while self._batches and not self._stop_event.is_set():
-            batch = min(self._batches.values(), key=lambda item: item.created_at)
             now = self._monotonic()
-            available_at = max(batch.created_at + self.batch_window_s, batch.next_attempt, self._next_send_at)
-            if now < available_at:
-                return available_at - now
-            entries = [entry for entry in batch.entries if self._eligible(entry.alert, snapshot)]
+            ready_batches = []
+            soonest = None
+            for batch in self._batches.values():
+                available_at = max(batch.created_at + self.batch_window_s, batch.next_attempt, self._next_send_at)
+                if now >= available_at:
+                    ready_batches.append(batch)
+                elif soonest is None or available_at < soonest:
+                    soonest = available_at
+            if not ready_batches:
+                return max(0.0, (soonest - now)) if soonest is not None else self.poll_timeout_s
+
+            batch = min(ready_batches, key=lambda item: item.created_at)
+            targets = self._targets_by_chat(snapshot)
+            chat_specs = targets.get(batch.chat_id, ())
+            entries = [
+                entry for entry in batch.entries
+                if self._is_base_eligible(entry.alert)
+                and any(self._matches_target(entry.alert, spec) for spec in chat_specs)
+            ]
             if not entries:
                 self._finish_batch(batch)
                 continue
             try:
-                self._send(batch, entries, snapshot["chat_id"])
+                self._send(batch, entries, batch.chat_id)
             except TelegramError as exc:
+                if not exc.retryable:
+                    logger.warning("Bỏ qua cảnh báo cho chat %s do lỗi không thể thử lại: %s",
+                                   batch.chat_id, exc)
+                    self._finish_batch(batch)
+                    continue
                 delay = exc.retry_after_s if exc.retry_after_s is not None else self.error_backoff_s
                 batch.next_attempt = self._monotonic() + max(0.0, delay)
                 batch.failed = True
-                self._next_send_at = max(self._next_send_at, batch.next_attempt)
+                if exc.status == 429 or exc.retry_after_s is not None:
+                    self._next_send_at = max(self._next_send_at, batch.next_attempt)
                 logger.warning("Gửi cảnh báo Telegram lỗi (retryable=%s), thử lại sau %s giây: %s",
                                exc.retryable, delay, exc)
-                return max(0.0, delay)
+                if len(ready_batches) == 1:
+                    return max(0.0, delay)
+                continue
             except Exception:
                 batch.next_attempt = self._monotonic() + self.error_backoff_s
                 batch.failed = True
                 logger.exception("Gửi cảnh báo Telegram gặp lỗi không xác định; thử lại")
-                return self.error_backoff_s
+                if len(ready_batches) == 1:
+                    return self.error_backoff_s
+                continue
             for entry in entries:
                 self.redis.set(entry.dedupe_key, "1", ex=self.dedupe_ttl_s, nx=True)
             self._finish_batch(batch)
@@ -265,12 +386,12 @@ class TelegramAlertRunner(threading.Thread):
 
     def _send(self, batch: _Batch, entries, chat_id: str) -> None:
         alerts = [entry.alert for entry in entries]
-        text = self._format_batch(batch.key, alerts)
-        zone = batch.key[1]
+        _, greenhouse_id, zone_id, rule, transition = batch.key
+        text = self._format_batch((greenhouse_id, zone_id, rule, transition), alerts)
         reply_markup = None
-        if zone is not None and self.keyboard_for is not None:
+        if zone_id is not None and self.keyboard_for is not None:
             try:
-                reply_markup = self.keyboard_for(batch.key[0], zone)
+                reply_markup = self.keyboard_for(greenhouse_id, zone_id)
             except Exception:
                 logger.exception("Tạo bàn phím cảnh báo Telegram lỗi; gửi tin không có nút")
         self.client.send_message(chat_id, text, reply_markup=reply_markup)
@@ -279,7 +400,10 @@ class TelegramAlertRunner(threading.Thread):
         self._batches.pop(batch.key, None)
         for entry in batch.entries:
             self._pending_dedupe.pop(entry.dedupe_key, None)
-            self._mark_done(entry.record)
+            if entry.record.pending_count > 0:
+                entry.record.pending_count -= 1
+            if entry.record.pending_count == 0:
+                self._mark_done(entry.record)
 
     def _has_failed_batch(self) -> bool:
         return any(batch.failed for batch in self._batches.values())
@@ -371,8 +495,11 @@ class TelegramAlertRunner(threading.Thread):
         return parse_event_time(alert.get("event_time")) is not None
 
     @staticmethod
-    def _dedupe_key(alert: Mapping[str, Any]) -> str:
-        identity = "\0".join((alert["alert_id"], alert["transition"], alert["event_time"]))
+    def _dedupe_key(alert: Mapping[str, Any], chat_id: str = "") -> str:
+        parts = (alert["alert_id"], alert["transition"], alert["event_time"])
+        if chat_id:
+            parts = (*parts, str(chat_id))
+        identity = "\0".join(parts)
         return "telegram:alert:sent:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
     def _format_batch(self, key: tuple, alerts: list) -> str:
