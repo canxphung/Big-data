@@ -575,7 +575,7 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
         self.assertEqual([chat for chat, _ in sent], ["dm-gh01", "-100999"])
         self.assertEqual(consumer.commits, [(0, 0, False)])
 
-    def test_401_and_payload_400_are_retried_globally_without_committing_offset(self):
+    def test_401_retried_globally_and_payload_400_drops_only_that_batch(self):
         # 401 token sai/thu hồi: lỗi chung nên phải tạm dừng toàn cục, giữ cảnh báo và gửi lại khi token sửa.
         now = [10.0]
         sent = []
@@ -624,15 +624,18 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
         self.assertEqual(sorted(c for c, _ in sent), ["-100000", "chat-1", "chat-2"])
         self.assertEqual(consumer.commits, [(0, 0, False)])
 
-        # 400 lỗi nội dung tin (không phải lỗi chat) cũng phải giữ thử lại.
+        # 400 lỗi nội dung tin (không phải lỗi chat): gửi lại vẫn lỗi y hệt, nên chỉ bỏ lô đó.
+        # Không được tạm dừng toàn cục (sẽ kẹt mãi mọi chat) và không đánh dấu liên kết hỏng (chat vẫn tốt).
         c2 = MagicMock()
         c2.send_message.side_effect = TelegramError("Telegram HTTP 400: Bad Request: message is too long", retryable=False, status=400)
+        reporter2 = MagicMock()
         cons2 = FakeConsumer()
         r2 = TelegramAlertRunner(
             client=c2,
             redis=FakeRedisSimple(),
             consumer_factory=lambda: cons2,
             settings=lambda: {"enabled": True, "chat_id": "-100000", "severities": ["critical"], "rules": ["leak"], "notify_resolved": True},
+            chat_error_reporter=reporter2,
             batch_window_s=0,
             min_send_interval_s=0,
             error_backoff_s=2.0,
@@ -642,8 +645,11 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
         r2._process_with_retry(cons2, FakeMessage(make_alert(2, greenhouse_id="gh01"), offset=5), snap2)
         r2._flush_ready(snap2)
         r2._commit_ready(cons2)
-        self.assertEqual(cons2.commits, [])
-        self.assertTrue(r2._has_failed_batch())
+        self.assertEqual(c2.send_message.call_count, 1)
+        self.assertEqual(cons2.commits, [(0, 5, False)])
+        self.assertFalse(r2._has_failed_batch())
+        reporter2.assert_not_called()
+        self.assertFalse(r2._is_chat_suppressed("-100000"))
 
     def test_two_chats_real_loop_broken_chat_does_not_block_healthy_chat(self):
         cases = (
@@ -679,6 +685,7 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
                     FakeMessage(make_alert(2, greenhouse_id="gh01"), offset=1),
                 ]
                 done_commits = threading.Event()
+                reported_event = threading.Event()
                 sent_healthy = []
                 reported = []
                 broken_send_attempts = []
@@ -726,6 +733,7 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
                         raise AuthLookupError("auth temporarily down")
                     reported.append((chat_id, code, message))
                     dynamic_targets[:] = [t for t in dynamic_targets if t["chatId"] != chat_id]
+                    reported_event.set()
 
                 def send_msg(chat_id, text, reply_markup=None):
                     if str(chat_id) == broken_chat:
@@ -754,10 +762,10 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
                 runner.start()
                 try:
                     self.assertTrue(done_commits.wait(timeout=2.0), f"commits={consumer.commits}, sent={sent_healthy}")
-                    deadline = time.monotonic() + 1.0
-                    while not reported and time.monotonic() < deadline:
-                        runner._flush_pending_delivery_errors()
-                        time.sleep(0.01)
+                    # Auth lỗi lần đầu thì vòng lặp của runner tự báo lại sau ít nhất 1 giây (nhịp backoff);
+                    # chỉ chờ, không gọi chen từ luồng test để tránh báo trùng do hai luồng chạy song song.
+                    self.assertTrue(reported_event.wait(timeout=3.0), f"reported={reported}")
+                    time.sleep(0.05)
                 finally:
                     runner.stop()
                     runner.join(timeout=2.0)
@@ -765,11 +773,68 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
                 self.assertEqual(sent_healthy, [healthy_chat, healthy_chat])
                 self.assertEqual([off for (_, off, _) in consumer.commits], [0, 1])
                 self.assertGreaterEqual(consumer.polls, 2)
-                # Chat động bị đánh dấu lỗi ở auth nên chỉ báo 1 lần; chat env cũ vẫn thử gửi lại ở cảnh báo sau
-                # (nhưng vẫn bỏ lô lỗi để không chặn DM) nên sẽ phục hồi ngay khi thêm lại bot vào nhóm vận hành.
-                expected_reports = 1 if broken_chat != legacy_chat else 2
-                self.assertEqual(len(reported), expected_reports)
+                # Chat lỗi bị tạm bỏ qua ở máy trong broken_chat_cooldown_s (mặc định 60 giây): cảnh báo thứ hai
+                # không gọi lại Telegram và chỉ báo auth đúng 1 lần, kể cả chat env cũ TELEGRAM_CHAT_ID.
+                self.assertEqual(broken_send_attempts, [broken_chat])
+                self.assertEqual(len(reported), 1)
                 self.assertTrue(all(r[0] == broken_chat and r[1] == expected_code and r[2] for r in reported))
+
+    def test_broken_legacy_chat_is_suppressed_only_until_cooldown_ends(self):
+        # Nhóm vận hành TELEGRAM_CHAT_ID bị xóa bot: bỏ qua trong thời gian chờ, hết chờ thì thử lại
+        # để tự phục hồi khi bot được thêm lại vào nhóm.
+        now = [100.0]
+        state = {"kicked": True}
+        sent = []
+
+        def send(chat_id, text, reply_markup=None):
+            if state["kicked"]:
+                raise TelegramError("Telegram HTTP 403: Forbidden: bot was kicked from the group chat", retryable=False, status=403)
+            sent.append(str(chat_id))
+            return {"message_id": len(sent)}
+
+        client = MagicMock()
+        client.send_message.side_effect = send
+        reporter = MagicMock()
+        consumer = FakeConsumer()
+        runner = TelegramAlertRunner(
+            client=client,
+            redis=FakeRedisSimple(),
+            consumer_factory=lambda: consumer,
+            settings=lambda: {"enabled": True, "chat_id": "-100000", "severities": ["critical"], "rules": ["leak"], "notify_resolved": True},
+            chat_error_reporter=reporter,
+            broken_chat_cooldown_s=60.0,
+            batch_window_s=0,
+            min_send_interval_s=0,
+            clock=lambda: NOW,
+            monotonic=lambda: now[0],
+        )
+        snapshot = runner._snapshot()
+
+        def deliver(number, offset):
+            runner._process_with_retry(consumer, FakeMessage(make_alert(number, greenhouse_id="gh01"), offset=offset), snapshot)
+            runner._flush_ready(snapshot)
+            runner._commit_ready(consumer)
+
+        deliver(1, 0)
+        self.assertEqual(client.send_message.call_count, 1)
+        self.assertEqual(reporter.call_count, 1)
+        self.assertEqual(reporter.call_args[0][:2], ("-100000", "bot_kicked"))
+        self.assertTrue(runner._is_chat_suppressed("-100000"))
+
+        # Trong thời gian chờ: không gọi Telegram nhưng vẫn commit offset.
+        now[0] += 30.0
+        deliver(2, 1)
+        self.assertEqual(client.send_message.call_count, 1)
+        self.assertEqual([offset for (_, offset, _) in consumer.commits], [0, 1])
+
+        # Hết chờ và bot đã được thêm lại: cảnh báo mới tới nhóm vận hành bình thường.
+        now[0] += 31.0
+        state["kicked"] = False
+        deliver(3, 2)
+        self.assertEqual(sent, ["-100000"])
+        self.assertEqual(reporter.call_count, 1)
+        self.assertEqual([offset for (_, offset, _) in consumer.commits], [0, 1, 2])
+        self.assertFalse(runner._is_chat_suppressed("-100000"))
 
     def test_supergroup_migration_in_send_message_and_client_error_parsing(self):
         # TelegramClient trích xuất parameters.migrate_to_chat_id.

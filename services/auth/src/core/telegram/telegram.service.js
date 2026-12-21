@@ -377,28 +377,37 @@ async function consumeLinkCode({ code, telegramUserId, chatId, chatType, chatTit
   const safeTitle = sanitizeText(chatTitle, 160);
   const safeUsername = sanitizeText(telegramUsername, 64).replace(/^@+/, '');
 
+  // Bot nhận được /link trong chat này nên chat đã gửi được tin: luôn xóa lỗi gửi cũ.
+  // Chỉ bật lại cảnh báo khi chính lỗi gửi đã tắt nó; người dùng tự tắt thì giữ nguyên.
+  const existingLink = await TelegramLink.findOne({ userId: user._id, chatId: normChatId })
+    .select({ deliveryError: 1 })
+    .lean();
+  const setFields = {
+    telegramUserId: tgUserId,
+    chatType: normChatType,
+    chatTitle: safeTitle,
+    telegramUsername: safeUsername,
+    deliveryError: '',
+    deliveryErrorMessage: '',
+    deliveryErrorAt: null
+  };
+  const setOnInsertFields = {
+    severities: [...ALERT_SEVERITIES],
+    rules: [...ALERT_RULES],
+    notifyResolved: true,
+    greenhouses: []
+  };
+  if (!existingLink) {
+    setOnInsertFields.alertsEnabled = true;
+  } else if (existingLink.deliveryError) {
+    setFields.alertsEnabled = true;
+  }
+
   let link;
   try {
     link = await TelegramLink.findOneAndUpdate(
       { userId: user._id, chatId: normChatId },
-      {
-        $set: {
-          telegramUserId: tgUserId,
-          chatType: normChatType,
-          chatTitle: safeTitle,
-          telegramUsername: safeUsername,
-          alertsEnabled: true,
-          deliveryError: '',
-          deliveryErrorMessage: '',
-          deliveryErrorAt: null
-        },
-        $setOnInsert: {
-          severities: [...ALERT_SEVERITIES],
-          rules: [...ALERT_RULES],
-          notifyResolved: true,
-          greenhouses: []
-        }
-      },
+      { $set: setFields, $setOnInsert: setOnInsertFields },
       { upsert: true, new: true, runValidators: true }
     ).lean();
   } catch (err) {

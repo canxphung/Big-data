@@ -202,11 +202,14 @@ describe('Telegram self-linking user and internal routes', () => {
     expect(conflict.body).toEqual({ error: 'telegram_user_already_linked' });
 
     // No conflict -> atomically consumes code, claims identity, and upserts link.
-    jest.spyOn(TelegramLink, 'findOne').mockReturnValueOnce(mockQuery(null));
+    // TelegramLink.findOne: lần 1 kiểm tra xung đột, lần 2 tra liên kết cũ của (user, chat) -> chưa có.
+    jest.spyOn(TelegramLink, 'findOne')
+      .mockReturnValueOnce(mockQuery(null))
+      .mockReturnValueOnce(mockQuery(null));
     jest.spyOn(TelegramIdentity, 'findOne').mockReturnValueOnce(mockQuery(null));
     jest.spyOn(TelegramLinkCode, 'findOneAndUpdate').mockReturnValue(mockQuery({ _id: CODE_ID, userId: USER_A }));
     jest.spyOn(TelegramIdentity, 'findOneAndUpdate').mockReturnValue(mockQuery({ telegramUserId: '777', userId: USER_A }));
-    jest.spyOn(TelegramLink, 'findOneAndUpdate').mockReturnValue(mockQuery({
+    const upsertSpy = jest.spyOn(TelegramLink, 'findOneAndUpdate').mockReturnValue(mockQuery({
       _id: LINK_ID,
       userId: USER_A,
       telegramUserId: '777',
@@ -235,6 +238,50 @@ describe('Telegram self-linking user and internal routes', () => {
     expect(ok.body.userId).toBe(USER_A);
     expect(ok.body.role).toBe('manager');
     expect(ok.body.link.chatId).toBe('-100999');
+    // Liên kết mới: bật cảnh báo lúc tạo, không ghi đè alertsEnabled trong $set.
+    const [, newUpdate] = upsertSpy.mock.calls[upsertSpy.mock.calls.length - 1];
+    expect(newUpdate.$setOnInsert.alertsEnabled).toBe(true);
+    expect(newUpdate.$set).not.toHaveProperty('alertsEnabled');
+    expect(newUpdate.$set).toMatchObject({ deliveryError: '', deliveryErrorMessage: '', deliveryErrorAt: null });
+  });
+
+  test('re-linking clears delivery errors but keeps alerts the user turned off', async () => {
+    const consume = (code) => request(app)
+      .post('/internal/telegram/link/consume')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .send({ code, telegramUserId: '777', chatId: '-100999', chatType: 'group', chatTitle: 'Ops' });
+    const linkDoc = { _id: LINK_ID, userId: USER_A, telegramUserId: '777', chatId: '-100999', chatType: 'group' };
+
+    jest.spyOn(User, 'findById').mockReturnValue(mockQuery({ _id: USER_A, isActive: true, role: 'manager' }));
+    jest.spyOn(TelegramIdentity, 'findOne').mockReturnValue(mockQuery({ telegramUserId: '777', userId: USER_A }));
+    jest.spyOn(TelegramLinkCode, 'findOneAndUpdate').mockReturnValue(mockQuery({ _id: CODE_ID, userId: USER_A }));
+    jest.spyOn(TelegramIdentity, 'findOneAndUpdate').mockReturnValue(mockQuery({ telegramUserId: '777', userId: USER_A }));
+    const upsertSpy = jest.spyOn(TelegramLink, 'findOneAndUpdate').mockReturnValue(mockQuery(linkDoc));
+    const codeSpy = jest.spyOn(TelegramLinkCode, 'findOne');
+    const findLinkSpy = jest.spyOn(TelegramLink, 'findOne');
+
+    // 1. Liên kết cũ bị tắt do lỗi gửi (bot bị xóa khỏi nhóm) -> /link lại bật lại cảnh báo.
+    codeSpy.mockReturnValueOnce(mockQuery({ _id: CODE_ID, userId: USER_A, usedAt: null }));
+    findLinkSpy
+      .mockReturnValueOnce(mockQuery(null))
+      .mockReturnValueOnce(mockQuery({ _id: LINK_ID, deliveryError: 'bot_kicked' }));
+    const fixed = await consume('AB23CD45EF');
+    expect(fixed.statusCode).toBe(200);
+    const [, fixedUpdate] = upsertSpy.mock.calls[upsertSpy.mock.calls.length - 1];
+    expect(fixedUpdate.$set).toMatchObject({ alertsEnabled: true, deliveryError: '', deliveryErrorAt: null });
+    expect(fixedUpdate.$setOnInsert).not.toHaveProperty('alertsEnabled');
+
+    // 2. Người dùng tự tắt cảnh báo (không có lỗi gửi) -> /link lại giữ nguyên trạng thái tắt.
+    codeSpy.mockReturnValueOnce(mockQuery({ _id: CODE_ID, userId: USER_A, usedAt: null }));
+    findLinkSpy
+      .mockReturnValueOnce(mockQuery(null))
+      .mockReturnValueOnce(mockQuery({ _id: LINK_ID, deliveryError: '' }));
+    const kept = await consume('GH67JK89MN');
+    expect(kept.statusCode).toBe(200);
+    const [, keptUpdate] = upsertSpy.mock.calls[upsertSpy.mock.calls.length - 1];
+    expect(keptUpdate.$set).not.toHaveProperty('alertsEnabled');
+    expect(keptUpdate.$setOnInsert).not.toHaveProperty('alertsEnabled');
+    expect(keptUpdate.$set.deliveryError).toBe('');
   });
 
   test('internal resolve, targets, unlink, and stats respect secret auth and filter inactive users', async () => {
