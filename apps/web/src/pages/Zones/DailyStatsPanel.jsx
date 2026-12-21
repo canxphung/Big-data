@@ -1,15 +1,19 @@
 // src/pages/Zones/DailyStatsPanel.jsx
-// Thống kê 7 ngày của một cảm biến trong zone (/bigdata/daily-stats, batch B1). Ngày theo giờ địa phương của nhà
+// Thống kê theo ngày của một cảm biến trong zone (/bigdata/daily-stats, batch B1). Ngày theo giờ địa phương của nhà
 // kính; hôm nay là số tạm, job tính lại mỗi 15 phút. "Đủ dữ liệu" = số bản nhận được / số bản kỳ vọng theo chu kỳ
 // của catalog, vẽ thành thanh đo (màu theo mức đủ, luôn kèm con số).
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { AlertTriangle, CalendarDays } from 'lucide-react';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getDailyStats } from '../../utils/bigdataService';
 import { formatValue, timeFormatter } from './zoneFormat';
 
+import DailySummary from '../Reports/DailySummary';
+import { Select } from '../../components/ui/Field';
+import { number, observedLitres } from '../../utils/analytics';
+
 const REFRESH_MS = 5 * 60e3;
-const DAYS = 7;
+
 
 const dayFormat = new Intl.DateTimeFormat('vi-VN', { timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit' });
 const formatDay = (iso) => {
@@ -27,26 +31,35 @@ function completenessTone(ratio) {
   return { fill: 'bg-status-critical', track: 'bg-status-critical-bg', label: 'Thiếu nhiều' };
 }
 
-const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
+const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone, range, onRange, revision = 0 }) => {
+  const [localDays, setLocalDays] = useState(7);
+  const days = range ?? localDays;
+  const flow = sensorType === 'water_flow';
   const greenhouseScope = definition?.scope === 'greenhouse';
-  const fetcher = useCallback((signal) => getDailyStats({ gh, zone, sensorType, days: DAYS, signal }),
-    [gh, zone, sensorType]);
-  const { data, error, loading } = usePolling(fetcher, REFRESH_MS, [gh, zone, sensorType]);
+  const fetcher = useCallback((signal) => getDailyStats({ gh, zone, sensorType, days, signal }),
+    [gh, zone, sensorType, days]);
+  const { data, error, loading } = usePolling(fetcher, REFRESH_MS, [gh, zone, sensorType, days, revision]);
   const formatTime = useMemo(() => timeFormatter(timeZone, true), [timeZone]);
   const rows = data?.stats || [];
 
   return (
     <div className="rounded-xl border border-border bg-surface p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 font-semibold text-ink">
+        <h3 className="flex flex-wrap items-center gap-2 font-semibold text-ink">
           <CalendarDays size={18} className="text-brand-700" aria-hidden="true" />
           Thống kê theo ngày: {definition?.label || sensorType}
           <span className="text-xs font-normal text-ink-subtle">
-            {greenhouseScope ? `cả nhà kính ${gh}` : `${gh} / ${zone}`} · {DAYS} ngày gần nhất
+            {greenhouseScope ? `cả nhà kính ${gh}` : `${gh} / ${zone}`}
           </span>
         </h3>
+        <div>
+          <Select aria-label="Khoảng thống kê" value={days} onChange={e => (onRange || setLocalDays)(Number(e.target.value))}>
+            {[7, 30, 90].map(n => <option key={n} value={n}>{n} ngày gần nhất</option>)}
+          </Select>
+        </div>
       </div>
 
+      {rows.length > 0 && <DailySummary data={data} label={definition?.label || sensorType} />}
       {error && !data ? (
         <div className="flex items-center gap-2 py-6 text-sm text-status-critical-text"><AlertTriangle size={18} /> {errorMessage(error)}</div>
       ) : loading && !data ? (
@@ -58,9 +71,9 @@ const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
           Chưa có thống kê ngày cho cảm biến này. Job B1 tính hôm nay mỗi 15 phút.
         </p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="max-h-96 overflow-auto">
           <table className="min-w-full text-sm">
-            <thead className="bg-surface-muted text-left text-xs text-ink-muted">
+            <thead className="sticky top-0 bg-surface-muted text-left text-xs text-ink-muted">
               <tr className="border-b border-border">
                 <th className="px-3 py-2 font-semibold">Ngày</th>
                 <th className="px-3 py-2 font-semibold">Đủ dữ liệu</th>
@@ -68,7 +81,7 @@ const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
                 <th className="px-2 py-2 text-right font-semibold">Trung bình</th>
                 <th className="px-2 py-2 text-right font-semibold">Max</th>
                 <th className="px-2 py-2 text-right font-semibold">P95</th>
-                <th className="px-3 py-2 text-right font-semibold">Trong ngưỡng</th>
+                <th className="px-3 py-2 text-right font-semibold">{flow ? 'Lít ước tính' : 'Trong ngưỡng'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border tabular-nums">
@@ -99,7 +112,7 @@ const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
                     <td className="px-2 py-2 text-right text-ink">{formatValue(sensorType, s.avg)}</td>
                     <td className="px-2 py-2 text-right text-ink">{formatValue(sensorType, s.max)}</td>
                     <td className="px-2 py-2 text-right text-ink">{formatValue(sensorType, s.p95)}</td>
-                    <td className="px-3 py-2 text-right text-ink">{pct(s.pct_in_range)}</td>
+                    <td className="px-3 py-2 text-right text-ink">{flow ? number(observedLitres(s, data.period_s)) : pct(s.pct_in_range)}</td>
                   </tr>
                 );
               })}
@@ -109,9 +122,8 @@ const DailyStatsPanel = ({ gh, zone, sensorType, definition, timeZone }) => {
       )}
       {data && (
         <p className="mt-2 text-[11px] text-ink-subtle">
-          Đơn vị {data.unit}. Nguồn: batch B1 từ silver trên HDFS (dataset {data.dataset}), ngày theo giờ {data.timezone}.
-          Đủ dữ liệu = số bản nhận được / số bản kỳ vọng với chu kỳ {data.period_s} s; thiếu khi thiết bị mất kết nối hoặc
-          pipeline dừng. Trong ngưỡng = tỷ lệ bản ghi ở mức bình thường theo catalog.
+          Đơn vị {data.unit}. Ngày tính theo giờ {data.timezone}.
+          Đủ dữ liệu = số bản nhận được / số bản kỳ vọng với chu kỳ {data.period_s} s; khoảng thiếu có thể làm sai lệch thống kê.
           {error ? ` Lần tải gần nhất lỗi: ${errorMessage(error)}` : ''}
         </p>
       )}

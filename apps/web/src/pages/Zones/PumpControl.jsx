@@ -3,6 +3,7 @@
 // (đã vào hàng đợi); trạng thái thật theo dõi qua /commands/{id} tới khi có kết quả từ thiết bị.
 import React, { useCallback, useEffect, useState } from 'react';
 import { Power, PowerOff, Lock } from 'lucide-react';
+import { waterAdvice } from '../../utils/irrigation';
 import Button from '../../components/ui/Button';
 import { Select } from '../../components/ui/Field';
 import StatusBadge from '../../components/ui/StatusBadge';
@@ -19,7 +20,7 @@ const RESULT_TEXT = {
 const COMMAND_POLL_MS = 1000;
 const COMMAND_POLL_LIMIT = 90; // ~90 s: dài hơn hạn lệnh 60 s + thời gian quét no_result
 
-const PumpControl = ({ gh, zone, canControl, timeZone }) => {
+const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts }) => {
   const [minutes, setMinutes] = useState(5);
   const [sending, setSending] = useState(false);
   const [command, setCommand] = useState(null); // { id, action, status, reason }
@@ -102,6 +103,13 @@ const PumpControl = ({ gh, zone, canControl, timeZone }) => {
             {pump?.event_time ? `Thiết bị xác nhận lúc ${formatTime(pump.event_time)}` : pumpError ? errorMessage(pumpError) : 'Theo dõi trực tiếp qua MQTT'}
           </div>
         </div>
+      </div>
+
+      <div className="mt-4 border-l-2 border-brand-600 bg-brand-50 px-3 py-2 text-sm leading-6 text-brand-800">
+        <h4 className="font-semibold">Gợi ý theo cảm biến</h4>
+        <p>{sending || command?.status === 'pending'
+          ? 'Chờ thiết bị xác nhận lệnh vừa gửi trước khi đánh giá lại.'
+          : waterAdvice(readings, sensors, alerts, pumpError ? null : pump)}</p>
       </div>
 
       {control && (

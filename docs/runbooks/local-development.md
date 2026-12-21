@@ -122,7 +122,7 @@ docker compose --profile pipeline exec namenode hdfs dfs -ls /iot/backfills/bf-1
 docker compose --profile pipeline exec namenode hdfs dfs -cat /iot/backfills/bf-14d/_manifest.json
 # Dashboard: http://localhost:${WEB_PUBLISH_PORT:-5173}/bigdata (đăng nhập; điều khiển bơm cần role admin/manager)
 #   bảng cảnh báo (đang mở / 24 giờ qua), lịch sử 24 giờ–7 ngày và so sánh zone đọc aggregates 1 phút,
-#   thống kê 7 ngày của cảm biến đang chọn, khối "Sức khỏe pipeline" cuối trang
+#   thống kê 7, 30 hoặc 90 ngày của cảm biến đang chọn, khối "Sức khỏe pipeline" cuối trang
 # API đọc Big Data (qua gateway: /api/v1/core-operations/bigdata/..., cần token):
 curl localhost:8001/api/bigdata/zones                       # 12 zone, last_seen, is_stale
 curl localhost:8001/api/bigdata/zones/gh02/z3/latest        # 9 cảm biến zone + water_level nhà kính
@@ -152,6 +152,38 @@ tạo lại mọi container dù không đổi gì (simulator restart sinh cảnh
 
 Không có bind mount source trên `/app` trong cấu hình chạy chính. Khi sửa code,
 chạy lại `make up` để build image. Chạy frontend bằng `npm run dev` khi cần HMR.
+
+### Theo dõi tưới và xuất báo cáo
+
+- Mở `/` hoặc `/bigdata` và chọn chỉ số trên bản đồ nhiệt. Màu thể hiện dải giá trị quan sát được.
+  Ô xám thiếu số đo hợp lệ mới. Danh sách ưu tiên xếp các zone dưới ngưỡng ẩm đất từ thấp đến cao.
+  Nút **Toàn màn hình** mở chế độ trình chiếu. Nhấn Esc để thoát.
+- Chọn một zone để xem xu hướng, số đo và gợi ý tưới. Xu hướng so sánh trung bình nhóm mẫu cuối
+  với nhóm mẫu đầu, mỗi nhóm chiếm khoảng 10% số điểm. Gợi ý dùng ngưỡng của catalog, mực bồn,
+  lưu lượng, trạng thái bơm và cảnh báo thiết bị. Gợi ý không tự gửi lệnh bật bơm.
+- Mở `/alerts` để lọc theo nhà kính, zone, loại sự cố và mức độ. Mục **Đang mở** tính các sự cố
+  bắt đầu trong 7 ngày qua. Chuông thông báo lưu tối đa 2.000 mã đã đọc cho từng tài khoản trong
+  trình duyệt. Đánh dấu đã đọc không đóng cảnh báo.
+- Vào `/reports`, chọn zone, cảm biến và 7, 30 hoặc 90 ngày. **Xuất CSV** tải bảng theo ngày
+  dạng UTF-8 có BOM. **In / Lưu PDF** mở hộp thoại in của trình duyệt với biểu đồ và bảng đầy đủ.
+  Số tạm hôm nay được so với cả ngày hôm qua theo giờ nhà kính. Thống kê ngày cần job B1.
+- Độ ổn định là tỷ lệ mẫu trong ngưỡng bình thường, tính theo số mẫu từng ngày. Lượng nước ước tính
+  bằng lưu lượng trung bình (L/phút) × số mẫu × chu kỳ đo (giây) / 60, cộng theo ngày có dữ liệu.
+  Khoảng thiếu có thể làm tổng thấp hơn thực tế. Tương quan Pearson chỉ dùng các phút có đủ cặp
+  số đo trong 24 giờ gần nhất, cần ít nhất ba cặp và hai chuỗi có biến thiên.
+
+### Mô phỏng sự cố từ trang chi tiết zone
+
+Tính năng mặc định tắt. Chỉ bật trên pipeline demo cô lập dùng dữ liệu cục bộ vì các sự cố
+đi vào lịch sử và cảnh báo. Đặt `SIM_FAULT_UI=true` và `SIM_FAULT_COMMANDS=true` trong cấu hình
+Compose trước khi khởi động lại pipeline. Core cần thư viện `paho-mqtt` trong image mới.
+
+Đăng nhập qua gateway bằng tài khoản admin hoặc manager, mở `/zones/gh01/z1` hoặc một zone có
+số đo mới từ simulator, rồi chọn **Mô phỏng sự cố**. Có thể chọn số đo đột biến ở mẫu kế tiếp,
+mất tín hiệu cả zone 45 giây hoặc giữ nguyên giá trị cảm biến 12 phút. Kịch bản mất tín hiệu
+dùng số đo nhiệt độ để xác minh nguồn. Sau khi xác nhận, MQTT phản hồi đã nhận lệnh.
+Kiểm tra số đo và cảnh báo để xác minh kết quả thực tế. Đặt lại `SIM_FAULT_UI=false` và
+tạo lại container core khi kết thúc demo.
 
 ### Đo tài nguyên một stack riêng
 

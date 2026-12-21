@@ -100,3 +100,29 @@
 .animate-fadeIn {
   animation: fadeIn 0.2s ease-out;
 }
+
+[data-dashboard].presenting, [data-dashboard]:fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: auto;
+  background: var(--color-canvas);
+  padding: clamp(12px, 2vw, 32px);
+}
+
+.presenting > :first-child {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--color-canvas);
+  padding-bottom: 12px;
+}
+
+@media print {
+  body:has(.daily-print) > :not(.daily-print) { display: none !important; }
+  body:has(.daily-print) { background: white; overflow: visible !important; }
+  .daily-print { display: block; print-color-adjust: exact; }
+  .daily-print figure { break-inside: avoid; }
+  .daily-print figure > div { overflow: visible; }
+  .daily-print svg { min-width: 0; }
+}

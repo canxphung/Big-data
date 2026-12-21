@@ -1,11 +1,25 @@
 // src/components/NotificationButton.jsx
 import { useState, useRef, useEffect } from "react";
-import { Bell, BellDot, X } from "lucide-react";
+import { Link } from "react-router-dom";
+import Tabs from "./ui/Tabs";
+import { Bell, BellDot, RefreshCw, X } from "lucide-react";
 
-// items: [{ id, title, message, time }] do trang gọi truyền vào từ dữ liệu thật (cảnh báo đang mở).
-// Trạng thái đã đọc chỉ giữ trong phiên; id mới xuất hiện sau đó được tính là chưa đọc.
-const NotificationButton = ({ items = [], title = "Thông báo", emptyText = "Không có thông báo mới" }) => {
-  const [readIds, setReadIds] = useState(() => new Set());
+// Chỉ lưu ID đã đọc của từng tài khoản trên thiết bị. Không đóng sự cố trên máy chủ.
+const NotificationButton = ({ items, userId, title, emptyText, unavailable, loading, refresh }) => {
+  const storageKey = "smartwater.read." + userId;
+  const [filter, setFilter] = useState("all");
+  const [readIds, setReadIds] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(storageKey) || "[]")); }
+    catch { return new Set(); }
+  });
+  const mark = (ids) => {
+    const next = new Set([...readIds, ...ids]);
+    setReadIds(next);
+    if (userId) {
+      try { localStorage.setItem(storageKey, JSON.stringify([...next].slice(-2000))); }
+      catch { /* Phiên riêng tư vẫn dùng được trạng thái trong bộ nhớ. */ }
+    }
+  };
   const [isOpen, setIsOpen] = useState(false);
   const popupRef = useRef(null);
   const buttonRef = useRef(null);
@@ -38,9 +52,7 @@ const NotificationButton = ({ items = [], title = "Thông báo", emptyText = "Kh
   const unreadCount = notifications.filter((n) => !n.read).length;
   const hasUnread = unreadCount > 0;
 
-  const markAllAsRead = () => {
-    setReadIds(new Set(items.map((item) => item.id)));
-  };
+  const visible = notifications.filter(n => filter === "unread" ? !n.read : filter === "critical" ? n.severity === "critical" : true);
 
   return (
     <div className="relative">
@@ -49,10 +61,11 @@ const NotificationButton = ({ items = [], title = "Thông báo", emptyText = "Kh
           ref={popupRef}
           role="region"
           aria-label="Danh sách thông báo"
-          className="fixed inset-x-4 top-16 z-40 overflow-hidden rounded-lg border border-border bg-surface text-ink shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
+          className="fixed inset-x-4 top-16 z-40 overflow-hidden rounded-lg border border-border bg-surface text-ink shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96"
         >
           <div className="flex items-center justify-between border-b border-border bg-surface-subtle p-3">
-            <h3 className="font-semibold text-ink">{title}</h3>
+            <h3 className="flex-1 font-semibold text-ink">{title}</h3>
+            <button type="button" onClick={refresh} aria-label="Làm mới thông báo" className="p-2"><RefreshCw size={16} /></button>
             <button
               type="button"
               onClick={() => {
@@ -65,42 +78,41 @@ const NotificationButton = ({ items = [], title = "Thông báo", emptyText = "Kh
               <X size={18} aria-hidden="true" />
             </button>
           </div>
-          <div className="max-h-72 overflow-y-auto">
-            {notifications.length > 0 ? (
-              notifications.map((notification) => (
-                <div
-                  key={notification.id}
-                  className={`border-b border-border p-3 transition-colors ${!notification.read ? "bg-status-warning-bg" : "bg-surface"}`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h4 className="text-sm font-medium text-ink">{notification.title}</h4>
-                    <span className="whitespace-nowrap text-xs text-ink-subtle">{notification.time}</span>
-                  </div>
-                  <p className="mt-1 text-sm text-ink-muted">{notification.message}</p>
+          <Tabs value={filter} onChange={setFilter} ariaLabel="Lọc thông báo" tabs={[
+            { value: "all", label: "Đang mở" },
+            { value: "unread", label: "Chưa đọc (" + unreadCount + ")" },
+            { value: "critical", label: "Nguy hiểm" },
+          ]} />
+          {unavailable && <p className="p-3 text-xs text-status-warning-text">Chưa cập nhật đủ cảnh báo của các nhà kính.</p>}
+          <div className="max-h-[min(55vh,26rem)] overflow-y-auto">
+            {visible.map(n => (
+              <div key={n.id} className={"border-b border-border p-3 " + (n.read ? "bg-surface" : "bg-brand-50")}>
+                <Link to={n.to} onClick={() => { mark([n.id]); setIsOpen(false); }} className="block hover:underline">
+                  <h4 className={"text-sm font-semibold " + (n.severity === "critical" ? "text-status-critical-text" : "text-ink")}>{n.title}</h4>
+                  <p className="mt-1 text-sm text-ink-muted">{n.message}</p>
+                </Link>
+                <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs">
+                  <span className="text-ink-subtle">{n.time}</span>
+                  {n.read ? <span>Đã đọc</span> : <button type="button" className="font-semibold text-brand-700" onClick={() => mark([n.id])}>Đánh dấu đã đọc</button>}
                 </div>
-              ))
-            ) : (
-              <div className="p-4 text-center text-sm text-ink-subtle">
-                {emptyText}
               </div>
-            )}
+            ))}
+            {!visible.length && !unavailable && <p className="p-4 text-center text-sm text-ink-muted">
+              {loading ? "Đang tải…" : filter === "all" ? emptyText : "Không có thông báo phù hợp"}
+            </p>}
           </div>
           <div className="flex items-center justify-between border-t border-border p-2">
             <button
               type="button"
-              onClick={markAllAsRead}
-              className="rounded px-2 py-1 text-sm text-brand-600 hover:text-brand-700 disabled:opacity-50"
+              onClick={() => mark(items.map(item => item.id))}
+              className="rounded px-2 py-1 text-xs text-brand-700 hover:text-brand-700 disabled:opacity-50"
               disabled={!hasUnread}
             >
-              Đánh dấu đã đọc
+              Đọc tất cả
             </button>
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              className="rounded px-2 py-1 text-sm text-ink-muted hover:text-ink"
-            >
-              Đóng
-            </button>
+            <Link to="/alerts" onClick={() => setIsOpen(false)} className="p-2 text-xs font-semibold text-accent-700">
+              Xem lịch sử
+            </Link>
           </div>
         </div>
       )}

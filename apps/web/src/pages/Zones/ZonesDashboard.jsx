@@ -4,7 +4,11 @@
 // Danh sách zone lấy từ API, không ghi cứng.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Droplets, RefreshCw } from 'lucide-react';
+import { ArrowRight, RefreshCw } from 'lucide-react';
+import PresentationButton from '../../components/PresentationButton';
+import FieldOverview from './FieldOverview';
+import TankLevel from './TankLevel';
+import { tankOf } from '../../utils/irrigation';
 import PageHeader from '../../components/PageHeader';
 import Button from '../../components/ui/Button';
 import { StatCard } from '../../components/ui/Card';
@@ -12,7 +16,7 @@ import { EmptyState, ErrorState, StaleBanner } from '../../components/ui/StateBl
 import StatusBadge from '../../components/ui/StatusBadge';
 import { useAuth } from '../../contexts/authContextStore';
 import { usePolling } from '../../hooks/usePolling';
-import { errorMessage, getAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
+import { errorMessage, getActiveAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
 import ZoneCard from './ZoneCard';
 import SensorTile from './SensorTile';
 import DailyStatsPanel from './DailyStatsPanel';
@@ -21,7 +25,7 @@ import HistoryChart from './HistoryChart';
 import PumpControl from './PumpControl';
 import AlertsPanel from './AlertsPanel';
 import ZoneComparisonChart from './ZoneComparisonChart';
-import { formatValue, timeFormatter } from './zoneFormat';
+import { timeFormatter } from './zoneFormat';
 
 const REFRESH_MS = 5000; // bằng trigger của Spark Q5
 const ALERTS_REFRESH_MS = 15000;
@@ -43,7 +47,7 @@ async function fetchOverview(signal) {
 /** Cảnh báo đang mở (bắt đầu trong 7 ngày qua) của mọi nhà kính, mới nhất trước. */
 async function fetchActiveAlerts(greenhouseIds, signal) {
   const pages = await Promise.all(greenhouseIds.map((gh) =>
-    getAlerts({ gh, status: 'active', limit: 500, signal }).then((page) => ({ gh, page }))));
+    getActiveAlerts(gh, signal).then((page) => ({ gh, page }))));
   return pages.flatMap(({ gh, page }) => page.alerts.map((a) => ({ ...a, greenhouse_id: gh })))
     .sort((a, b) => (a.started_at < b.started_at ? 1 : -1));
 }
@@ -110,16 +114,19 @@ const ZonesDashboard = () => {
   const selectSensor = useCallback((name) => setSensorType(name), []);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-dashboard>
       <PageHeader
-        title="Giám sát 12 zone"
-        description="Lưới 12 zone từ pipeline Big Data, cập nhật tự động theo chu kỳ."
+        title="Giám sát nhà kính"
+        description="Chọn một zone để xem lịch sử và điều khiển bơm."
         meta={`Cập nhật mỗi ${REFRESH_MS / 1000} giây${lastUpdated ? ` · lần cuối ${formatTime(lastUpdated)}` : ''}`}
         actions={(
+          <>
+          <PresentationButton />
           <Button type="button" variant="secondary" onClick={refresh}>
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
             <span>Làm mới</span>
           </Button>
+          </>
         )}
       />
 
@@ -159,7 +166,12 @@ const ZonesDashboard = () => {
       )}
 
       {data && greenhouses.length > 0 && (
-        <AlertsPanel activeAlerts={activeAlerts} activeError={alertsError} greenhouseIds={greenhouseIds}
+        <FieldOverview greenhouses={greenhouses} latest={data.latest} sensors={sensors}
+          offline={!!error} onSelect={selectZone} />
+      )}
+
+      {data && greenhouses.length > 0 && (
+        <AlertsPanel greenhouses={greenhouses} activeAlerts={activeAlerts} activeError={alertsError} greenhouseIds={greenhouseIds}
           sensors={sensors} timeZone={timeZone} onSelectZone={selectZone} />
       )}
 
@@ -174,8 +186,7 @@ const ZonesDashboard = () => {
         />
       ) : (
         greenhouses.map((g) => {
-          const anyLatest = g.zones.map((z) => data.latest[`${g.greenhouse_id}/${z.zone_id}`]).find(Boolean);
-          const tank = anyLatest?.readings?.water_level;
+          const tank = tankOf(g, data.latest);
           return (
             <section key={g.greenhouse_id}>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -188,11 +199,7 @@ const ZonesDashboard = () => {
                     />
                   )}
                 </h2>
-                {tank && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-semibold text-ink tabular-nums">
-                    <Droplets size={14} className="text-accent-700" aria-hidden="true" /> Bồn nước {formatValue('water_level', tank.value)}%
-                  </span>
-                )}
+                <TankLevel reading={tank} offline={!!error} />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {g.zones.map((z) => (
@@ -208,7 +215,7 @@ const ZonesDashboard = () => {
       )}
 
       {selected && data && (
-        <section className="scroll-mt-4 space-y-3" ref={detailRef}>
+        <section className="scroll-mt-28 space-y-3" ref={detailRef}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold text-ink">
               Xem nhanh {selected.gh} / {selected.zone}
@@ -236,11 +243,13 @@ const ZonesDashboard = () => {
               <HistoryChart gh={selected.gh} zone={selected.zone} sensorType={sensorType}
                 definition={sensors[sensorType]} timeZone={timeZone} />
             </div>
-            <PumpControl gh={selected.gh} zone={selected.zone} canControl={canControl} timeZone={timeZone} />
+            <PumpControl key={selected.gh + selected.zone} readings={!error && selectedLatest?.readings} sensors={sensors}
+              alerts={!alertsError && activeAlerts?.filter(a => a.greenhouse_id === selected.gh && (!a.zone_id || a.zone_id === selected.zone))}
+              gh={selected.gh} zone={selected.zone} canControl={canControl} timeZone={timeZone} />
           </div>
           <ZoneComparisonChart gh={selected.gh} sensorType={sensorType} definition={sensors[sensorType]}
             timeZone={timeZone} />
-          <DailyStatsPanel gh={selected.gh} zone={selected.zone} sensorType={sensorType}
+          <DailyStatsPanel key={selected.gh + selected.zone} gh={selected.gh} zone={selected.zone} sensorType={sensorType}
             definition={sensors[sensorType]} timeZone={timeZone} />
         </section>
       )}

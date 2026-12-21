@@ -23,7 +23,7 @@ import {
 import { AdminGate, PermissionGate } from "../contexts/AuthContext";
 import { useAuth } from "../contexts/authContextStore";
 import { usePolling } from "../hooks/usePolling";
-import { getAlerts, getCatalog, getZones } from "../utils/bigdataService";
+import { getActiveAlerts, getCatalog, getZones } from "../utils/bigdataService";
 import { AI_ENABLED, PERMISSIONS } from "../utils/constants";
 import { formatAlertMessage, formatRuleLabel } from "../pages/Zones/zoneFormat";
 import NotificationButton from "./NotificationButton";
@@ -107,7 +107,7 @@ async function fetchShellAlerts(signal) {
   if (!greenhouses.length) return { catalog, zones, alerts: [] };
   const pages = await Promise.allSettled(
     greenhouses.map((g) =>
-      getAlerts({ gh: g.greenhouse_id, status: "active", limit: 200, signal }).then((page) => ({
+      getActiveAlerts(g.greenhouse_id, signal).then((page) => ({
         gh: g.greenhouse_id,
         alerts: page.alerts || [],
       }))
@@ -117,7 +117,7 @@ async function fetchShellAlerts(signal) {
     .filter((r) => r.status === "fulfilled")
     .flatMap((r) => r.value.alerts.map((a) => ({ ...a, greenhouse_id: a.greenhouse_id || r.value.gh })))
     .sort((a, b) => (a.started_at < b.started_at ? 1 : -1));
-  return { catalog, zones, alerts };
+  return { catalog, zones, alerts, partial: pages.some(p => p.status === "rejected") };
 }
 
 const AppShell = () => {
@@ -199,6 +199,8 @@ const AppShell = () => {
     () =>
       (shellData.data?.alerts || []).map((alert) => ({
         id: alert.alert_id,
+        severity: alert.severity,
+        to: alert.zone_id ? `/zones/${alert.greenhouse_id}/${alert.zone_id}` : "/alerts",
         title: `${formatRuleLabel(alert.rule || alert.alert_type)} · ${alert.greenhouse_id || ""}${alert.zone_id ? ` / ${alert.zone_id}` : ""}`,
         message: formatAlertMessage(alert, catalogSensors),
         time: alert.started_at ? new Date(alert.started_at).toLocaleString("vi-VN") : "",
@@ -354,7 +356,12 @@ const AppShell = () => {
           <div className="flex shrink-0 items-center gap-2">
             <NotificationButton
               items={alertNotifications}
-              title="Cảnh báo đang mở"
+              key={currentUser?.id || currentUser?._id}
+              userId={currentUser?.id || currentUser?._id}
+              unavailable={!!shellData.error || !!shellData.data?.partial}
+              loading={shellData.loading}
+              refresh={shellData.refresh}
+              title="Trung tâm thông báo"
               emptyText="Không có cảnh báo đang mở"
             />
 

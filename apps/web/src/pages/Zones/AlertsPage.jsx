@@ -8,7 +8,7 @@ import Button from '../../components/ui/Button';
 import { StatCard } from '../../components/ui/Card';
 import { EmptyState, ErrorState } from '../../components/ui/StateBlocks';
 import { usePolling } from '../../hooks/usePolling';
-import { errorMessage, getAlerts, getCatalog, getZones } from '../../utils/bigdataService';
+import { errorMessage, getActiveAlerts, getCatalog, getZones } from '../../utils/bigdataService';
 import AlertsPanel from './AlertsPanel';
 
 const REFRESH_MS = 15000;
@@ -16,10 +16,10 @@ const REFRESH_MS = 15000;
 async function fetchAllAlerts(signal) {
   const [catalog, zones] = await Promise.all([getCatalog(signal), getZones(signal)]);
   const greenhouses = zones?.greenhouses || [];
-  if (!greenhouses.length) return { catalog, greenhouseIds: [], alerts: [] };
+  if (!greenhouses.length) return { catalog, greenhouses, greenhouseIds: [], alerts: [] };
   const pages = await Promise.all(
     greenhouses.map((g) =>
-      getAlerts({ gh: g.greenhouse_id, status: 'active', limit: 500, signal }).then((page) => ({
+      getActiveAlerts(g.greenhouse_id, signal).then((page) => ({
         gh: g.greenhouse_id,
         alerts: page.alerts || [],
       }))
@@ -29,7 +29,7 @@ async function fetchAllAlerts(signal) {
     .flatMap((p) => p.alerts.map((a) => ({ ...a, greenhouse_id: a.greenhouse_id || p.gh })))
     .sort((a, b) => (a.started_at < b.started_at ? 1 : -1));
   return {
-    catalog,
+    catalog, greenhouses,
     greenhouseIds: greenhouses.map((g) => g.greenhouse_id),
     alerts,
   };
@@ -54,7 +54,7 @@ const AlertsPage = () => {
     <div className="space-y-6">
       <PageHeader
         title="Cảnh báo hệ thống"
-        description="Danh sách sự kiện cảnh báo thời gian thực từ Spark Q4 và lịch sử 24 giờ qua."
+        description="Cảnh báo đang mở bắt đầu trong 7 ngày qua và lịch sử sự cố 24 giờ qua."
         actions={(
           <Button type="button" variant="secondary" onClick={refresh} disabled={loading}>
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
@@ -66,25 +66,26 @@ const AlertsPage = () => {
       {error && !data && <ErrorState message={errorMessage(error)} onRetry={refresh} />}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <StatCard label="Tổng đang mở" value={activeAlerts.length} icon={BellRing} />
+        <StatCard label="Tổng đang mở" value={data ? activeAlerts.length : '—'} icon={BellRing} />
         <StatCard
           label="Mức nguy hiểm"
-          value={criticalCount}
+          value={data ? criticalCount : '—'}
           icon={ShieldAlert}
           toneClass={criticalCount ? 'text-status-critical-text' : 'text-ink'}
         />
         <StatCard
           label="Mức cảnh báo"
-          value={warningCount}
+          value={data ? warningCount : '—'}
           icon={AlertTriangle}
           toneClass={warningCount ? 'text-status-warning-text' : 'text-ink'}
         />
       </div>
 
-      {data && greenhouseIds.length === 0 ? (
+      {!data && loading ? <p role="status">Đang tải cảnh báo…</p> : !data ? null : greenhouseIds.length === 0 ? (
         <EmptyState title="Chưa có nhà kính hoạt động" description="Chưa ghi nhận topology từ pipeline." />
       ) : (
         <AlertsPanel
+          greenhouses={data.greenhouses}
           activeAlerts={activeAlerts}
           activeError={error}
           greenhouseIds={greenhouseIds}

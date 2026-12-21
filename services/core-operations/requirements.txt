@@ -5,3 +5,4 @@ redis==5.0.8
 confluent-kafka==2.16.2
 cassandra-driver==3.30.1
 pydantic==2.7.4
+paho-mqtt==2.1.0

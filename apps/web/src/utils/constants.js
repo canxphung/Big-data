@@ -83,6 +83,7 @@ export const API_ENDPOINTS = {
       DAILY_STATS: `/core-operations/bigdata/daily-stats`,
       PIPELINE_METRICS: `/core-operations/bigdata/pipeline/metrics`,
     },
+    SIMULATOR_FAULTS: "/core-operations/simulator/faults",
     // Health & Version
     HEALTH: `/core-operations/health`,
     VERSION: `/core-operations/version`,
