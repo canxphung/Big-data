@@ -882,6 +882,7 @@ class TelegramBotRunner(threading.Thread):
             action=action,
             duration_s=duration_s,
             idempotency_key=idempotency_key,
+            app_user_id=decision.app_user_id,
         )
 
     def _dispatch_pump_command(
@@ -893,9 +894,12 @@ class TelegramBotRunner(threading.Thread):
         action: str,
         duration_s: Optional[int],
         idempotency_key: str,
+        app_user_id: Optional[str] = None,
     ) -> None:
         try:
             service = self.factory.create_pump_command_service()
+            # Audit Log ghi lệnh này là của kênh Telegram và tài khoản ứng dụng đã được xác minh lúc xác nhận
+            # (không phải ID Telegram); thiếu hai tham số này thì nhật ký ghi source="unknown", user_id=None.
             sent = service.send(
                 gh,
                 zone,
@@ -903,6 +907,8 @@ class TelegramBotRunner(threading.Thread):
                 duration_s,
                 actor="user",
                 idempotency_key=idempotency_key,
+                audit_source="telegram",
+                audit_user_id=app_user_id,
             )
         except PumpCommandConflict as exc:
             self._answer_callback(callback_id, "Không gửi được lệnh do xung đột quyền điều khiển.")

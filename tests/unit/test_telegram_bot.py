@@ -1,4 +1,5 @@
 """Unit test cho telegram_bot.py: lease, offset, lệnh/@botname, phân quyền, xác nhận một lần và phản hồi thiết bị."""
+import inspect
 import pathlib
 import sys
 import threading
@@ -9,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 CORE_PATH = pathlib.Path(__file__).resolve().parents[2] / "services" / "core-operations"
 sys.path.insert(0, str(CORE_PATH))
 
+from src.adapters.bigdata.pump_commands import PumpCommandService  # noqa: E402
 from src.adapters.telegram_access import TelegramAccessChecker  # noqa: E402
 from src.adapters.telegram_bot import (  # noqa: E402
     CONFIRM_PREFIX,
@@ -251,7 +253,8 @@ class FakePumpService:
         self.calls = []
         self.error = None
 
-    def send(self, gh, zone, action, duration_s=None, actor="user", idempotency_key=None):
+    def send(self, gh, zone, action, duration_s=None, actor="user", idempotency_key=None,
+             audit_source=None, audit_user_id=None):
         self.calls.append(
             {
                 "gh": gh,
@@ -260,6 +263,8 @@ class FakePumpService:
                 "duration_s": duration_s,
                 "actor": actor,
                 "idempotency_key": idempotency_key,
+                "audit_source": audit_source,
+                "audit_user_id": audit_user_id,
             }
         )
         if self.error:
@@ -549,6 +554,13 @@ class TelegramBotRunnerTest(unittest.TestCase):
             call = self.factory.pump_service.calls[0]
             self.assertEqual((call["gh"], call["zone"], call["action"], call["duration_s"], call["actor"]), ("gh01", "z1", "on", 60, "user"))
             self.assertEqual(call["idempotency_key"], f"tg-{nonce}")
+            # Audit Log: kênh Telegram và tài khoản ứng dụng đã ánh xạ của người xác nhận, không phải ID Telegram.
+            self.assertEqual((call["audit_source"], call["audit_user_id"]), ("telegram", "u-manager"))
+            # Đúng các tham số mà PumpCommandService.send thật nhận (fake không được lệch chữ ký hàm thật).
+            inspect.signature(PumpCommandService.send).bind(
+                None, call["gh"], call["zone"], call["action"], call["duration_s"], actor=call["actor"],
+                idempotency_key=call["idempotency_key"], audit_source=call["audit_source"],
+                audit_user_id=call["audit_user_id"])
 
             # Bấm xác nhận lần 2 (update_id mới) -> vẫn chỉ 1 lệnh duy nhất.
             runner._process_update(self.cb_update(23, "cb-ok-2", f"pmp:ok:{nonce}", user_id=101), "-1001")
