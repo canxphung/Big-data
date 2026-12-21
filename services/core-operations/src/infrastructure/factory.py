@@ -193,6 +193,34 @@ class ServiceFactory:
             runner.stop()
             runner.join(timeout=5)
 
+    def get_telegram_runtime(self):
+        """Runtime Telegram hai chiều (tùy chọn). Có thể inject qua `override('telegram_runtime', ...)`."""
+        if 'telegram_runtime' not in self.services:
+            from .telegram_runtime import TelegramRuntime
+            self.services['telegram_runtime'] = TelegramRuntime(self)
+        return self.services['telegram_runtime']
+
+    def start_telegram_runtime(self) -> Dict[str, bool]:
+        """Khởi động runner Telegram nếu đủ cấu hình và đang bật; lỗi không ảnh hưởng core."""
+        try:
+            return self.get_telegram_runtime().start()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Không khởi động được Telegram runtime: %s", type(exc).__name__)
+            return {"bot": False, "alerts": False}
+
+    def sync_telegram_runtime(self) -> Dict[str, bool]:
+        """Đồng bộ runner Telegram theo cấu hình mới nhất (bật/tắt không tạo luồng trùng)."""
+        try:
+            return self.get_telegram_runtime().sync()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Không đồng bộ được Telegram runtime: %s", type(exc).__name__)
+            return {"bot": False, "alerts": False}
+
+    def stop_telegram_runtime(self) -> None:
+        runtime = self.services.get('telegram_runtime')
+        if runtime is not None:
+            runtime.stop()
+
     def create_cassandra_session(self):
         """Session Cassandra cho đọc lịch sử. Lỗi kết nối không được cache: request sau thử lại.
 

@@ -57,6 +57,9 @@ async def lifespan(app: FastAPI):
 
     # Big Data + Kafka: luồng nền ghi trạng thái bơm và kết quả lệnh vào Redis (ADR-0002).
     factory.start_actuator_feedback()
+
+    # Telegram hai chiều (tùy chọn): thiếu token, chat_id, Kafka hoặc module chưa ghép không ảnh hưởng core.
+    factory.start_telegram_runtime()
     
     # Khởi tạo DataManager và bắt đầu thu thập dữ liệu ngầm
     data_manager = DataManager()
@@ -89,6 +92,7 @@ async def lifespan(app: FastAPI):
     
     # Shutdown
     logger.info("Application shutting down")
+    get_service_factory().stop_telegram_runtime()
     get_service_factory().stop_actuator_feedback()
     
     # Dừng thu thập dữ liệu ngầm

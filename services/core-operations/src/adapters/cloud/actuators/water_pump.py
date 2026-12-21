@@ -19,6 +19,14 @@ ACTOR_BY_SOURCE = {"manual": "user", "system": "user", "schedule": "schedule", "
 def actor_for(source: Optional[str]) -> str:
     return ACTOR_BY_SOURCE.get(source or "manual", "user")
 
+
+def audit_source_for(source: Optional[str], user_id: Optional[str] = None) -> str:
+    if source in ("schedule", "auto", "system", "local"):
+        return source
+    if source == "manual":
+        return "web" if user_id else "unknown"
+    return "unknown"
+
 class WaterPumpController:
     """
     Điều khiển máy bơm nước qua ActuatorGateway (lệnh Kafka, trạng thái do thiết bị xác nhận).
@@ -269,7 +277,8 @@ class WaterPumpController:
             "can_start": True
         }
     
-    def turn_on(self, duration: int = 300, source: str = "manual", details: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def turn_on(self, duration: int = 300, source: str = "manual", details: Optional[Dict[str, Any]] = None,
+                user_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Bật máy bơm nước.
         
@@ -306,7 +315,14 @@ class WaterPumpController:
             
         try:
             # Gửi lệnh bật máy bơm qua Kafka: thiết bị tự tắt sau duration
-            result = self.actuator.turn_actuator_on(self.feed_key, duration_s=duration, actor=actor_for(source))
+            eff_audit_source = audit_source_for(source, user_id)
+            result = self.actuator.turn_actuator_on(
+                self.feed_key,
+                duration_s=duration,
+                actor=actor_for(source),
+                audit_source=eff_audit_source,
+                audit_user_id=user_id if eff_audit_source == "web" else None,
+            )
             
             if result:
                 # Cập nhật trạng thái
@@ -342,7 +358,8 @@ class WaterPumpController:
                 "message": f"Error: {str(e)}"
             }
     
-    def turn_off(self, source: str = "manual", details: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def turn_off(self, source: str = "manual", details: Optional[Dict[str, Any]] = None,
+                 user_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Tắt máy bơm nước.
         
@@ -371,7 +388,13 @@ class WaterPumpController:
             
         try:
             # Gửi lệnh tắt máy bơm
-            result = self.actuator.turn_actuator_off(self.feed_key, actor=actor_for(source))
+            eff_audit_source = audit_source_for(source, user_id)
+            result = self.actuator.turn_actuator_off(
+                self.feed_key,
+                actor=actor_for(source),
+                audit_source=eff_audit_source,
+                audit_user_id=user_id if eff_audit_source == "web" else None,
+            )
             
             if result:
                 # Tính toán thời gian chạy

@@ -1,15 +1,29 @@
 // src/pages/Configdevice/ConfigDevice.jsx
 import React, { useState, useEffect, useCallback } from "react";
+import { Link } from "react-router-dom";
 import PageHeader from "../../components/PageHeader";
 import deviceControlService from "../../utils/deviceControlService"; // Updated service
-import { Clock, Sun, Settings, Droplet, Power, Zap, AlertTriangle, CheckCircle, RefreshCw, Info } from "lucide-react";
+import { Clock, Sun, Settings, Droplet, Power, Zap, AlertTriangle, CheckCircle, RefreshCw, Info, Send, Bell, Lock } from "lucide-react";
 import Modal from "../../components/Modal";
+import { Card } from "../../components/ui/Card";
+import Button from "../../components/ui/Button";
+import StatusBadge from "../../components/ui/StatusBadge";
 import { PermissionGate } from "../../contexts/AuthContext";
 import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
+import {
+  DEFAULT_TELEGRAM_SETTINGS,
+  TELEGRAM_RULE_OPTIONS,
+  TELEGRAM_SEVERITY_OPTIONS,
+  canManageTelegram,
+  formatMissingTelegramEnv,
+  normalizeTelegramSettings,
+  toggleTelegramListValue,
+} from "../../utils/telegramSettings";
 
 const ConfigDevice = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, hasRole } = useAuth();
+  const canWriteTelegram = canManageTelegram(hasRole);
   const [isLoading, setIsLoading] = useState(true);
   const [notification, setNotification] = useState({ show: false, message: "", type: "success" });
 
@@ -37,6 +51,15 @@ const ConfigDevice = () => {
   // Modals
   const [showMoistureModal, setShowMoistureModal] = useState(false);
   const [showLightModal, setShowLightModal] = useState(false);
+
+  // --- Telegram Notification Settings ---
+  const [telegramSettings, setTelegramSettings] = useState(DEFAULT_TELEGRAM_SETTINGS);
+  const [telegramStatus, setTelegramStatus] = useState(null);
+  const [telegramLoading, setTelegramLoading] = useState(false);
+  const [telegramSaving, setTelegramSaving] = useState(false);
+  const [telegramTesting, setTelegramTesting] = useState(false);
+  const [telegramFeedback, setTelegramFeedback] = useState(null);
+  const [telegramCooldownS, setTelegramCooldownS] = useState(0);
   
   // Debounce timers (still useful for sliders if not sending every change immediately)
   const [pumpDebounceTimer, setPumpDebounceTimer] = useState(null);
@@ -46,6 +69,35 @@ const ConfigDevice = () => {
   const showToast = (message, type = "success") => {
     setNotification({ show: true, message, type, onClose: () => setNotification(prev => ({ ...prev, show: false })) });
   };
+
+  const fetchTelegramData = useCallback(async () => {
+    setTelegramLoading(true);
+    try {
+      const [settingsRes, statusRes] = await Promise.all([
+        deviceControlService.getTelegramSettings(),
+        deviceControlService.getTelegramStatus(),
+      ]);
+      if (settingsRes.success && settingsRes.data) {
+        setTelegramSettings(normalizeTelegramSettings(settingsRes.data));
+      } else {
+        setTelegramFeedback({ type: "error", message: settingsRes.error || "Không thể tải cấu hình Telegram." });
+      }
+      if (statusRes.success && statusRes.data) {
+        setTelegramStatus(statusRes.data);
+      } else {
+        setTelegramStatus(null);
+        setTelegramFeedback((prev) => prev || { type: "error", message: statusRes.error || "Không thể kiểm tra trạng thái sẵn sàng Telegram." });
+      }
+    } finally {
+      setTelegramLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (telegramCooldownS <= 0) return undefined;
+    const timer = setTimeout(() => setTelegramCooldownS((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [telegramCooldownS]);
 
   const fetchAllStatusAndConfig = useCallback(async () => {
     setIsLoading(true);
@@ -119,7 +171,70 @@ const ConfigDevice = () => {
 
   useEffect(() => {
     fetchAllStatusAndConfig();
-  }, [fetchAllStatusAndConfig]);
+    fetchTelegramData();
+  }, [fetchAllStatusAndConfig, fetchTelegramData]);
+
+  // --- TELEGRAM ACTIONS ---
+  const handleToggleTelegramField = (field) => {
+    if (!canWriteTelegram) {
+      showToast("Chỉ quản trị viên hoặc quản lý mới được thay đổi cấu hình Telegram.", "error");
+      return;
+    }
+    setTelegramSettings((prev) => ({ ...prev, [field]: !prev[field] }));
+    setTelegramFeedback(null);
+  };
+
+  const handleToggleTelegramFilter = (field, value) => {
+    if (!canWriteTelegram) {
+      showToast("Chỉ quản trị viên hoặc quản lý mới được thay đổi cấu hình Telegram.", "error");
+      return;
+    }
+    setTelegramSettings((prev) => ({ ...prev, [field]: toggleTelegramListValue(prev[field], value) }));
+    setTelegramFeedback(null);
+  };
+
+  const handleSaveTelegramSettings = async () => {
+    if (!canWriteTelegram) {
+      showToast("Chỉ quản trị viên hoặc quản lý mới được thay đổi cấu hình Telegram.", "error");
+      return;
+    }
+    setTelegramSaving(true);
+    setTelegramFeedback(null);
+    const result = await deviceControlService.updateTelegramSettings(telegramSettings);
+    setTelegramSaving(false);
+    if (result.success) {
+      setTelegramFeedback({ type: "success", message: "Đã lưu cấu hình thông báo Telegram." });
+      showToast("Lưu cấu hình Telegram thành công!", "success");
+      await fetchTelegramData();
+    } else {
+      const msg = result.error || "Không thể lưu cấu hình Telegram.";
+      setTelegramFeedback({ type: "error", message: msg });
+      showToast(msg, "error");
+    }
+  };
+
+  const handleSendTelegramTest = async () => {
+    if (!canWriteTelegram) {
+      showToast("Chỉ quản trị viên hoặc quản lý mới được gửi thử Telegram.", "error");
+      return;
+    }
+    setTelegramTesting(true);
+    setTelegramFeedback(null);
+    const result = await deviceControlService.sendTelegramTest();
+    setTelegramTesting(false);
+    if (result.success) {
+      const msg = result.data?.message || "Đã gửi tin nhắn kiểm thử tới Telegram.";
+      setTelegramFeedback({ type: "success", message: msg });
+      showToast(msg, "success");
+    } else {
+      const msg = result.error || "Gửi thử Telegram thất bại.";
+      if (result.retryAfterS && Number(result.retryAfterS) > 0) {
+        setTelegramCooldownS(Math.ceil(Number(result.retryAfterS)));
+      }
+      setTelegramFeedback({ type: "error", message: msg });
+      showToast(msg, "error");
+    }
+  };
 
   // --- PUMP ACTIONS ---
   const handleTogglePump = async () => {
@@ -426,6 +541,268 @@ const ConfigDevice = () => {
                 </div>
             </div>
           </PermissionGate>
+
+          {/* Telegram Two-Way Notification Section */}
+          <Card className="mt-6 sm:mt-8">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="rounded-full bg-brand-100 p-2.5 text-brand-700 shrink-0">
+                  <Bell className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-lg font-semibold text-ink sm:text-xl">Thông báo & Bot Telegram</h2>
+                  <p className="mt-0.5 text-sm text-ink-muted">
+                    Quản lý bật/tắt chung và bộ lọc cho nhóm vận hành mặc định (nếu cấu hình <code className="font-mono">TELEGRAM_CHAT_ID</code>). Mỗi tài khoản có thể tự liên kết tin nhắn riêng hoặc nhiều nhóm tại{" "}
+                    <Link to="/profile" className="font-semibold text-brand-700 hover:underline">
+                      trang Hồ sơ
+                    </Link>.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <StatusBadge
+                  status={
+                    !telegramStatus
+                      ? "unknown"
+                      : !telegramStatus.configured
+                        ? "warning"
+                        : telegramStatus.effective_enabled
+                          ? "normal"
+                          : "unknown"
+                  }
+                  label={
+                    !telegramStatus
+                      ? "Chưa rõ trạng thái"
+                      : !telegramStatus.configured
+                        ? "Thiếu cấu hình"
+                        : telegramStatus.effective_enabled
+                          ? "Đang bật"
+                          : "Đang tắt"
+                  }
+                />
+                <Button variant="secondary" size="sm" onClick={fetchTelegramData} disabled={telegramLoading || telegramSaving || telegramTesting}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${telegramLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+                  Làm mới
+                </Button>
+              </div>
+            </div>
+
+            {telegramStatus && (
+              <div className="mt-4 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
+                {[
+                  { label: "Bot token", ok: telegramStatus.token_configured },
+                  { label: "Tự liên kết (/link)", ok: telegramStatus.self_link_configured },
+                  { label: "Chat vận hành (tùy chọn)", ok: telegramStatus.chat_id_configured },
+                  { label: "Ánh xạ user (cũ)", ok: telegramStatus.user_map_configured && telegramStatus.user_map_valid },
+                  { label: "Auth nội bộ", ok: telegramStatus.auth_secret_configured },
+                  { label: "Kafka cảnh báo", ok: telegramStatus.kafka_configured },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 ${
+                      item.ok
+                        ? "border-border bg-surface-subtle text-status-ok-text"
+                        : "border-border bg-surface-subtle text-ink-muted"
+                    }`}
+                  >
+                    {item.ok ? (
+                      <CheckCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-status-warning" aria-hidden="true" />
+                    )}
+                    <span className="truncate font-medium">{item.label}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {telegramStatus && telegramStatus.linked_chats_count !== null && telegramStatus.linked_chats_count !== undefined && (
+              <div className="mt-3 flex flex-col gap-2 rounded-lg border border-border bg-surface-subtle px-3.5 py-2.5 text-xs text-ink-muted sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  Liên kết tự phục vụ: <strong className="text-ink">{telegramStatus.linked_chats_count}</strong> chat ·{" "}
+                  <strong className="text-ink">{telegramStatus.linked_users_count ?? 0}</strong> tài khoản
+                  {telegramStatus.bot_username ? (
+                    <>
+                      {" "}· Bot <code className="font-mono text-ink">@{telegramStatus.bot_username}</code>
+                    </>
+                  ) : null}
+                </span>
+                <Link to="/profile" className="font-semibold text-brand-700 hover:underline shrink-0">
+                  Quản lý liên kết của tôi →
+                </Link>
+              </div>
+            )}
+
+            {telegramStatus?.missing?.length > 0 && (
+              <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Chưa sẵn sàng gửi/nhận tin. Thiếu biến môi trường: {formatMissingTelegramEnv(telegramStatus.missing)}.
+                </span>
+              </div>
+            )}
+
+            {!canWriteTelegram && (
+              <div className="mt-3 flex items-start gap-2 rounded-lg border border-border bg-surface-subtle p-3 text-xs text-ink-muted">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Chỉ quản trị viên hoặc quản lý mới được thay đổi cấu hình hoặc gửi thử Telegram.</span>
+              </div>
+            )}
+
+            <div className="mt-5 space-y-5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3.5">
+                  <div>
+                    <label htmlFor="telegramEnabledToggle" className="block text-sm font-medium text-ink">
+                      Bật Telegram hai chiều
+                    </label>
+                    <p className="text-xs text-ink-muted">Khi tắt sẽ ngừng cả gửi cảnh báo và nhận lệnh từ bot.</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={telegramSettings.enabled}
+                    id="telegramEnabledToggle"
+                    onClick={() => handleToggleTelegramField("enabled")}
+                    disabled={!canWriteTelegram || telegramSaving || telegramLoading}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      telegramSettings.enabled ? "bg-brand-600" : "bg-gray-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        telegramSettings.enabled ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3.5">
+                  <div>
+                    <label htmlFor="telegramNotifyResolvedToggle" className="block text-sm font-medium text-ink">
+                      Báo khi sự cố phục hồi
+                    </label>
+                    <p className="text-xs text-ink-muted">Gửi tin nhắn khi cảnh báo chuyển sang trạng thái resolved.</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={telegramSettings.notify_resolved}
+                    id="telegramNotifyResolvedToggle"
+                    onClick={() => handleToggleTelegramField("notify_resolved")}
+                    disabled={!canWriteTelegram || telegramSaving || telegramLoading}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      telegramSettings.notify_resolved ? "bg-brand-600" : "bg-gray-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        telegramSettings.notify_resolved ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <p className="text-sm font-medium text-ink">Mức độ cảnh báo gửi chủ động</p>
+                <p className="mt-0.5 text-xs text-ink-muted">Không chọn mục nào nghĩa là không gửi cảnh báo chủ động theo mức độ.</p>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {TELEGRAM_SEVERITY_OPTIONS.map((opt) => {
+                    const checked = telegramSettings.severities.includes(opt.value);
+                    return (
+                      <label
+                        key={opt.value}
+                        className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm ${
+                          canWriteTelegram ? "cursor-pointer hover:bg-surface-subtle" : "cursor-not-allowed opacity-70"
+                        } ${checked ? "border-brand-600 bg-brand-50/40 text-ink" : "border-border text-ink-muted"}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggleTelegramFilter("severities", opt.value)}
+                          disabled={!canWriteTelegram || telegramSaving || telegramLoading}
+                          className="h-4 w-4 rounded accent-brand-700"
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-sm font-medium text-ink">Luật cảnh báo gửi chủ động</p>
+                <p className="mt-0.5 text-xs text-ink-muted">Bộ lọc chỉ áp dụng cho tin chủ động; bỏ chọn hết nghĩa là không gửi cảnh báo theo luật.</p>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {TELEGRAM_RULE_OPTIONS.map((opt) => {
+                    const checked = telegramSettings.rules.includes(opt.value);
+                    return (
+                      <label
+                        key={opt.value}
+                        className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-sm ${
+                          canWriteTelegram ? "cursor-pointer hover:bg-surface-subtle" : "cursor-not-allowed opacity-70"
+                        } ${checked ? "border-brand-600 bg-brand-50/40 text-ink" : "border-border text-ink-muted"}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggleTelegramFilter("rules", opt.value)}
+                          disabled={!canWriteTelegram || telegramSaving || telegramLoading}
+                          className="h-4 w-4 rounded accent-brand-700"
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {telegramFeedback && (
+                <div
+                  role="alert"
+                  className={`rounded-lg border px-3.5 py-2.5 text-sm ${
+                    telegramFeedback.type === "error"
+                      ? "border-red-200 bg-red-50 text-red-800"
+                      : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  }`}
+                >
+                  {telegramFeedback.message}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:items-center">
+                <Button
+                  variant="primary"
+                  onClick={handleSaveTelegramSettings}
+                  disabled={!canWriteTelegram || telegramSaving || telegramLoading}
+                  className="w-full sm:w-auto"
+                >
+                  <CheckCircle className="h-4 w-4" aria-hidden="true" />
+                  {telegramSaving ? "Đang lưu..." : "Lưu cấu hình Telegram"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={handleSendTelegramTest}
+                  disabled={
+                    !canWriteTelegram ||
+                    telegramTesting ||
+                    telegramLoading ||
+                    telegramCooldownS > 0 ||
+                    !telegramStatus?.ready_to_send_test
+                  }
+                  className="w-full sm:w-auto"
+                >
+                  <Send className="h-4 w-4" aria-hidden="true" />
+                  {telegramTesting
+                    ? "Đang gửi..."
+                    : telegramCooldownS > 0
+                      ? `Gửi thử (${telegramCooldownS}s)`
+                      : "Gửi thử kết nối"}
+                </Button>
+              </div>
+            </div>
+          </Card>
       </div>
 
         <Modal

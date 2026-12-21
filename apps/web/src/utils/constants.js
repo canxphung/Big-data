@@ -26,6 +26,9 @@ export const API_ENDPOINTS = {
   USERS: {
     BASE: `/user-auth/users`,
     ME: `/user-auth/users/me`,
+    TELEGRAM: `/user-auth/users/me/telegram`,
+    TELEGRAM_LINK_CODE: `/user-auth/users/me/telegram/link-code`,
+    TELEGRAM_LINK_BY_ID: (id) => `/user-auth/users/me/telegram/links/${id}`,
     BY_ID: (id) => `/user-auth/users/${id}`,
     CHANGE_PASSWORD: `/user-auth/users/change-password`,
     DEACTIVATE: (id) => `/user-auth/users/${id}/deactivate`,
@@ -60,6 +63,8 @@ export const API_ENDPOINTS = {
     SYSTEM_CONFIG_BULK: `/core-operations/system/config/bulk`,
     SYSTEM_CONFIG_RESET: `/core-operations/system/config/reset`,
     SYSTEM_INFO: `/core-operations/system/info`,
+    TELEGRAM_STATUS: `/core-operations/system/notifications/telegram/status`,
+    TELEGRAM_TEST: `/core-operations/system/notifications/telegram/test`,
     // Sensor routes
     SENSORS: {
       LIST_AVAILABLE: `/core-operations/sensors`,
