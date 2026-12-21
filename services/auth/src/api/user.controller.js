@@ -50,9 +50,13 @@ const getCurrentUser = async (req, res) => {
  */
 const createUser = async (req, res) => {
   try {
-    const user = await userService.createUser(req.body);
+    const user = await userService.createUser(req.body, { actorId: req.user.id });
     return res.status(201).json(user);
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ error: error.message });
+    }
+
     console.error('Error creating user:', error);
     
     if (error.message === 'Email already in use') {
@@ -68,9 +72,13 @@ const createUser = async (req, res) => {
  */
 const updateUser = async (req, res) => {
   try {
-    const user = await userService.updateUser(req.params.id, req.body);
+    const user = await userService.updateUser(req.params.id, req.body, { actorId: req.user.id });
     return res.status(200).json(user);
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ error: error.message });
+    }
+
     console.error('Error updating user:', error);
     
     if (error.message === 'User not found') {
