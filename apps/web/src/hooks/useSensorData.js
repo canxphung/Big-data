@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import sensorService from '../utils/sensorService';
 import { getCatalog, getZones } from '../utils/bigdataService';
 import { SensorStatus } from '../utils/sensorTypes';
@@ -50,6 +50,7 @@ export const useSensorData = (options = {}) => {
   const selectZone = useCallback((nextGh, nextZone) => {
     setSelected(typeof nextGh === 'object' ? nextGh : { gh: nextGh, zone: nextZone });
   }, []);
+  const rawError = current.error || topology.error;
   const refreshTopology = topology.refresh;
   const refreshCurrent = current.refresh;
   const refresh = useCallback(() => {
@@ -95,7 +96,9 @@ export const useSensorData = (options = {}) => {
     loading: (current.loading || topology.loading) && !data,
     refreshing: current.loading || topology.loading,
     error,
-    rawError: current.error || topology.error,
+    rawError,
+    topologyError: topology.error?.message || null,
+    refreshTopology,
     lastUpdated: lastEvent && !Number.isNaN(lastEvent.getTime()) ? lastEvent : null,
     lastFetch: current.lastUpdated,
     stale,
@@ -148,6 +151,126 @@ export const useSensorHistory = (options = {}) => {
     isLoading: history.loading,
     hasError: Boolean(history.error),
   };
+};
+
+/**
+ * Tải từng chuỗi lịch sử cảm biến độc lập: lỗi một chuỗi (ví dụ 503 ở humidity) không làm mất các chuỗi còn lại,
+ * mỗi chuỗi có trạng thái loading/error/retry riêng và tự hủy request cũ khi đổi zone/nhà kính/khoảng thời gian.
+ */
+export const useIndependentSeriesHistory = ({
+  gh,
+  zone,
+  sensorTypes = [],
+  hours = 24,
+  enabled = true,
+  revision = 0,
+} = {}) => {
+  const sensorKey = sensorTypes.join(',');
+  const [state, setState] = useState({});
+  const [windowEnd, setWindowEnd] = useState(null);
+  const controllersRef = useRef({});
+  const seqRef = useRef({});
+  const windowRef = useRef(null);
+
+  const loadOne = useCallback(async (type, targetWindow) => {
+    if (!gh || !enabled || !type) return;
+    controllersRef.current[type]?.abort();
+    const controller = new AbortController();
+    controllersRef.current[type] = controller;
+    const reqId = (seqRef.current[type] || 0) + 1;
+    seqRef.current[type] = reqId;
+
+    setState((prev) => ({
+      ...prev,
+      [type]: { ...(prev[type] || {}), loading: true, error: null },
+    }));
+
+    try {
+      const result = await sensorService.fetchSeriesHistory({
+        gh,
+        zone,
+        sensorType: type,
+        hours,
+        from: targetWindow.from,
+        to: targetWindow.to,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || seqRef.current[type] !== reqId) return;
+      setState((prev) => ({
+        ...prev,
+        [type]: { data: result, error: null, loading: false, fetchedAt: new Date() },
+      }));
+    } catch (err) {
+      if (controller.signal.aborted || seqRef.current[type] !== reqId) return;
+      setState((prev) => ({
+        ...prev,
+        [type]: { ...(prev[type] || {}), data: prev[type]?.data || null, error: err, loading: false },
+      }));
+    }
+  }, [gh, zone, hours, enabled]);
+
+  useEffect(() => {
+    const types = sensorKey ? sensorKey.split(',').filter(Boolean) : [];
+    const controllers = controllersRef.current;
+    const seqs = seqRef.current;
+    Object.values(controllers).forEach((c) => c?.abort());
+    controllersRef.current = {};
+
+    if (!enabled || !gh || !types.length) {
+      setState({});
+      setWindowEnd(null);
+      windowRef.current = null;
+      return undefined;
+    }
+
+    const to = new Date();
+    const from = new Date(to.getTime() - hours * 3600e3);
+    windowRef.current = { from, to };
+    setWindowEnd(to);
+
+    const initial = {};
+    for (const type of types) {
+      initial[type] = { data: null, error: null, loading: true, fetchedAt: null };
+    }
+    setState(initial);
+
+    types.forEach((type) => {
+      loadOne(type, { from, to });
+    });
+
+    return () => {
+      Object.values(controllersRef.current).forEach((c) => c?.abort());
+      types.forEach((type) => {
+        seqs[type] = (seqs[type] || 0) + 1;
+      });
+    };
+  }, [gh, zone, sensorKey, hours, enabled, revision, loadOne]);
+
+  const retrySensor = useCallback((type) => {
+    const win = windowRef.current || (() => {
+      const to = new Date();
+      return { from: new Date(to.getTime() - hours * 3600e3), to };
+    })();
+    if (!windowRef.current) {
+      windowRef.current = win;
+      setWindowEnd(win.to);
+    }
+    return loadOne(type, win);
+  }, [hours, loadOne]);
+
+  const refreshAll = useCallback(() => {
+    const types = sensorKey ? sensorKey.split(',').filter(Boolean) : [];
+    if (!enabled || !gh || !types.length) return;
+    const to = new Date();
+    const from = new Date(to.getTime() - hours * 3600e3);
+    windowRef.current = { from, to };
+    setWindowEnd(to);
+    types.forEach((type) => {
+      loadOne(type, { from, to });
+    });
+  }, [gh, sensorKey, hours, enabled, loadOne]);
+
+  return { series: state, windowEnd, retrySensor, refreshAll };
 };
 
 export const useSensorAnalysis = (sensorType) => {

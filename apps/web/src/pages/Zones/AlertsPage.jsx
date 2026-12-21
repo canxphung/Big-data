@@ -1,7 +1,7 @@
 // src/pages/Zones/AlertsPage.jsx
 // Trang danh sách cảnh báo toàn hệ thống (Spark Q4 → /bigdata/alerts).
 import React, { useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, BellRing, RefreshCw, ShieldAlert } from 'lucide-react';
 import PageHeader from '../../components/PageHeader';
 import Button from '../../components/ui/Button';
@@ -37,6 +37,9 @@ async function fetchAllAlerts(signal) {
 
 const AlertsPage = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialHouse = searchParams.get('gh') || '';
+  const initialZone = searchParams.get('zone') || '';
   const fetcher = useCallback((signal) => fetchAllAlerts(signal), []);
   const { data, error, loading, refresh } = usePolling(fetcher, REFRESH_MS, []);
 
@@ -85,10 +88,13 @@ const AlertsPage = () => {
         <EmptyState title="Chưa có nhà kính hoạt động" description="Chưa ghi nhận topology từ pipeline." />
       ) : (
         <AlertsPanel
+          key={`${initialHouse}/${initialZone}`}
           greenhouses={data.greenhouses}
           activeAlerts={activeAlerts}
           activeError={error}
           greenhouseIds={greenhouseIds}
+          initialHouse={initialHouse}
+          initialZone={initialZone}
           sensors={sensors}
           timeZone={timeZone}
           onSelectZone={(gh, zone) => {

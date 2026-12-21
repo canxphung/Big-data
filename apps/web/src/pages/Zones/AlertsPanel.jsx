@@ -13,11 +13,11 @@ import { RULE_LABEL, formatAlertNumber, formatRuleLabel, timeFormatter } from '.
 const PAGE = 50;
 const byStartDesc = (a, b) => (a.started_at < b.started_at ? 1 : a.started_at > b.started_at ? -1 : 0);
 
-const AlertsPanel = ({ activeAlerts, activeError, greenhouseIds, greenhouses = [], fixedZone, sensors, timeZone, onSelectZone }) => {
+const AlertsPanel = ({ activeAlerts, activeError, greenhouseIds, greenhouses = [], fixedZone, initialHouse = '', initialZone = '', sensors, timeZone, onSelectZone }) => {
   const [tab, setTab] = useState('active');
   const [severity, setSeverity] = useState('');
-  const [house, setHouse] = useState('');
-  const [zone, setZone] = useState('');
+  const [house, setHouse] = useState(initialHouse);
+  const [zone, setZone] = useState(initialZone);
   const [rule, setRule] = useState('');
   const request = useRef(null);
   const selectedHouse = greenhouseIds.includes(house) ? house : '';
