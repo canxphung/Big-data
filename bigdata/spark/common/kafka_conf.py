@@ -19,8 +19,17 @@ _LOGIN_MODULES = {
 }
 # Broker dạng dịch vụ đóng kết nối rảnh (Azure: sau 240 s), ngắn hơn mặc định 540 s của client Java: client phải tự đóng
 # trước, nếu không request kế tiếp gửi vào kết nối đã chết. request.timeout 60 s theo khuyến nghị của Event Hubs.
+# default.api.timeout (giới hạn của consumer.position, mặc định 60 s) phải dài hơn request.timeout: lỡ request đầu rơi
+# vào kết nối đã chết, client còn thời gian nối lại và gửi lại thay vì ném TimeoutException làm dừng query.
 _REMOTE_TUNING = {"kafka.connections.max.idle.ms": "180000", "kafka.metadata.max.age.ms": "180000",
-                  "kafka.request.timeout.ms": "60000"}
+                  "kafka.request.timeout.ms": "60000", "kafka.default.api.timeout.ms": "120000"}
+
+# Spark giữ consumer Kafka của executor trong pool giữa các batch. Consumer nằm trong pool không được poll nên
+# connections.max.idle.ms không có tác dụng: với trigger dài hơn 240 s (bronze trên cloud: 5 và 15 phút), batch sau
+# nhận lại kết nối Azure đã cắt. Pool đóng consumer rảnh quá 120 s (evictor quét mỗi 30 s, nên chậm nhất khoảng 150 s),
+# batch sau mở kết nối mới. Trigger ngắn hơn 120 s vẫn dùng lại consumer như cũ.
+SPARK_CONF = {"spark.kafka.consumer.cache.timeout": "120s",
+              "spark.kafka.consumer.cache.evictorThreadRunInterval": "30s"}
 
 
 def _quote(value: str) -> str:
@@ -47,6 +56,13 @@ def security_options(env: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
     jaas = (f"{_LOGIN_MODULES[mechanism]} required username={_quote(username)} password={_quote(password)};")
     return {"kafka.security.protocol": protocol, "kafka.sasl.mechanism": mechanism, "kafka.sasl.jaas.config": jaas,
             **_REMOTE_TUNING}
+
+
+def configure(builder):
+    """Đặt `SPARK_CONF` lên một `SparkSession.Builder`, trả lại builder. Job có trigger Kafka dài phải gọi."""
+    for key, value in SPARK_CONF.items():
+        builder = builder.config(key, value)
+    return builder
 
 
 def options(bootstrap: str, env: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
