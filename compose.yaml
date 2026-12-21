@@ -7,42 +7,42 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
-# Đăng nhập/TLS tới Cassandra cho mọi client (core, Spark, cassandra_init). Để trống = Cassandra local trong stack,
-# không auth, không TLS. CASSANDRA_SSL_CA_FILE là đường dẫn trong container: file CA phải được mount vào (overlay).
+# Kết nối của client tới Cassandra, Kafka, Redis và lake trong chế độ local: luôn là container trong stack, không đăng
+# nhập, không TLS. Cố ý KHÔNG đọc các biến này từ .env: .env có thể đang chứa thông tin cloud, chạy local mà nối cloud thì
+# ghi nhầm vào dữ liệu thật. Dịch vụ cloud chỉ được dùng khi chạy với CLOUD=... (overlay infra/compose/cloud-*.yaml ghi
+# đè các khóa này; docs/runbooks/cloud-deployment.md). Chỉ các nút chỉnh hiệu năng còn đọc từ .env.
 x-cassandra-client-env: &cassandra-client-env
-  CASSANDRA_HOST: ${CASSANDRA_HOST:-cassandra}
-  CASSANDRA_PORT: ${CASSANDRA_PORT:-9042}
-  CASSANDRA_USERNAME: ${CASSANDRA_USERNAME:-}
-  CASSANDRA_PASSWORD: ${CASSANDRA_PASSWORD:-}
-  CASSANDRA_SSL: ${CASSANDRA_SSL:-false}
-  CASSANDRA_SSL_CA_FILE: ${CASSANDRA_SSL_CA_FILE:-}
-  CASSANDRA_SSL_CHECK_HOSTNAME: ${CASSANDRA_SSL_CHECK_HOSTNAME:-true}
+  CASSANDRA_HOST: cassandra
+  CASSANDRA_PORT: "9042"
+  CASSANDRA_USERNAME: ""
+  CASSANDRA_PASSWORD: ""
+  CASSANDRA_SSL: "false"
+  CASSANDRA_SSL_CA_FILE: ""
+  CASSANDRA_SSL_CHECK_HOSTNAME: "true"
   CASSANDRA_WRITE_CONCURRENCY: ${CASSANDRA_WRITE_CONCURRENCY:-}
   CASSANDRA_WRITE_BATCH_ROWS: ${CASSANDRA_WRITE_BATCH_ROWS:-}
 
-# Kết nối tới dịch vụ dữ liệu. Mặc định là container trong stack, không đăng nhập, không TLS. Dùng dịch vụ cloud: đặt các
-# biến này trong .env và chạy với CLOUD=... (infra/compose/cloud-*.yaml, docs/runbooks/cloud-deployment.md).
 x-kafka-client-env: &kafka-client-env
-  KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
-  KAFKA_SECURITY_PROTOCOL: ${KAFKA_SECURITY_PROTOCOL:-}
-  KAFKA_SASL_MECHANISM: ${KAFKA_SASL_MECHANISM:-}
-  KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:-}
-  KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:-}
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  KAFKA_SECURITY_PROTOCOL: ""
+  KAFKA_SASL_MECHANISM: ""
+  KAFKA_SASL_USERNAME: ""
+  KAFKA_SASL_PASSWORD: ""
 
 x-redis-client-env: &redis-client-env
-  REDIS_HOST: ${REDIS_HOST:-redis}
-  REDIS_PORT: ${REDIS_PORT:-6379}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
   REDIS_DB: "0"
-  REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-  REDIS_SSL: ${REDIS_SSL:-false}
+  REDIS_PASSWORD: ""
+  REDIS_SSL: "false"
 
 x-lake-env: &lake-env
-  LAKE_URI: ${LAKE_URI:-hdfs://namenode:8020/iot}
+  LAKE_URI: hdfs://namenode:8020/iot
   LAKE_REPLICATION: ${LAKE_REPLICATION:-1}
-  LAKE_S3_ENDPOINT: ${LAKE_S3_ENDPOINT:-}
-  LAKE_S3_REGION: ${LAKE_S3_REGION:-auto}
-  LAKE_S3_ACCESS_KEY_ID: ${LAKE_S3_ACCESS_KEY_ID:-}
-  LAKE_S3_SECRET_ACCESS_KEY: ${LAKE_S3_SECRET_ACCESS_KEY:-}
+  LAKE_S3_ENDPOINT: ""
+  LAKE_S3_REGION: auto
+  LAKE_S3_ACCESS_KEY_ID: ""
+  LAKE_S3_SECRET_ACCESS_KEY: ""
 
 services:
   web:

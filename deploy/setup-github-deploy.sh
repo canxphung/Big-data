@@ -86,7 +86,7 @@ ssh-keyscan -T 10 -t ed25519 "$host" 2>/dev/null > "$tmp/known_hosts" || true
 [ -s "$tmp/known_hosts" ] || fail "không lấy được host key của $host: VM chưa chạy hoặc NSG chưa mở cổng 22"
 if ! ssh_mine true; then
   hint="thêm khóa công khai của bạn qua Azure Portal: VM → Reset password → Add SSH public key, user $user"
-  pems=$(ls ~/.ssh/*.pem 2>/dev/null | head -3 | sed "s#^$HOME#~#" | tr '\n' ' ')
+  pems=$(find ~/.ssh -maxdepth 1 -name '*.pem' 2>/dev/null | sort | head -3 | sed "s#^$HOME#~#" | tr '\n' ' ')
   if [ "${#identity[@]}" -eq 0 ] && [ -n "$pems" ]; then hint="chỉ khóa VM bằng -i, ví dụ: $0 -i ${pems%% *} $target"; fi
   fail "không SSH được vào $target (xem lỗi của ssh ở trên); $hint"
 fi

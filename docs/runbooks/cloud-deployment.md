@@ -163,12 +163,14 @@ truyền `CLOUD=lake,kafka,cassandra,redis`. Tài khoản web/admin trên databa
 ```bash
 make cloud-check CLOUD=1                        # thử từng dịch vụ, chưa khởi động gì khác
 make up CLOUD=1 PIPELINE=1 SERVER=1             # bỏ SERVER=1 nếu không có tên miền
-make verify-bronze LAST=50000                   # đối chiếu bronze trên R2 với Event Hubs theo offset
-make batch-status
+make verify-bronze LAST=50000 CLOUD=1          # đối chiếu bronze trên R2 với Event Hubs theo offset
+make batch-status CLOUD=1
 ```
 
-Luôn truyền cùng giá trị `CLOUD` cho `up`, `config`, `logs`, `build`. Các lệnh batch và verify đọc địa chỉ từ `.env` nên không
-cần `CLOUD`.
+Luôn truyền cùng giá trị `CLOUD` cho mọi lệnh make dùng Docker: `up`, `config`, `logs`, `build`, `batch`, `rerun-day`,
+`batch-status`, `b3`, `verify-bronze`, `verify-archive`. Không có `CLOUD` (hoặc `CLOUD=0`) thì mọi client nối container local
+dù `.env` đang chứa thông tin cloud: compose.yaml cố ý không đọc địa chỉ, tài khoản và khóa cloud từ `.env`, để chạy thử
+local không ghi nhầm vào dữ liệu thật. Chỉ overlay `infra/compose/cloud-*.yaml` mới đưa chúng vào container.
 
 | Dấu hiệu | Nguyên nhân thường gặp |
 | --- | --- |

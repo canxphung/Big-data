@@ -275,8 +275,10 @@ class StorageContractTest(unittest.TestCase):
         self.assertEqual(self._spark_constant(repo, 'GROUND_TRUTH_PHASES'), gt_schema['properties']['phase']['enum'])
         # Compose dùng cùng LAKE_URI mặc định và chủ thư mục (Q1 và spark_batch).
         compose = (repo / 'compose.yaml').read_text(encoding='utf-8')
-        # Một chỗ khai báo (anchor lake-env), dùng chung cho spark_bronze và spark_batch.
-        self.assertEqual(compose.count('LAKE_URI: ${LAKE_URI:-%s}' % lake['default_lake_uri']), 1)
+        # Một chỗ khai báo (anchor lake-env), dùng chung cho spark_bronze và spark_batch. Giá trị cố định, không đọc từ
+        # .env: lake cloud chỉ đến từ overlay infra/compose/cloud-lake.yaml (CLOUD=lake).
+        self.assertEqual(compose.count('LAKE_URI: %s\n' % lake['default_lake_uri']), 1)
+        self.assertNotIn('${LAKE_URI', compose)
         self.assertEqual(len(re.findall(r'<<: \[[^\]]*\*lake-env[^\]]*\]', compose)), 2)
         self.assertIn('LAKE_OWNER: %s' % lake['owner'], compose)
         self.assertEqual(compose.count('HADOOP_USER_NAME: %s' % lake['owner']), 2)

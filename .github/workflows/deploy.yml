@@ -1,9 +1,10 @@
 name: Deploy VM
 
 # CI đạt trên master thì bảo VM deploy đúng commit đó. Khóa SSH trong secret chỉ chạy được deploy/vm-deploy.sh trên VM
-# (forced command): VM tự kéo code từ GitHub, tự lấy .env từ Infisical, rồi `make up` với tham số ghi sẵn trên VM.
-# Workflow không gửi lệnh, file hay env nào khác. Cài đặt một lần từ máy dev: deploy/setup-github-deploy.sh
-# (docs/runbooks/server-deployment.md#tự-cập-nhật-từ-github). Chưa đặt secret VM_* thì bỏ qua.
+# (forced command): VM tự hỏi GitHub commit đã qua CI chưa, tự kéo code, tự lấy .env từ Infisical, rồi `make up` với tham
+# số ghi sẵn trên VM. Workflow không gửi lệnh, file hay env nào khác. Chạy tay (gh workflow run deploy.yml): deploy commit
+# mới nhất trên master đã qua CI, dùng để nạp lại .env sau khi sửa trên Infisical. Cài đặt một lần từ máy dev:
+# deploy/setup-github-deploy.sh (docs/runbooks/server-deployment.md#tự-cập-nhật-từ-github). Chưa đặt secret VM_* thì bỏ qua.
 on:
   workflow_run:
     workflows: [CI]
@@ -11,7 +12,8 @@ on:
     branches: [master]
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  actions: read   # chạy tay: tìm lượt CI đạt mới nhất
 
 concurrency:
   group: deploy-vm
@@ -31,11 +33,20 @@ jobs:
           VM_USER: ${{ secrets.VM_USER }}
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
           VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
-          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$VM_HOST" ] || [ -z "$VM_USER" ] || [ -z "$VM_SSH_KEY" ] || [ -z "$VM_KNOWN_HOSTS" ]; then
             echo "::notice::Chưa đặt secret VM_HOST, VM_USER, VM_SSH_KEY, VM_KNOWN_HOSTS: bỏ qua deploy."
             exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            DEPLOY_SHA=$RUN_SHA
+          else
+            DEPLOY_SHA=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=master&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty')
+            [ -n "$DEPLOY_SHA" ] || { echo "::error::Chưa có lượt CI đạt nào trên master."; exit 1; }
+            echo "::notice::Chạy tay: deploy commit mới nhất trên master đã qua CI: $DEPLOY_SHA"
           fi
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Commit không hợp lệ: $DEPLOY_SHA"; exit 1; }
           install -m 700 -d ~/.ssh

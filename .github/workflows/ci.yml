@@ -25,6 +25,7 @@ jobs:
       python: ${{ steps.filter.outputs.python }}
       bigdata: ${{ steps.filter.outputs.bigdata }}
       spark: ${{ steps.filter.outputs.spark }}
+      deploy: ${{ steps.filter.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -44,11 +45,19 @@ jobs:
             auth:
               - 'services/auth/**'
               - '.github/workflows/ci.yml'
+            # tests/unit còn kiểm overlay cloud (test_cloud_mode), .env.example (test_env_examples), script vận hành
+            # và deploy/vm-deploy.sh (test_vm_deploy): đổi các file đó cũng phải chạy lại.
             python:
               - 'services/core-operations/**'
               - 'tests/unit/**'
               - 'packages/contracts/**'
-              - '.github/workflows/ci.yml'
+              - 'compose.yaml'
+              - 'infra/compose/**'
+              - 'Makefile'
+              - '.env.example'
+              - 'scripts/**'
+              - 'deploy/**'
+              - '.github/workflows/**'
             bigdata:
               - 'bigdata/**'
               - 'packages/contracts/**'
@@ -61,6 +70,10 @@ jobs:
               - 'compose.yaml'
               - 'Makefile'
               - '.github/workflows/ci.yml'
+            deploy:
+              - 'deploy/**'
+              - '.github/workflows/**'
+              - 'tests/unit/test_vm_deploy.py'
 
   contracts:
     needs: changes
@@ -174,6 +187,23 @@ jobs:
           cache: pip
       - run: python3 -m pip install -r bigdata/simulator/requirements.txt -r bigdata/ingestion/requirements.txt -r services/core-operations/requirements.txt
       - run: make test-bigdata
+
+  # Script deploy chạy trên VM qua khóa SSH của GitHub và workflow gọi nó: lint cả hai, rồi chạy test trên repo đồ chơi
+  # (kể cả phần workflow, cần PyYAML). Cùng phiên bản shellcheck/actionlint đã chạy ở máy dev.
+  deploy:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python3 -m pip install pyyaml==6.0.3 shellcheck-py==0.11.0.1 actionlint-py==1.7.12.25
+      - run: shellcheck deploy/*.sh
+      - run: actionlint -color
+      - run: python3 -m unittest discover -s tests/unit -p 'test_vm_deploy.py' -v
 
   spark-transform:
     needs: changes

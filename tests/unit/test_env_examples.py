@@ -2,8 +2,9 @@
 
 - Mỗi biến `${VAR}` mà compose.yaml và các overlay Makefile dùng (server, dev-small, cloud-*) đều có trong .env.example gốc,
   dạng `KEY=` hoặc `# KEY=`, trừ biến do Makefile tự đặt.
-- .env.example không có khóa mà compose không dùng, và giá trị ghi trong đó bằng mặc định `${VAR:-x}` của compose
-  (trừ secret và biến bắt buộc).
+- .env.example không có khóa mà compose không dùng, và giá trị ghi trong đó bằng mặc định `${VAR:-x}` của compose.
+- Secret và biến bắt buộc (compose chỉ đọc bằng `${VAR:?...}`, không có mặc định, ví dụ địa chỉ/khóa cloud) ghi dạng
+  `KEY=` để trống, không comment: điền thiếu thì compose dừng với lời nhắc thay vì chạy với giá trị đoán.
 - Chỉ có 6 file example, đúng danh sách của bootstrap.sh / infisical_env.py: không có bản sao thứ hai.
 """
 import importlib.util
@@ -20,7 +21,7 @@ COMPOSE_FILES = ("compose.yaml", "infra/compose/server.yaml", "infra/compose/dev
                  *(f"infra/compose/cloud-{part}.yaml" for part in ("lake", "kafka", "cassandra", "redis", "mongo")))
 MAKE_MANAGED = {"VITE_AI_ENABLED"}          # Makefile đặt theo AI=1
 MAKE_MANAGED_PREFIXES = ("REPLAY_", "AGC_")  # make replay-intel-lab / replay-agc đặt từ SPEED/MOTES/COMPARTMENTS/FROM/TO_TIME
-NO_COMPOSE_DEFAULT = {"MONGO_PASSWORD", "MONGODB_URI", "JWT_SECRET", "POSTGRES_PASSWORD", "DOMAIN"}  # secret / bắt buộc
+SECRETS = {"MONGO_PASSWORD", "MONGODB_URI", "JWT_SECRET", "POSTGRES_PASSWORD", "DOMAIN"}
 _REF = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)(?:(:?[-?])([^}]*))?\}")
 _EXAMPLE_LINE = re.compile(r"^(#\s)?([A-Z_][A-Z0-9_]*)=(.*)$")
 
@@ -46,6 +47,11 @@ def example_entries():
     return entries
 
 
+def no_compose_default(refs):
+    """Secret và biến compose chỉ đọc mà không có mặc định (bắt buộc khi file chứa nó được dùng)."""
+    return SECRETS | {key for key, defaults in refs.items() if not defaults and not make_managed(key)}
+
+
 def make_managed(key):
     return key in MAKE_MANAGED or key.startswith(MAKE_MANAGED_PREFIXES)
 
@@ -66,8 +72,9 @@ class EnvExamplesTest(unittest.TestCase):
         for key, defaults in refs.items():
             self.assertLessEqual(len(defaults), 1, f"{key} có nhiều mặc định khác nhau trong compose: {defaults}")
         wrong = {}
+        required = no_compose_default(refs)
         for key, (_, value) in example_entries().items():
-            if key in NO_COMPOSE_DEFAULT:
+            if key in required:
                 continue
             if refs.get(key) != {value}:
                 wrong[key] = (value, sorted(refs.get(key, ())))
@@ -75,7 +82,7 @@ class EnvExamplesTest(unittest.TestCase):
 
     def test_required_values_stay_empty_in_example(self):
         entries = example_entries()
-        for key in NO_COMPOSE_DEFAULT:
+        for key in sorted(no_compose_default(compose_refs())):
             self.assertEqual(entries[key], (False, ""), key)
 
     def test_only_the_six_examples_exist(self):

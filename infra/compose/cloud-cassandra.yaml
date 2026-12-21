@@ -2,6 +2,16 @@
 # Tắt Cassandra local; cassandra_init tạo keyspace/bảng bằng driver Python (cqlsh 4.x không nối được Cosmos DB) trong image
 # của core, nên cần MODE=bigdata (mặc định).
 # Tài khoản Serverless cần COSMOS_CAPACITY_MODE=serverless để init không cấp throughput.
+# Mọi client Cassandra nhận địa chỉ, đăng nhập và TLS ở đây: compose.yaml cố ý không đọc chúng từ .env.
+x-cassandra-cloud-env: &cassandra-cloud-env
+  CASSANDRA_HOST: ${CASSANDRA_HOST:?đặt CASSANDRA_HOST trong .env (docs/runbooks/cloud-deployment.md)}
+  CASSANDRA_PORT: ${CASSANDRA_PORT:-9042}
+  CASSANDRA_USERNAME: ${CASSANDRA_USERNAME:?đặt CASSANDRA_USERNAME trong .env}
+  CASSANDRA_PASSWORD: ${CASSANDRA_PASSWORD:?đặt CASSANDRA_PASSWORD trong .env}
+  CASSANDRA_SSL: ${CASSANDRA_SSL:-false}
+  CASSANDRA_SSL_CA_FILE: ${CASSANDRA_SSL_CA_FILE:-}
+  CASSANDRA_SSL_CHECK_HOSTNAME: ${CASSANDRA_SSL_CHECK_HOSTNAME:-true}
+
 services:
   cassandra:
     profiles: !override [local-only]
@@ -10,12 +20,16 @@ services:
     build: !reset null
     entrypoint: !override [python, /scripts/apply_schema.py, /schema/schema.cql]
     environment:
-      CASSANDRA_HOST: ${CASSANDRA_HOST:?đặt CASSANDRA_HOST trong .env (docs/runbooks/cloud-deployment.md)}
-      CASSANDRA_USERNAME: ${CASSANDRA_USERNAME:?đặt CASSANDRA_USERNAME trong .env}
-      CASSANDRA_PASSWORD: ${CASSANDRA_PASSWORD:?đặt CASSANDRA_PASSWORD trong .env}
+      <<: *cassandra-cloud-env
       COSMOS_CAPACITY_MODE: ${COSMOS_CAPACITY_MODE:-provisioned}
       COSMOS_KEYSPACE_RUS: ${COSMOS_KEYSPACE_RUS:-1000}
     volumes:
       - ./infra/cassandra/apply_schema.py:/scripts/apply_schema.py:ro
       - ./packages/contracts/cql:/schema:ro
     depends_on: !reset {}
+  data_processor:
+    environment: *cassandra-cloud-env
+  spark_streaming:
+    environment: *cassandra-cloud-env
+  spark_batch:
+    environment: *cassandra-cloud-env

@@ -33,6 +33,27 @@ CLOUD_ENV = {
     "redis": {"REDIS_HOST": "r.example", "REDIS_PORT": "10000", "REDIS_PASSWORD": "redis-secret", "REDIS_SSL": "true"},
     "mongo": {"MONGODB_URI": "mongodb+srv://app:p%40ss@cluster.example/auth_db?retryWrites=true&w=majority"},
 }
+ALL_CLOUD_ENV = {k: v for part in PARTS for k, v in CLOUD_ENV[part].items()}
+# Giá trị client nhận khi phần đó chạy local (compose.yaml), cùng các khóa với CLOUD_ENV.
+LOCAL_ENV = {
+    "lake": {"LAKE_URI": "hdfs://namenode:8020/iot", "LAKE_S3_ENDPOINT": "", "LAKE_S3_ACCESS_KEY_ID": "",
+             "LAKE_S3_SECRET_ACCESS_KEY": ""},
+    "kafka": {"KAFKA_BOOTSTRAP_SERVERS": "kafka:9092", "KAFKA_SECURITY_PROTOCOL": "", "KAFKA_SASL_MECHANISM": "",
+              "KAFKA_SASL_USERNAME": "", "KAFKA_SASL_PASSWORD": ""},
+    "cassandra": {"CASSANDRA_HOST": "cassandra", "CASSANDRA_PORT": "9042", "CASSANDRA_USERNAME": "",
+                  "CASSANDRA_PASSWORD": ""},
+    "redis": {"REDIS_HOST": "redis", "REDIS_PORT": "6379", "REDIS_PASSWORD": "", "REDIS_SSL": "false"},
+    "mongo": {"MONGODB_URI": "mongodb://root:x@mongodb:27017/auth_db?authSource=admin"},
+}
+CLIENTS = {
+    "kafka": ("mqtt_bridge", "spark_bronze", "spark_streaming", "data_processor", "kafka_init"),
+    "lake": ("spark_bronze", "spark_batch", "hdfs_init"),
+    "cassandra": ("spark_streaming", "spark_batch", "data_processor", "cassandra_init"),
+    "redis": ("spark_bronze", "spark_streaming", "data_processor"),
+    "mongo": ("user_auth_service",),
+}
+# hdfs_init local là lệnh init của image Hadoop (LAKE_ROOT), không đọc LAKE_URI.
+LOCAL_CLIENTS = {**CLIENTS, "lake": ("spark_bronze", "spark_batch")}
 
 
 class CoreKafkaTest(unittest.TestCase):
@@ -89,36 +110,44 @@ class OverlayTest(unittest.TestCase):
             return json.loads(result.stdout)["services"]
         return result
 
+    def assert_endpoints(self, services, cloud_parts):
+        """Phần được bật dùng đúng giá trị cloud ở mọi client; phần không bật dùng container local."""
+        for part in PARTS:
+            for name in (CLIENTS if part in cloud_parts else LOCAL_CLIENTS)[part]:
+                env = services[name]["environment"]
+                expected = CLOUD_ENV[part] if part in cloud_parts else LOCAL_ENV[part]
+                for key, value in expected.items():
+                    # `config` viết `$` thành `$$`; container nhận lại một dấu `$`.
+                    self.assertEqual(env.get(key, "").replace("$$", "$"), value, (sorted(cloud_parts), name, key))
+
     def test_each_part_replaces_only_its_own_container(self):
         local = set(self.config((), {}))
         for size in range(1, len(PARTS) + 1):
             for parts in itertools.combinations(PARTS, size):
-                env = {k: v for part in parts for k, v in CLOUD_ENV[part].items()}
-                services = self.config(parts, env)
+                # .env có đủ thông tin của MỌI dịch vụ cloud, như máy đã chạy CLOUD=1: phần không chọn vẫn phải local.
+                services = self.config(parts, ALL_CLOUD_ENV)
                 removed = set().union(*(LOCAL_ONLY[part] for part in parts))
                 self.assertEqual(set(services), local - removed, parts)
+                self.assert_endpoints(services, set(parts))
                 # Không service nào còn chờ một container đã tắt, và các bước kiểm tra vẫn chặn pipeline.
                 for name, service in services.items():
                     self.assertFalse(set(service.get("depends_on") or {}) & removed, (parts, name))
                 self.assertLessEqual({"kafka_init", "hdfs_init"}, set(services["spark_bronze"]["depends_on"]))
                 self.assertLessEqual({"kafka_init", "cassandra_init"}, set(services["spark_streaming"]["depends_on"]))
 
+    def test_local_mode_ignores_cloud_settings_in_env(self):
+        # CLOUD=0 với .env chứa thông tin cloud thật: không client nào được nối ra cloud (ghi nhầm dữ liệu thật).
+        services = self.config((), ALL_CLOUD_ENV)
+        self.assertLessEqual({"kafka", "redis", "cassandra", "namenode", "datanode", "mongodb"}, set(services))
+        self.assert_endpoints(services, set())
+        secrets = [v for part in PARTS for k, v in CLOUD_ENV[part].items() if "PASSWORD" in k or "SECRET" in k]
+        for name, service in services.items():
+            values = [str(v).replace("$$", "$") for v in (service.get("environment") or {}).values()]
+            for secret in secrets:
+                self.assertFalse(any(secret in value for value in values), (name, secret))
+
     def test_every_client_gets_the_cloud_address(self):
-        services = self.config(PARTS, {k: v for part in PARTS for k, v in CLOUD_ENV[part].items()})
-        clients = {"KAFKA_BOOTSTRAP_SERVERS": ("mqtt_bridge", "spark_bronze", "spark_streaming", "data_processor",
-                                               "kafka_init"),
-                   "LAKE_URI": ("spark_bronze", "spark_batch", "hdfs_init"),
-                   "CASSANDRA_HOST": ("spark_streaming", "spark_batch", "data_processor", "cassandra_init"),
-                   "REDIS_HOST": ("spark_bronze", "spark_streaming", "data_processor"),
-                   "MONGODB_URI": ("user_auth_service",)}
-        wanted = {k: v for part in PARTS for k, v in CLOUD_ENV[part].items()}
-        for key, names in clients.items():
-            group = key.split("_")[0] + "_"
-            for name in names:
-                env = services[name]["environment"]
-                for other in (k for k in wanted if k.startswith(group)):
-                    # `config` viết `$` thành `$$`; container nhận lại một dấu `$`.
-                    self.assertEqual(env[other].replace("$$", "$"), wanted[other], (name, other))
+        self.assert_endpoints(self.config(PARTS, ALL_CLOUD_ENV), set(PARTS))
 
     def test_missing_settings_stop_before_anything_starts(self):
         for part in PARTS:

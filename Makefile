@@ -21,7 +21,9 @@ endif
 ifeq ($(AI)$(filter redis,$(CLOUD_ON)),1redis)
 $(error AI=1 chưa chạy được với CLOUD=redis: AI Service chỉ nối được Redis local)
 endif
-COMPOSE = docker compose -f compose.yaml $(foreach part,$(CLOUD_ON),-f infra/compose/cloud-$(part).yaml) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
+# Lệnh chạy job một lần (batch, verify) cũng phải mang overlay cloud: compose.yaml chỉ biết container local.
+CLOUD_FILES = $(foreach part,$(CLOUD_ON),-f infra/compose/cloud-$(part).yaml)
+COMPOSE = docker compose -f compose.yaml $(CLOUD_FILES) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
 
 .PHONY: cloud-check help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop agc-data replay-agc replay-agc-stop env-push env-pull env-check
 
@@ -168,7 +170,7 @@ logs:
 
 # Job batch chạy tay (ADR-0013): container riêng của service spark_batch, cùng volume batch_state với scheduler; lệnh
 # chạy qua `scheduler.py run`, chờ khóa batch nếu scheduler hay job khác đang chạy.
-BATCH_RUN = docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_batch
+BATCH_RUN = docker compose -f compose.yaml $(CLOUD_FILES) --profile pipeline run --rm --no-deps spark_batch
 LOCKED = python3 /opt/app/batch/scheduler.py run --name
 SUBMIT = /opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g
 JOB ?= daily
@@ -190,11 +192,11 @@ batch-status:
 
 LAST ?= 50000
 verify-bronze:
-	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_bronze \
+	docker compose -f compose.yaml $(CLOUD_FILES) --profile pipeline run --rm --no-deps spark_bronze \
 		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/streaming/verify_q1.py --last $(LAST)
 
 verify-archive:
-	docker compose -f compose.yaml --profile pipeline run --rm --no-deps spark_bronze \
+	docker compose -f compose.yaml $(CLOUD_FILES) --profile pipeline run --rm --no-deps spark_bronze \
 		/opt/spark/bin/spark-submit --master 'local[2]' --driver-memory 1g /opt/app/streaming/verify_q6.py \
 		$(if $(RUN_ID),--run-id $(RUN_ID))
 

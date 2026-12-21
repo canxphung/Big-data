@@ -147,12 +147,18 @@ Không cần vào VM. Mỗi lần push lên `master` và CI đạt, workflow [de
 VM và chỉ gửi `deploy <commit>`. Khóa của GitHub bị khóa vào một lệnh duy nhất là
 [deploy/vm-deploy.sh](../../deploy/vm-deploy.sh) (forced command). Script đó:
 
-1. kiểm commit nằm trên `master` của GitHub, rồi fast-forward tới đúng commit CI đã kiểm, không lùi về bản cũ hơn;
+1. kiểm commit nằm trên `master` của GitHub **và** đã có lượt CI (push lên `master`) đạt. VM tự hỏi API công khai của
+   GitHub, không tin người gửi, nên VM phải ra được `api.github.com`. Rồi đưa code về **đúng** commit đó;
 2. tự lấy 6 file `.env` từ Infisical (environment `prod`) bằng [infisical_env.py](../../scripts/infisical_env.py) và
    **ghi đè** bản trên VM. Sửa env trên Infisical, không sửa trên VM;
-3. chạy `make up` với tham số ghi sẵn trên VM, mặc định `CLOUD=1 PIPELINE=1 SERVER=1`.
+3. chạy `make up` với tham số ghi sẵn trên VM, mặc định `CLOUD=1 PIPELINE=1 SERVER=1`. Chỉ khi `make up` đạt, commit mới
+   được ghi nhận là đã deploy (`git config greenhouse.deployed` trên VM).
 
-Chạy lại tay: tab **Actions → Deploy VM → Run workflow**, hoặc `gh workflow run deploy.yml`.
+Commit cũ hơn bản đã deploy thành công thì bỏ qua, không chạy gì (không lùi bản). Lượt deploy hỏng không được ghi nhận,
+nên commit nằm giữa (ví dụ bản sửa lỗi) vẫn deploy được.
+
+Chạy lại tay, ví dụ sau khi sửa env trên Infisical: tab **Actions → Deploy VM → Run workflow**, hoặc
+`gh workflow run deploy.yml`. Lượt chạy tay deploy commit mới nhất trên `master` đã qua CI, không phải đầu nhánh.
 
 Cài một lần, chạy **trên máy dev** ở gốc repo. Cần `gh` đã đăng nhập, SSH được vào VM bằng khóa của bạn, và machine
 identity Infisical role **Viewer** (mục [Lưu env trên Infisical](#lưu-env-trên-infisical), bước 1):
@@ -169,8 +175,8 @@ trên VM (quyền 600), cài khóa deploy dạng `restrict,command="…/deploy/v
 khác bị từ chối, rồi đặt 4 secret của repo: `VM_HOST`, `VM_USER`, `VM_SSH_KEY`, `VM_KNOWN_HOSTS`. Thông tin Infisical
 lấy từ `~/.config/greenhouse/infisical.env` trên máy dev nếu có, không thì hỏi. Đổi tham số make: chạy lại script.
 
-- **Lộ secret của GitHub** thì người có khóa chỉ deploy lại được code đã có trên `master`: không mở được shell, không gửi
-  được file, env hay tham số make. Thu hồi: xóa dòng `github-deploy` trong `~/.ssh/authorized_keys` trên VM, hoặc chạy
+- **Lộ secret của GitHub** thì người có khóa chỉ deploy được commit đã có trên `master` và đã qua CI: không mở được
+  shell, không gửi được file, env hay tham số make. Thu hồi: xóa dòng `github-deploy` trong `~/.ssh/authorized_keys` trên VM, hoặc chạy
   lại script (thay bằng khóa mới).
 - **Ai push được lên `master` vẫn điều khiển được VM** (code chạy trong Docker, Docker tương đương root). Khóa hạn chế
   chỉ chặn trường hợp lộ secret, không thay cho việc giữ quyền push.
@@ -180,6 +186,8 @@ lấy từ `~/.config/greenhouse/infisical.env` trên máy dev nếu có, không
   đăng nhập SSH bằng khóa (mặc định khi tạo VM bằng khóa SSH).
 - Repo public nên **không** cài self-hosted runner lên VM: người ngoài có thể chạy code trên VM qua pull request.
 - Lượt deploy sau chờ lượt trước xong. VM có file tracked bị sửa tay hoặc nhánh lệch với GitHub thì dừng, không ghi đè.
-- `make up` lỗi (container chưa healthy sau 180 giây) thì workflow báo đỏ. Không tự quay lại bản cũ: xem log trên VM,
-  sửa rồi push lại. Lần đầu build image Spark/Hadoop trên VM mất khá lâu (workflow cho tối đa 90 phút).
+- `make up` lỗi (container chưa healthy sau 180 giây) thì workflow báo đỏ và commit không được ghi nhận. Không tự quay
+  lại bản cũ: xem log trên VM, sửa rồi push lại.
+- CI chỉ chạy các job liên quan tới file đổi trong lượt push. Push chỉ sửa tài liệu cũng "đạt" và kéo theo mọi commit
+  trước nó: nếu lượt CI trước hỏng, sửa lỗi trước rồi mới push thứ khác. Lần đầu build image Spark/Hadoop trên VM mất khá lâu (workflow cho tối đa 90 phút).
 - Chưa đặt secret `VM_*` thì workflow bỏ qua, không báo lỗi.

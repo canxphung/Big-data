@@ -15,6 +15,7 @@ fail() { echo "bootstrap: $*" >&2; exit 1; }
 as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi; }
 apt_get() { as_root env DEBIAN_FRONTEND=noninteractive apt-get -y -qq "$@"; }
 need_ubuntu() {
+  # shellcheck source=/dev/null
   . /etc/os-release
   [ "${ID:-}" = ubuntu ] || fail "chỉ tự cài trên Ubuntu; hãy cài tay $1"
 }
