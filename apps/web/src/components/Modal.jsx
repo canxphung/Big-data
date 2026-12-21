@@ -10,7 +10,7 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(", ");
 
-const Modal = ({ isOpen, onClose, title, children }) => {
+const Modal = ({ isOpen, onClose, title, children, panelClassName = "max-w-md" }) => {
   const titleId = useId();
   const dialogRef = useRef(null);
   const previousFocusRef = useRef(null);
@@ -86,7 +86,7 @@ const Modal = ({ isOpen, onClose, title, children }) => {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-surface p-5 text-ink shadow-md animate-fadeIn sm:p-6"
+        className={`relative max-h-[90vh] w-full overflow-y-auto rounded-xl border border-border bg-surface p-5 text-ink shadow-md animate-fadeIn sm:p-6 ${panelClassName}`}
       >
         <button
           type="button"

@@ -104,8 +104,13 @@ var publicReadPrefixes = []string{
 // coreServicePrefixes: các thao tác ghi tới đây cần role được phép (xem RequireRoleForWrites).
 var coreServicePrefixes = []string{"/api/v1/core-operations", "/api/v1/core-operation"}
 
-// auditReadPrefixes: GET/HEAD nhật ký điều khiển và xuất CSV cũng yêu cầu role trong CORE_WRITE_ROLES.
-var auditReadPrefixes = []string{"/api/v1/core-operations/audit-log", "/api/v1/core-operation/audit-log"}
+// auditReadPrefixes: GET/HEAD nhật ký điều khiển, xuất CSV và phân tích hiệu quả tưới cũng yêu cầu role trong CORE_WRITE_ROLES.
+var auditReadPrefixes = []string{
+	"/api/v1/core-operations/audit-log",
+	"/api/v1/core-operation/audit-log",
+	"/api/v1/core-operations/irrigation-analytics",
+	"/api/v1/core-operation/irrigation-analytics",
+}
 
 // Header danh tính nội bộ chỉ do gateway gắn từ JWT context; mọi giá trị client gửi đều bị xóa.
 const (

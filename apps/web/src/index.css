@@ -125,4 +125,13 @@
   .daily-print figure { break-inside: avoid; }
   .daily-print figure > div { overflow: visible; }
   .daily-print svg { min-width: 0; }
+  body:has(.irrigation-print) > :not(.irrigation-print) { display: none !important; }
+  body:has(.irrigation-print) { background: white; overflow: visible !important; }
+  .irrigation-print { display: block; print-color-adjust: exact; font-family: var(--font-sans); color: #0f172a; }
+  .irrigation-print section, .irrigation-print footer { break-inside: auto; }
+  .irrigation-print figure, .irrigation-print tr { break-inside: avoid; }
+  .irrigation-print figure > div { overflow: visible; }
+  .irrigation-print table { min-width: 0 !important; font-size: 9px; }
+  .irrigation-print thead { display: table-header-group; }
+  .irrigation-print svg { min-width: 0 !important; }
 }
