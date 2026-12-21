@@ -347,10 +347,12 @@ class TelegramRuntime:
 
         access_checker = None
         targets_provider = None
+        chat_migrator = None
         if auth_secret:
             try:
                 access_checker = self._get_access_checker()
                 targets_provider = access_checker.list_alert_targets
+                chat_migrator = access_checker.migrate_chat
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Không tạo được TelegramAccessChecker (%s)", type(exc).__name__)
 
@@ -396,6 +398,8 @@ class TelegramRuntime:
                     }
                     if targets_provider is not None:
                         alert_kwargs["targets_provider"] = targets_provider
+                    if chat_migrator is not None:
+                        alert_kwargs["chat_migrator"] = chat_migrator
                     alert_runner = self._alert_runner_factory(**alert_kwargs)
                     alert_runner.start()
                     self._alert_runner = alert_runner

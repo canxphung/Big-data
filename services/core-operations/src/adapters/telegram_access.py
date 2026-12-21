@@ -16,11 +16,13 @@ import json
 import logging
 import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -291,6 +293,30 @@ class HttpAuthUserLookup:
             raise AuthLookupError("Phản hồi targets không hợp lệ")
         return targets
 
+    def list_linked_chats(self) -> List[str]:
+        _, payload = self._request_json("GET", "/internal/telegram/chats")
+        chat_ids = (payload or {}).get("chatIds")
+        if not isinstance(chat_ids, list):
+            raise AuthLookupError("Phản hồi chats không hợp lệ")
+        cleaned: List[str] = []
+        for item in chat_ids:
+            norm = normalize_chat_id(item)
+            if norm:
+                cleaned.append(norm)
+        return cleaned
+
+    def migrate_chat(self, old_chat_id: str, new_chat_id: str) -> Dict[str, Any]:
+        old_norm = normalize_chat_id(old_chat_id)
+        new_norm = normalize_chat_id(new_chat_id)
+        if not old_norm or not new_norm or old_norm == new_norm:
+            raise AuthLookupError("ID chat di chuyển không hợp lệ")
+        _, payload = self._request_json(
+            "POST",
+            "/internal/telegram/chat/migrate",
+            payload={"oldChatId": old_norm, "newChatId": new_norm},
+        )
+        return payload or {"migrated": 0, "deduplicated": 0, "oldChatId": old_norm, "newChatId": new_norm}
+
     def get_link_stats(self) -> Optional[Dict[str, int]]:
         status, payload = self._request_json("GET", "/internal/telegram/stats", allow_statuses=frozenset({404}))
         if status != 200 or not payload:
@@ -312,6 +338,8 @@ class TelegramAccessChecker:
         write_roles: Optional[Iterable[str]] = None,
         user_map_error: Optional[str] = None,
         auth_configured: bool = True,
+        linked_chats_ttl_s: float = 15.0,
+        monotonic: Callable[[], float] = time.monotonic,
     ):
         self.user_map: Dict[str, str] = dict(user_map or {})
         self._auth_lookup = auth_lookup
@@ -321,6 +349,13 @@ class TelegramAccessChecker:
             self.write_roles = frozenset(r.strip() for r in write_roles if isinstance(r, str) and r.strip())
         self.user_map_error = user_map_error
         self.auth_configured = auth_configured
+        self.linked_chats_ttl_s = max(0.0, float(linked_chats_ttl_s))
+        self._monotonic = monotonic
+        self._chats_lock = threading.Lock()
+        self._known_chat_ids: Optional[Set[str]] = None
+        self._known_chat_ids_refresh_at = 0.0
+        self._known_chat_ids_version = 0
+        self._local_linked_chats: Dict[str, int] = {}
 
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None, timeout_s: float = 5.0) -> "TelegramAccessChecker":
@@ -435,6 +470,62 @@ class TelegramAccessChecker:
             can_control=can_control,
         )
 
+    def _has_chat_index(self) -> bool:
+        return bool(self.auth_configured and callable(getattr(self._auth_lookup, "list_linked_chats", None)))
+
+    def mark_chat_linked(self, chat_id: str) -> None:
+        norm = normalize_chat_id(chat_id)
+        if not norm:
+            return
+        with self._chats_lock:
+            self._known_chat_ids_version += 1
+            self._local_linked_chats[norm] = self._known_chat_ids_version
+            if self._known_chat_ids is not None:
+                self._known_chat_ids.add(norm)
+
+    def invalidate_linked_chats(self) -> None:
+        with self._chats_lock:
+            self._known_chat_ids_refresh_at = 0.0
+
+    def is_known_linked_chat(self, chat_id: Any) -> bool:
+        norm = normalize_chat_id(chat_id)
+        if not norm:
+            return False
+        if not self._has_chat_index():
+            with self._chats_lock:
+                return norm in self._local_linked_chats
+        now = self._monotonic()
+        with self._chats_lock:
+            if self._known_chat_ids is not None and now < self._known_chat_ids_refresh_at:
+                return norm in self._known_chat_ids or norm in self._local_linked_chats
+            fetch_started_version = self._known_chat_ids_version
+        list_fn = getattr(self._auth_lookup, "list_linked_chats")
+        try:
+            raw = list_fn() or []
+            fetched = {c for c in (normalize_chat_id(item) for item in raw) if c}
+        except Exception as exc:  # noqa: BLE001 - fail closed on unknown chats while auth is down
+            logger.warning("Không đọc được danh sách chat Telegram đã liên kết (%s)", type(exc).__name__)
+            with self._chats_lock:
+                self._known_chat_ids_refresh_at = self._monotonic() + min(self.linked_chats_ttl_s or 5.0, 5.0)
+                cached = self._known_chat_ids or set()
+                return norm in cached or norm in self._local_linked_chats
+        with self._chats_lock:
+            # Giữ lại các chat vừa /link hoặc migrate trong lúc request refresh đang chạy.
+            kept_local = {cid: ver for cid, ver in self._local_linked_chats.items() if ver > fetch_started_version}
+            self._local_linked_chats = kept_local
+            self._known_chat_ids = fetched | set(kept_local.keys())
+            self._known_chat_ids_refresh_at = self._monotonic() + self.linked_chats_ttl_s
+            return norm in self._known_chat_ids
+
+    def should_lookup_chat(self, chat_id: Any) -> bool:
+        """Trả True nếu nên gọi auth cho chat này (dùng để tránh gọi auth từ nhóm lạ)."""
+        norm = normalize_chat_id(chat_id)
+        if not norm:
+            return False
+        if not self._has_chat_index():
+            return True
+        return self.is_known_linked_chat(norm)
+
     def consume_link_code(
         self,
         code: str,
@@ -447,7 +538,7 @@ class TelegramAccessChecker:
         consume_fn = getattr(self._auth_lookup, "consume_link_code", None)
         if not self.auth_configured or not callable(consume_fn):
             return {"ok": False, "error": "not_configured"}
-        return consume_fn(
+        outcome = consume_fn(
             code=code,
             telegram_user_id=telegram_user_id,
             chat_id=chat_id,
@@ -455,12 +546,44 @@ class TelegramAccessChecker:
             chat_title=chat_title,
             telegram_username=telegram_username,
         )
+        if isinstance(outcome, Mapping) and outcome.get("ok") is True:
+            self.mark_chat_linked(chat_id)
+        return outcome
 
     def unlink_binding(self, telegram_user_id: str, chat_id: str) -> bool:
         unlink_fn = getattr(self._auth_lookup, "unlink_binding", None)
         if not self.auth_configured or not callable(unlink_fn):
             raise AuthLookupError("Chưa cấu hình TELEGRAM_AUTH_SECRET")
-        return bool(unlink_fn(telegram_user_id=telegram_user_id, chat_id=chat_id))
+        removed = bool(unlink_fn(telegram_user_id=telegram_user_id, chat_id=chat_id))
+        if removed:
+            self.invalidate_linked_chats()
+        return removed
+
+    def migrate_chat(self, old_chat_id: str, new_chat_id: str) -> Dict[str, Any]:
+        migrate_fn = getattr(self._auth_lookup, "migrate_chat", None)
+        if not self.auth_configured or not callable(migrate_fn):
+            raise AuthLookupError("Chưa cấu hình TELEGRAM_AUTH_SECRET")
+        old_norm = normalize_chat_id(old_chat_id)
+        new_norm = normalize_chat_id(new_chat_id)
+        if not old_norm or not new_norm or old_norm == new_norm:
+            raise AuthLookupError("ID chat di chuyển không hợp lệ")
+        result = migrate_fn(old_chat_id=old_norm, new_chat_id=new_norm)
+        migrated = int((result or {}).get("migrated") or 0) if isinstance(result, Mapping) else 0
+        deduplicated = int((result or {}).get("deduplicated") or 0) if isinstance(result, Mapping) else 0
+        with self._chats_lock:
+            was_known = (
+                (self._known_chat_ids is not None and old_norm in self._known_chat_ids)
+                or old_norm in self._local_linked_chats
+            )
+            if was_known or migrated > 0 or deduplicated > 0:
+                if self._known_chat_ids is not None:
+                    self._known_chat_ids.discard(old_norm)
+                    self._known_chat_ids.add(new_norm)
+                self._local_linked_chats.pop(old_norm, None)
+                self._known_chat_ids_version += 1
+                self._local_linked_chats[new_norm] = self._known_chat_ids_version
+                self._known_chat_ids_refresh_at = 0.0
+        return dict(result) if isinstance(result, Mapping) else {"migrated": migrated, "deduplicated": deduplicated}
 
     def list_alert_targets(self) -> List[Dict[str, Any]]:
         targets_fn = getattr(self._auth_lookup, "list_alert_targets", None)
@@ -510,14 +633,23 @@ class TelegramAccessChecker:
             )
 
         # Ưu tiên liên kết động trong DB (hỗ trợ nhiều nhóm/DM tự liên kết bằng /link <MÃ>).
-        # Khi người gửi là bot/ẩn danh hoặc chat không hợp lệ đã bị từ chối ở trên.
+        # Chỉ gọi auth tra cứu liên kết khi chat là chat vận hành hoặc đã có trong danh sách chat liên kết,
+        # để tránh phát sinh request tới auth và tránh bot lên tiếng trong nhóm lạ khi auth lỗi.
+        is_expected_chat = bool(expected and actual_chat == expected)
         if tg_user_id and self._auth_lookup is not None and callable(getattr(self._auth_lookup, "resolve_binding", None)):
-            if not (expected and actual_chat == expected and tg_user_id in self.user_map):
-                dynamic = self._resolve_dynamic_binding(actual_chat, tg_user_id, require_control)
-                if dynamic is not None:
-                    return dynamic
+            if not (is_expected_chat and tg_user_id in self.user_map):
+                has_index = self._has_chat_index()
+                is_known_linked = self.is_known_linked_chat(actual_chat)
+                if not is_expected_chat and has_index and not is_known_linked:
+                    return AccessDecision(False, "wrong_chat", "Chat này không được phép sử dụng bot vận hành.")
+                if is_known_linked or not has_index:
+                    dynamic = self._resolve_dynamic_binding(actual_chat, tg_user_id, require_control)
+                    if dynamic is not None:
+                        if dynamic.reason == "auth_unavailable" and not is_expected_chat and not is_known_linked:
+                            return AccessDecision(False, "wrong_chat", "Chat này không được phép sử dụng bot vận hành.")
+                        return dynamic
 
-        if not expected or actual_chat != expected:
+        if not is_expected_chat:
             return AccessDecision(False, "wrong_chat", "Chat này không được phép sử dụng bot vận hành.")
 
         if not tg_user_id:

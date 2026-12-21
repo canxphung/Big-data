@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const {
   TelegramLink,
   TelegramLinkCode,
+  TelegramIdentity,
   ALERT_SEVERITIES,
   ALERT_RULES,
   CHAT_TYPES,
@@ -250,6 +251,17 @@ async function updateUserLinkPreferences(userId, linkId, body) {
   return serializeLink(updated);
 }
 
+async function releaseIdentityIfUnused(telegramUserId, userId) {
+  if (!telegramUserId) return;
+  const stillLinked = await TelegramLink.findOne({ telegramUserId })
+    .select({ _id: 1 })
+    .lean();
+  if (!stillLinked) {
+    const filter = userId ? { telegramUserId, userId } : { telegramUserId };
+    await TelegramIdentity.deleteOne(filter);
+  }
+}
+
 async function deleteUserLink(userId, linkId) {
   await assertActiveUser(userId);
   if (!OBJECT_ID_RE.test(String(linkId || ''))) {
@@ -263,6 +275,7 @@ async function deleteUserLink(userId, linkId) {
     err.status = 404;
     throw err;
   }
+  await releaseIdentityIfUnused(deleted.telegramUserId, deleted.userId || userId);
   return { success: true, id: String(deleted._id) };
 }
 
@@ -308,12 +321,15 @@ async function consumeLinkCode({ code, telegramUserId, chatId, chatType, chatTit
   }
 
   // Một tài khoản Telegram chỉ được ánh xạ tới một tài khoản SmartWater duy nhất.
-  const conflict = await TelegramLink.findOne({
-    telegramUserId: tgUserId,
-    userId: { $ne: user._id }
-  }).select({ _id: 1 }).lean();
+  const [conflict, existingIdentity] = await Promise.all([
+    TelegramLink.findOne({
+      telegramUserId: tgUserId,
+      userId: { $ne: user._id }
+    }).select({ _id: 1 }).lean(),
+    TelegramIdentity.findOne({ telegramUserId: tgUserId }).select({ userId: 1 }).lean()
+  ]);
 
-  if (conflict) {
+  if (conflict || (existingIdentity && String(existingIdentity.userId) !== String(user._id))) {
     return { ok: false, status: 409, error: 'telegram_user_already_linked' };
   }
 
@@ -328,28 +344,54 @@ async function consumeLinkCode({ code, telegramUserId, chatId, chatType, chatTit
     return { ok: false, status: 404, error: 'invalid_or_expired_code' };
   }
 
+  // Giành quyền sở hữu telegramUserId bằng unique index để chặn hai yêu cầu song song từ hai user khác nhau.
+  try {
+    await TelegramIdentity.findOneAndUpdate(
+      { telegramUserId: tgUserId, userId: user._id },
+      { $setOnInsert: { telegramUserId: tgUserId, userId: user._id } },
+      { upsert: true, new: true }
+    );
+  } catch (err) {
+    if (err && err.code === 11000) {
+      const owner = await TelegramIdentity.findOne({ telegramUserId: tgUserId })
+        .select({ userId: 1 })
+        .lean();
+      if (!owner || String(owner.userId) !== String(user._id)) {
+        return { ok: false, status: 409, error: 'telegram_user_already_linked' };
+      }
+    } else {
+      throw err;
+    }
+  }
+
   const safeTitle = sanitizeText(chatTitle, 160);
   const safeUsername = sanitizeText(telegramUsername, 64).replace(/^@+/, '');
 
-  const link = await TelegramLink.findOneAndUpdate(
-    { userId: user._id, chatId: normChatId },
-    {
-      $set: {
-        telegramUserId: tgUserId,
-        chatType: normChatType,
-        chatTitle: safeTitle,
-        telegramUsername: safeUsername
+  let link;
+  try {
+    link = await TelegramLink.findOneAndUpdate(
+      { userId: user._id, chatId: normChatId },
+      {
+        $set: {
+          telegramUserId: tgUserId,
+          chatType: normChatType,
+          chatTitle: safeTitle,
+          telegramUsername: safeUsername
+        },
+        $setOnInsert: {
+          alertsEnabled: true,
+          severities: [...ALERT_SEVERITIES],
+          rules: [...ALERT_RULES],
+          notifyResolved: true,
+          greenhouses: []
+        }
       },
-      $setOnInsert: {
-        alertsEnabled: true,
-        severities: [...ALERT_SEVERITIES],
-        rules: [...ALERT_RULES],
-        notifyResolved: true,
-        greenhouses: []
-      }
-    },
-    { upsert: true, new: true, runValidators: true }
-  ).lean();
+      { upsert: true, new: true, runValidators: true }
+    ).lean();
+  } catch (err) {
+    await releaseIdentityIfUnused(tgUserId, user._id);
+    throw err;
+  }
 
   return {
     ok: true,
@@ -379,6 +421,10 @@ async function unlinkByTelegramIdentity({ telegramUserId, chatId }) {
     telegramUserId: tgUserId,
     chatId: normChatId
   }).lean();
+
+  if (deleted) {
+    await releaseIdentityIfUnused(tgUserId, deleted.userId);
+  }
 
   return { ok: true, status: 200, data: { removed: Boolean(deleted) } };
 }
@@ -457,6 +503,63 @@ async function listActiveAlertTargets() {
     }));
 }
 
+async function listLinkedChatIds() {
+  const chatIds = await TelegramLink.distinct('chatId');
+  return Array.isArray(chatIds) ? chatIds.map((id) => String(id)) : [];
+}
+
+async function migrateChatId({ oldChatId, newChatId }) {
+  const oldId = typeof oldChatId === 'string' || typeof oldChatId === 'number'
+    ? String(oldChatId).trim()
+    : '';
+  const newId = typeof newChatId === 'string' || typeof newChatId === 'number'
+    ? String(newChatId).trim()
+    : '';
+
+  if (!CHAT_ID_RE.test(oldId) || !CHAT_ID_RE.test(newId) || oldId === newId) {
+    return { ok: false, status: 400, error: 'invalid_chat_migration' };
+  }
+
+  const docs = await TelegramLink.find({ chatId: oldId })
+    .select({ _id: 1, userId: 1 })
+    .lean();
+
+  let migrated = 0;
+  let deduplicated = 0;
+  for (const doc of docs) {
+    const existing = await TelegramLink.findOne({ userId: doc.userId, chatId: newId })
+      .select({ _id: 1 })
+      .lean();
+    if (existing) {
+      await TelegramLink.deleteOne({ _id: doc._id });
+      deduplicated += 1;
+      continue;
+    }
+    try {
+      const updated = await TelegramLink.updateOne(
+        { _id: doc._id, chatId: oldId },
+        { $set: { chatId: newId, chatType: 'supergroup' } }
+      );
+      if (updated && updated.modifiedCount > 0) {
+        migrated += 1;
+      }
+    } catch (err) {
+      if (err && err.code === 11000) {
+        await TelegramLink.deleteOne({ _id: doc._id });
+        deduplicated += 1;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    data: { migrated, deduplicated, oldChatId: oldId, newChatId: newId }
+  };
+}
+
 async function getLinkStats() {
   const [distinctChats, distinctUsers, activeAlertTargets] = await Promise.all([
     TelegramLink.distinct('chatId'),
@@ -484,5 +587,7 @@ module.exports = {
   unlinkByTelegramIdentity,
   resolveTelegramBinding,
   listActiveAlertTargets,
+  listLinkedChatIds,
+  migrateChatId,
   getLinkStats
 };

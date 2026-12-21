@@ -122,11 +122,33 @@ class _Partition:
     completed: dict = field(default_factory=dict)
 
 
+# Chỉ bỏ qua lỗi 403 cho chat động khi chính người dùng chặn bot hoặc tài khoản bị ngừng hoạt động.
+# Lỗi 401 (token sai/thu hồi), 403 (bot bị xóa khỏi nhóm, thiếu quyền) hoặc mọi lỗi ở chat vận hành cũ
+# đều phải thử lại để tránh mất cảnh báo khi sự cố được khắc phục.
+_USER_UNREACHABLE_403_MARKERS = (
+    "bot was blocked by the user",
+    "user is deactivated",
+)
+DEFAULT_GLOBAL_MIN_SEND_INTERVAL_S = 1.0 / 25.0
+MAX_MIGRATION_HOPS = 3
+
+
+def _is_skippable_chat_error(exc: TelegramError, chat_id: str, legacy_chat_id: str) -> bool:
+    if legacy_chat_id and chat_id == legacy_chat_id:
+        return False
+    if exc.status != 403:
+        return False
+    desc = str(exc).lower()
+    return any(marker in desc for marker in _USER_UNREACHABLE_403_MARKERS)
+
+
 class TelegramAlertRunner(threading.Thread):
     def __init__(self, *, client, redis, consumer_factory: Callable[[], Any], settings, keyboard_for=None,
                  targets_provider: Optional[Callable[[], list]] = None, targets_ttl_s: float = 15.0,
+                 chat_migrator: Optional[Callable[[str, str], Any]] = None,
                  batch_window_s: float = 4.0, stale_after_s: float = 600.0, dedupe_ttl_s: int = 7 * 86400,
-                 min_send_interval_s: float = 1.0, error_backoff_s: float = 5.0, poll_timeout_s: float = 1.0,
+                 min_send_interval_s: float = 1.0, global_min_send_interval_s: Optional[float] = None,
+                 error_backoff_s: float = 5.0, poll_timeout_s: float = 1.0,
                  max_items: int = 5, max_message_chars: int = 4000, clock: Callable[[], datetime] = utc_now,
                  monotonic: Callable[[], float] = time.monotonic, replay_greenhouses=None):
         super().__init__(name="telegram-alerts", daemon=True)
@@ -137,10 +159,15 @@ class TelegramAlertRunner(threading.Thread):
         self.keyboard_for = keyboard_for
         self.targets_provider = targets_provider
         self.targets_ttl_s = max(0.0, float(targets_ttl_s))
+        self.chat_migrator = chat_migrator
         self.batch_window_s = float(batch_window_s)
         self.stale_after_s = float(stale_after_s)
         self.dedupe_ttl_s = int(dedupe_ttl_s)
         self.min_send_interval_s = float(min_send_interval_s)
+        if global_min_send_interval_s is None:
+            self.global_min_send_interval_s = min(self.min_send_interval_s, DEFAULT_GLOBAL_MIN_SEND_INTERVAL_S)
+        else:
+            self.global_min_send_interval_s = max(0.0, float(global_min_send_interval_s))
         self.error_backoff_s = float(error_backoff_s)
         self.poll_timeout_s = float(poll_timeout_s)
         self.max_items = max(1, int(max_items))
@@ -153,9 +180,15 @@ class TelegramAlertRunner(threading.Thread):
         self._batches: Dict[tuple, _Batch] = {}
         self._partitions: Dict[tuple, _Partition] = {}
         self._pending_dedupe: Dict[str, _Batch] = {}
+        # _next_send_at là cổng toàn cục (429/401 backoff + nhịp gửi toàn cục ~25 tin/giây);
+        # _chat_next_send_at giới hạn nhịp min_send_interval_s theo từng chat riêng biệt.
         self._next_send_at = 0.0
+        self._chat_next_send_at: Dict[str, float] = {}
         self._cached_dynamic_targets: list = []
         self._dynamic_targets_refresh_at = 0.0
+        self._chat_redirects: Dict[str, str] = {}
+        self._pending_migrations: Dict[str, str] = {}
+        self._pending_migrations_retry_at = 0.0
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -249,19 +282,73 @@ class TelegramAlertRunner(threading.Thread):
             self._dynamic_targets_refresh_at = now + min(self.targets_ttl_s or 5.0, 5.0)
         return self._cached_dynamic_targets
 
+    def _resolve_chat_id(self, chat_id: str) -> str:
+        current = str(chat_id)
+        seen = set()
+        while current in self._chat_redirects and current not in seen:
+            seen.add(current)
+            nxt = self._chat_redirects[current]
+            if not nxt or nxt == current:
+                break
+            current = nxt
+        return current
+
+    def _flush_pending_migrations(self) -> None:
+        if not self._pending_migrations or self.chat_migrator is None:
+            return
+        now = self._monotonic()
+        if now < self._pending_migrations_retry_at:
+            return
+        failed: Dict[str, str] = {}
+        for old_id, new_id in list(self._pending_migrations.items()):
+            try:
+                self.chat_migrator(old_id, new_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Thử lại cập nhật migrate Telegram %s -> %s lỗi (%s)",
+                               old_id, new_id, type(exc).__name__)
+                failed[old_id] = new_id
+        self._pending_migrations = failed
+        if failed:
+            self._pending_migrations_retry_at = now + max(1.0, self.error_backoff_s)
+
+    def _register_chat_migration(self, old_chat_id: str, new_chat_id: str, legacy_chat_id: str) -> None:
+        self._chat_redirects[old_chat_id] = new_chat_id
+        self._dynamic_targets_refresh_at = 0.0
+        if legacy_chat_id and self._resolve_chat_id(legacy_chat_id) == new_chat_id and old_chat_id == legacy_chat_id:
+            logger.warning(
+                "Nhóm vận hành TELEGRAM_CHAT_ID đã nâng cấp lên supergroup %s; "
+                "tạm chuyển hướng tự động, hãy cập nhật biến môi trường TELEGRAM_CHAT_ID=%s.",
+                new_chat_id, new_chat_id,
+            )
+        else:
+            logger.info("Chat Telegram %s đã nâng cấp lên supergroup %s", old_chat_id, new_chat_id)
+        if self.chat_migrator is None:
+            return
+        try:
+            self.chat_migrator(old_chat_id, new_chat_id)
+            self._pending_migrations.pop(old_chat_id, None)
+        except Exception as exc:  # noqa: BLE001 - giữ redirect trong bộ nhớ và thử lưu DB lại sau
+            logger.warning("Không lưu được migrate Telegram %s -> %s vào auth (%s); sẽ thử lại",
+                           old_chat_id, new_chat_id, type(exc).__name__)
+            self._pending_migrations[old_chat_id] = new_chat_id
+            self._pending_migrations_retry_at = self._monotonic() + max(1.0, self.error_backoff_s)
+
     def _targets_by_chat(self, snapshot: Mapping[str, Any]) -> Dict[str, list]:
         grouped: Dict[str, list] = {}
         legacy_chat = snapshot.get("chat_id") or ""
         if legacy_chat:
-            grouped.setdefault(legacy_chat, []).append({
-                "chat_id": legacy_chat,
+            resolved_legacy = self._resolve_chat_id(legacy_chat)
+            grouped.setdefault(resolved_legacy, []).append({
+                "chat_id": resolved_legacy,
                 "severities": snapshot["severities"],
                 "rules": snapshot["rules"],
                 "notify_resolved": snapshot["notify_resolved"],
                 "greenhouses": None,
             })
         for target in self._load_dynamic_targets():
-            grouped.setdefault(target["chat_id"], []).append(target)
+            resolved = self._resolve_chat_id(target["chat_id"])
+            item = target if resolved == target["chat_id"] else {**target, "chat_id": resolved}
+            grouped.setdefault(resolved, []).append(item)
         return grouped
 
     @staticmethod
@@ -323,18 +410,26 @@ class TelegramAlertRunner(threading.Thread):
             record.pending_count += 1
             accepted += 1
 
-        if accepted == 0:
+        if accepted == 0 and record.pending_count == 0:
             self._mark_done(record)
             return "duplicate" if had_duplicate else "filtered"
         return "batched"
 
     def _flush_ready(self, snapshot: Mapping[str, Any]) -> float:
+        self._flush_pending_migrations()
+        legacy_chat_id = snapshot.get("chat_id") or ""
         while self._batches and not self._stop_event.is_set():
             now = self._monotonic()
             ready_batches = []
             soonest = None
             for batch in self._batches.values():
-                available_at = max(batch.created_at + self.batch_window_s, batch.next_attempt, self._next_send_at)
+                effective_chat = self._resolve_chat_id(batch.chat_id)
+                available_at = max(
+                    batch.created_at + self.batch_window_s,
+                    batch.next_attempt,
+                    self._next_send_at,
+                    self._chat_next_send_at.get(effective_chat, 0.0),
+                )
                 if now >= available_at:
                     ready_batches.append(batch)
                 elif soonest is None or available_at < soonest:
@@ -343,8 +438,9 @@ class TelegramAlertRunner(threading.Thread):
                 return max(0.0, (soonest - now)) if soonest is not None else self.poll_timeout_s
 
             batch = min(ready_batches, key=lambda item: item.created_at)
+            target_chat_id = self._resolve_chat_id(batch.chat_id)
             targets = self._targets_by_chat(snapshot)
-            chat_specs = targets.get(batch.chat_id, ())
+            chat_specs = targets.get(target_chat_id) or targets.get(batch.chat_id, ())
             entries = [
                 entry for entry in batch.entries
                 if self._is_base_eligible(entry.alert)
@@ -353,35 +449,93 @@ class TelegramAlertRunner(threading.Thread):
             if not entries:
                 self._finish_batch(batch)
                 continue
-            try:
-                self._send(batch, entries, batch.chat_id)
-            except TelegramError as exc:
-                if not exc.retryable:
-                    logger.warning("Bỏ qua cảnh báo cho chat %s do lỗi không thể thử lại: %s",
-                                   batch.chat_id, exc)
-                    self._finish_batch(batch)
-                    continue
-                delay = exc.retry_after_s if exc.retry_after_s is not None else self.error_backoff_s
-                batch.next_attempt = self._monotonic() + max(0.0, delay)
-                batch.failed = True
-                if exc.status == 429 or exc.retry_after_s is not None:
-                    self._next_send_at = max(self._next_send_at, batch.next_attempt)
-                logger.warning("Gửi cảnh báo Telegram lỗi (retryable=%s), thử lại sau %s giây: %s",
-                               exc.retryable, delay, exc)
-                if len(ready_batches) == 1:
-                    return max(0.0, delay)
+
+            attempted_chats = set()
+            sent_ok = False
+            skip_batch = False
+            retry_delay: Optional[float] = None
+            while len(attempted_chats) < MAX_MIGRATION_HOPS:
+                if target_chat_id != batch.chat_id:
+                    deduped_entries = []
+                    for entry in entries:
+                        alt_key = self._dedupe_key(entry.alert, target_chat_id)
+                        pending_owner = self._pending_dedupe.get(alt_key)
+                        if (pending_owner is not None and pending_owner is not batch) or (
+                            self.redis.get(alt_key) is not None
+                        ):
+                            continue
+                        deduped_entries.append(entry)
+                    entries = deduped_entries
+                    if not entries:
+                        skip_batch = True
+                        break
+                attempted_chats.add(target_chat_id)
+                try:
+                    self._send(batch, entries, target_chat_id)
+                    sent_ok = True
+                    break
+                except TelegramError as exc:
+                    migrate_to = str(exc.migrate_to_chat_id or "").strip()
+                    if migrate_to and migrate_to not in attempted_chats and len(attempted_chats) < MAX_MIGRATION_HOPS:
+                        self._register_chat_migration(target_chat_id, migrate_to, legacy_chat_id)
+                        target_chat_id = migrate_to
+                        continue
+                    if not exc.retryable and _is_skippable_chat_error(exc, target_chat_id, legacy_chat_id):
+                        logger.warning(
+                            "Bỏ qua cảnh báo cho chat %s do người dùng chặn bot hoặc ngừng hoạt động: %s",
+                            target_chat_id, exc,
+                        )
+                        skip_batch = True
+                        break
+                    delay = exc.retry_after_s if exc.retry_after_s is not None else self.error_backoff_s
+                    batch.next_attempt = self._monotonic() + max(0.0, delay)
+                    batch.failed = True
+                    if exc.status in (401, 429) or exc.retry_after_s is not None:
+                        self._next_send_at = max(self._next_send_at, batch.next_attempt)
+                    if exc.status == 401:
+                        logger.error(
+                            "Token Telegram không hợp lệ hoặc đã bị thu hồi (HTTP 401); giữ cảnh báo và thử lại sau %s giây: %s",
+                            delay, exc,
+                        )
+                    else:
+                        logger.warning(
+                            "Gửi cảnh báo Telegram lỗi (status=%s, retryable=%s), thử lại sau %s giây: %s",
+                            exc.status, exc.retryable, delay, exc,
+                        )
+                    retry_delay = max(0.0, delay)
+                    break
+                except Exception:
+                    batch.next_attempt = self._monotonic() + self.error_backoff_s
+                    batch.failed = True
+                    logger.exception("Gửi cảnh báo Telegram gặp lỗi không xác định; thử lại")
+                    retry_delay = self.error_backoff_s
+                    break
+
+            if skip_batch:
+                self._finish_batch(batch)
                 continue
-            except Exception:
-                batch.next_attempt = self._monotonic() + self.error_backoff_s
-                batch.failed = True
-                logger.exception("Gửi cảnh báo Telegram gặp lỗi không xác định; thử lại")
+            if not sent_ok:
                 if len(ready_batches) == 1:
-                    return self.error_backoff_s
+                    return retry_delay if retry_delay is not None else self.error_backoff_s
                 continue
+
             for entry in entries:
                 self.redis.set(entry.dedupe_key, "1", ex=self.dedupe_ttl_s, nx=True)
+                if target_chat_id != entry.chat_id:
+                    self.redis.set(self._dedupe_key(entry.alert, target_chat_id), "1", ex=self.dedupe_ttl_s, nx=True)
             self._finish_batch(batch)
-            self._next_send_at = max(self._next_send_at, self._monotonic() + self.min_send_interval_s)
+            sent_at = self._monotonic()
+            if self.min_send_interval_s > 0:
+                self._chat_next_send_at[target_chat_id] = max(
+                    self._chat_next_send_at.get(target_chat_id, 0.0),
+                    sent_at + self.min_send_interval_s,
+                )
+                if len(self._chat_next_send_at) > 512:
+                    self._chat_next_send_at = {
+                        cid: ts for cid, ts in self._chat_next_send_at.items() if ts > sent_at
+                    }
+            if self.global_min_send_interval_s > 0:
+                self._next_send_at = max(self._next_send_at, sent_at + self.global_min_send_interval_s)
         return self.poll_timeout_s
 
     def _send(self, batch: _Batch, entries, chat_id: str) -> None:

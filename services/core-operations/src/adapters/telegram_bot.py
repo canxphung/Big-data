@@ -519,7 +519,44 @@ class TelegramBotRunner(threading.Thread):
             if self._has_lease and not self._lease_lost.is_set():
                 self._commit_offset(update_id + 1)
 
+    def _handle_chat_migration(self, old_chat_id: str, new_chat_id: str) -> None:
+        if not self._supports_self_link() or not callable(getattr(self.access, "migrate_chat", None)):
+            return
+        should_lookup = getattr(self.access, "should_lookup_chat", None)
+        if callable(should_lookup) and not should_lookup(old_chat_id):
+            return
+        try:
+            result = self.access.migrate_chat(old_chat_id, new_chat_id)
+            migrated = int((result or {}).get("migrated") or 0) if isinstance(result, Mapping) else 0
+            dedup = int((result or {}).get("deduplicated") or 0) if isinstance(result, Mapping) else 0
+            if migrated or dedup:
+                logger.info(
+                    "Đã chuyển liên kết Telegram %s -> %s (migrated=%d, deduplicated=%d)",
+                    old_chat_id, new_chat_id, migrated, dedup,
+                )
+        except Exception as exc:  # noqa: BLE001 - alert runner cũng sẽ thử lại khi gặp migrate_to_chat_id
+            logger.warning(
+                "Chuyển liên kết Telegram %s -> %s thất bại (%s)",
+                old_chat_id, new_chat_id, type(exc).__name__,
+            )
+
     def _handle_message(self, message: Mapping[str, Any], expected_chat_id: str) -> None:
+        # Xử lý tin dịch vụ khi Telegram nâng nhóm thường lên supergroup (không có trường text).
+        migrate_to = normalize_chat_id(message.get("migrate_to_chat_id"))
+        if migrate_to:
+            chat_obj = message.get("chat")
+            old_chat = normalize_chat_id(chat_obj.get("id")) if isinstance(chat_obj, Mapping) else None
+            if old_chat and old_chat != migrate_to:
+                self._handle_chat_migration(old_chat, migrate_to)
+            return
+        migrate_from = normalize_chat_id(message.get("migrate_from_chat_id"))
+        if migrate_from:
+            chat_obj = message.get("chat")
+            new_chat = normalize_chat_id(chat_obj.get("id")) if isinstance(chat_obj, Mapping) else None
+            if new_chat and migrate_from != new_chat:
+                self._handle_chat_migration(migrate_from, new_chat)
+            return
+
         text = message.get("text")
         if not isinstance(text, str):
             return
@@ -690,6 +727,9 @@ class TelegramBotRunner(threading.Thread):
             return
         if not self._supports_self_link():
             self._send(actual_chat, "⛔ Tính năng hủy liên kết động chưa được cấu hình trên máy chủ.")
+            return
+        should_lookup = getattr(self.access, "should_lookup_chat", None)
+        if callable(should_lookup) and not should_lookup(actual_chat):
             return
         try:
             removed = self.access.unlink_binding(tg_user_id, actual_chat)

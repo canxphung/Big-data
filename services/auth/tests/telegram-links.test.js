@@ -3,7 +3,7 @@ const jwt = require('jsonwebtoken');
 const request = require('supertest');
 const app = require('../src/app');
 const User = require('../src/core/users/user.model');
-const { TelegramLink, TelegramLinkCode } = require('../src/core/telegram/telegram.models');
+const { TelegramLink, TelegramLinkCode, TelegramIdentity } = require('../src/core/telegram/telegram.models');
 const { hashLinkCode } = require('../src/core/telegram/telegram.service');
 const config = require('../src/infrastructure/config');
 
@@ -187,6 +187,7 @@ describe('Telegram self-linking user and internal routes', () => {
 
     // Conflict: telegramUserId already linked to USER_B.
     jest.spyOn(TelegramLink, 'findOne').mockReturnValueOnce(mockQuery({ _id: LINK_ID, userId: USER_B }));
+    jest.spyOn(TelegramIdentity, 'findOne').mockReturnValueOnce(mockQuery(null));
     const conflict = await request(app)
       .post('/internal/telegram/link/consume')
       .set('X-Telegram-Auth-Secret', SECRET)
@@ -200,9 +201,11 @@ describe('Telegram self-linking user and internal routes', () => {
     expect(conflict.statusCode).toBe(409);
     expect(conflict.body).toEqual({ error: 'telegram_user_already_linked' });
 
-    // No conflict -> atomically consumes code and upserts link.
+    // No conflict -> atomically consumes code, claims identity, and upserts link.
     jest.spyOn(TelegramLink, 'findOne').mockReturnValueOnce(mockQuery(null));
+    jest.spyOn(TelegramIdentity, 'findOne').mockReturnValueOnce(mockQuery(null));
     jest.spyOn(TelegramLinkCode, 'findOneAndUpdate').mockReturnValue(mockQuery({ _id: CODE_ID, userId: USER_A }));
+    jest.spyOn(TelegramIdentity, 'findOneAndUpdate').mockReturnValue(mockQuery({ telegramUserId: '777', userId: USER_A }));
     jest.spyOn(TelegramLink, 'findOneAndUpdate').mockReturnValue(mockQuery({
       _id: LINK_ID,
       userId: USER_A,
@@ -305,12 +308,156 @@ describe('Telegram self-linking user and internal routes', () => {
       activeAlertTargets: 2
     });
 
-    jest.spyOn(TelegramLink, 'findOneAndDelete').mockReturnValue(mockQuery({ _id: LINK_ID }));
+    jest.spyOn(TelegramLink, 'findOneAndDelete').mockReturnValue(mockQuery({
+      _id: LINK_ID,
+      userId: USER_A,
+      telegramUserId: '777'
+    }));
+    jest.spyOn(TelegramLink, 'findOne').mockReturnValueOnce(mockQuery(null));
+    const delIdentityForUnlink = jest.spyOn(TelegramIdentity, 'deleteOne').mockResolvedValueOnce({ deletedCount: 1 });
     const unlinked = await request(app)
       .post('/internal/telegram/unlink')
       .set('X-Telegram-Auth-Secret', SECRET)
       .send({ telegramUserId: '777', chatId: '-100999' });
     expect(unlinked.statusCode).toBe(200);
     expect(unlinked.body).toEqual({ removed: true });
+    expect(delIdentityForUnlink).toHaveBeenCalledWith({ telegramUserId: '777', userId: USER_A });
+  });
+
+  test('enforces single SmartWater account per telegramUserId under concurrent consume via unique identity index', async () => {
+    const code = 'RACE123456';
+    const indexes = TelegramIdentity.schema.path('telegramUserId').options;
+    expect(indexes.unique).toBe(true);
+
+    jest.spyOn(TelegramLinkCode, 'findOne').mockReturnValue(mockQuery({
+      _id: CODE_ID,
+      userId: USER_A,
+      codeHash: hashLinkCode(code),
+      usedAt: null,
+      expiresAt: new Date(Date.now() + 60_000)
+    }));
+    jest.spyOn(User, 'findById').mockReturnValue(mockQuery({ _id: USER_A, isActive: true, role: 'user' }));
+    jest.spyOn(TelegramLink, 'findOne').mockReturnValue(mockQuery(null));
+    jest.spyOn(TelegramLinkCode, 'findOneAndUpdate').mockReturnValue(mockQuery({ _id: CODE_ID, userId: USER_A }));
+
+    // Parallel race lost to USER_B (duplicate key error on unique telegramUserId).
+    const dupErr = Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
+    jest.spyOn(TelegramIdentity, 'findOneAndUpdate').mockReturnValueOnce({
+      lean: jest.fn().mockRejectedValue(dupErr),
+      then: (_res, rej) => Promise.reject(dupErr).catch(rej)
+    });
+    jest.spyOn(TelegramIdentity, 'findOne')
+      .mockReturnValueOnce(mockQuery(null))
+      .mockReturnValueOnce(mockQuery({ userId: USER_B }));
+    const linkUpsertSpy = jest.spyOn(TelegramLink, 'findOneAndUpdate');
+
+    const lost = await request(app)
+      .post('/internal/telegram/link/consume')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .send({ code, telegramUserId: '777', chatId: '-100111', chatType: 'group' });
+    expect(lost.statusCode).toBe(409);
+    expect(lost.body).toEqual({ error: 'telegram_user_already_linked' });
+    expect(linkUpsertSpy).not.toHaveBeenCalled();
+
+    // Parallel race with SAME user (USER_A linking DM and group simultaneously) succeeds.
+    jest.spyOn(TelegramIdentity, 'findOneAndUpdate').mockRejectedValueOnce(dupErr);
+    jest.spyOn(TelegramIdentity, 'findOne')
+      .mockReturnValueOnce(mockQuery(null))
+      .mockReturnValueOnce(mockQuery({ userId: USER_A }));
+    linkUpsertSpy.mockReturnValueOnce(mockQuery({
+      _id: LINK_ID,
+      userId: USER_A,
+      telegramUserId: '777',
+      chatId: '-100222',
+      chatType: 'group'
+    }));
+
+    const sameUser = await request(app)
+      .post('/internal/telegram/link/consume')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .send({ code, telegramUserId: '777', chatId: '-100222', chatType: 'group' });
+    expect(sameUser.statusCode).toBe(200);
+    expect(sameUser.body.userId).toBe(USER_A);
+  });
+
+  test('releases TelegramIdentity only when the last link for that telegramUserId is removed', async () => {
+    jest.spyOn(User, 'findById').mockReturnValue(mockQuery({ _id: USER_A, isActive: true, role: 'user' }));
+    const delIdentitySpy = jest.spyOn(TelegramIdentity, 'deleteOne').mockResolvedValue({ deletedCount: 1 });
+
+    // Still has another link -> keep identity lock.
+    jest.spyOn(TelegramLink, 'findOneAndDelete').mockReturnValueOnce(mockQuery({
+      _id: LINK_ID,
+      userId: USER_A,
+      telegramUserId: '777'
+    }));
+    jest.spyOn(TelegramLink, 'findOne').mockReturnValueOnce(mockQuery({ _id: 'other' }));
+    const kept = await request(app)
+      .delete(`/api/v1/users/me/telegram/links/${LINK_ID}`)
+      .set('Authorization', `Bearer ${makeAccessToken(USER_A)}`);
+    expect(kept.statusCode).toBe(200);
+    expect(delIdentitySpy).not.toHaveBeenCalled();
+
+    // Last link removed -> release identity lock so user can re-link later.
+    jest.spyOn(TelegramLink, 'findOneAndDelete').mockReturnValueOnce(mockQuery({
+      _id: LINK_ID,
+      userId: USER_A,
+      telegramUserId: '777'
+    }));
+    jest.spyOn(TelegramLink, 'findOne').mockReturnValueOnce(mockQuery(null));
+    const released = await request(app)
+      .delete(`/api/v1/users/me/telegram/links/${LINK_ID}`)
+      .set('Authorization', `Bearer ${makeAccessToken(USER_A)}`);
+    expect(released.statusCode).toBe(200);
+    expect(delIdentitySpy).toHaveBeenCalledWith({ telegramUserId: '777', userId: USER_A });
+  });
+
+  test('internal chats and chat/migrate routes enforce secret and handle supergroup upgrades', async () => {
+    const blocked = await request(app)
+      .get('/internal/telegram/chats')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .set('X-Gateway-Service', 'user-auth');
+    expect(blocked.statusCode).toBe(403);
+
+    jest.spyOn(TelegramLink, 'distinct').mockResolvedValueOnce(['-12345', '555']);
+    const chatsRes = await request(app)
+      .get('/internal/telegram/chats')
+      .set('X-Telegram-Auth-Secret', SECRET);
+    expect(chatsRes.statusCode).toBe(200);
+    expect(chatsRes.body).toEqual({ chatIds: ['-12345', '555'] });
+
+    const invalidMig = await request(app)
+      .post('/internal/telegram/chat/migrate')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .send({ oldChatId: '-12345', newChatId: '-12345' });
+    expect(invalidMig.statusCode).toBe(400);
+
+    const linkA = new mongoose.Types.ObjectId();
+    const linkB = new mongoose.Types.ObjectId();
+    jest.spyOn(TelegramLink, 'find').mockReturnValueOnce(mockQuery([
+      { _id: linkA, userId: USER_A },
+      { _id: linkB, userId: USER_B }
+    ]));
+    jest.spyOn(TelegramLink, 'findOne')
+      .mockReturnValueOnce(mockQuery(null)) // USER_A not yet linked to new supergroup
+      .mockReturnValueOnce(mockQuery({ _id: new mongoose.Types.ObjectId() })); // USER_B already linked to new supergroup
+    const updateSpy = jest.spyOn(TelegramLink, 'updateOne').mockResolvedValueOnce({ modifiedCount: 1 });
+    const deleteSpy = jest.spyOn(TelegramLink, 'deleteOne').mockResolvedValueOnce({ deletedCount: 1 });
+
+    const migRes = await request(app)
+      .post('/internal/telegram/chat/migrate')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .send({ oldChatId: '-12345', newChatId: '-100999888' });
+    expect(migRes.statusCode).toBe(200);
+    expect(migRes.body).toEqual({
+      migrated: 1,
+      deduplicated: 1,
+      oldChatId: '-12345',
+      newChatId: '-100999888'
+    });
+    expect(updateSpy).toHaveBeenCalledWith(
+      { _id: linkA, chatId: '-12345' },
+      { $set: { chatId: '-100999888', chatType: 'supergroup' } }
+    );
+    expect(deleteSpy).toHaveBeenCalledWith({ _id: linkB });
   });
 });

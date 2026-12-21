@@ -116,12 +116,35 @@ const telegramLinkCodeSchema = new mongoose.Schema({
 
 telegramLinkCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
+// Khóa duy nhất theo telegramUserId để đảm bảo ở mức DB rằng một tài khoản Telegram
+// chỉ có thể thuộc về tối đa một tài khoản SmartWater (kể cả khi hai yêu cầu /link chạy song song),
+// trong khi cùng một userId vẫn có thể liên kết nhiều chatId khác nhau trong telegram_links.
+const telegramIdentitySchema = new mongoose.Schema({
+  telegramUserId: {
+    type: String,
+    required: true,
+    unique: true,
+    match: [TELEGRAM_USER_ID_RE, 'Invalid Telegram user ID']
+  },
+  userId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true
+  }
+}, {
+  collection: 'telegram_identities',
+  timestamps: true
+});
+
 const TelegramLink = mongoose.models.TelegramLink || mongoose.model('TelegramLink', telegramLinkSchema);
 const TelegramLinkCode = mongoose.models.TelegramLinkCode || mongoose.model('TelegramLinkCode', telegramLinkCodeSchema);
+const TelegramIdentity = mongoose.models.TelegramIdentity || mongoose.model('TelegramIdentity', telegramIdentitySchema);
 
 module.exports = {
   TelegramLink,
   TelegramLinkCode,
+  TelegramIdentity,
   ALERT_SEVERITIES,
   ALERT_RULES,
   CHAT_TYPES,

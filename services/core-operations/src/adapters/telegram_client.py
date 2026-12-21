@@ -13,11 +13,12 @@ class TelegramError(Exception):
     """Lỗi Telegram đã được làm sạch; ``retry_after_s`` là thời gian chờ do Telegram yêu cầu."""
 
     def __init__(self, message: str, *, retry_after_s: Optional[int] = None, retryable: bool = False,
-                 status: Optional[int] = None):
+                 status: Optional[int] = None, migrate_to_chat_id: Optional[str] = None):
         super().__init__(message)
         self.retry_after_s = retry_after_s
         self.retryable = retryable
         self.status = status
+        self.migrate_to_chat_id = migrate_to_chat_id
 
 
 class TelegramClient:
@@ -119,6 +120,7 @@ class TelegramClient:
                 document = {}
         parameters = document.get("parameters")
         retry_after = self._retry_after(parameters.get("retry_after") if isinstance(parameters, dict) else None)
+        migrate_to = self._chat_id(parameters.get("migrate_to_chat_id") if isinstance(parameters, dict) else None)
         if retry_after is None:
             retry_after = self._retry_after(retry_header)
         status = self._integer(document.get("error_code")) or status
@@ -128,7 +130,8 @@ class TelegramClient:
         detail = self._redact(description) if isinstance(description, str) else ""
         message = f"Telegram HTTP {status}" + (f": {detail}" if detail else "")
         return self._error(message, retry_after_s=retry_after,
-                           retryable=status in (408, 425, 429) or status >= 500, status=status)
+                           retryable=status in (408, 425, 429) or status >= 500, status=status,
+                           migrate_to_chat_id=migrate_to)
 
     def _error(self, message: str, **kwargs) -> TelegramError:
         return TelegramError(self._redact(message), **kwargs)
@@ -145,6 +148,19 @@ class TelegramClient:
             return int(value)
         except (TypeError, ValueError, OverflowError):
             return None
+
+    @classmethod
+    def _chat_id(cls, value) -> Optional[str]:
+        if isinstance(value, bool) or value is None:
+            return None
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if cleaned and cleaned.lstrip("-").isdigit() and (not cleaned.startswith("-") or len(cleaned) > 1):
+                if cleaned.count("-") <= 1:
+                    return cleaned
+        return None
 
     @classmethod
     def _retry_after(cls, value) -> Optional[int]:

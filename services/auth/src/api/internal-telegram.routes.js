@@ -146,6 +146,41 @@ router.get('/targets', verifyInternalSecret, async (_req, res) => {
 });
 
 /**
+ * @route GET /internal/telegram/chats
+ * @desc Danh sách chatId đang có ít nhất một liên kết (không chứa thông tin cá nhân).
+ */
+router.get('/chats', verifyInternalSecret, async (_req, res) => {
+  try {
+    const chatIds = await telegramService.listLinkedChatIds();
+    return res.status(200).json({ chatIds });
+  } catch (error) {
+    logger.error('Internal Telegram linked chats lookup failed', { message: error.message });
+    return res.status(500).json({ error: 'Failed to list linked Telegram chats' });
+  }
+});
+
+/**
+ * @route POST /internal/telegram/chat/migrate
+ * @desc Cập nhật chatId khi Telegram nâng nhóm thường lên supergroup (migrate_to_chat_id).
+ */
+router.post('/chat/migrate', verifyInternalSecret, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await telegramService.migrateChatId({
+      oldChatId: body.oldChatId,
+      newChatId: body.newChatId
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.status(200).json(result.data);
+  } catch (error) {
+    logger.error('Internal Telegram chat migration failed', { message: error.message });
+    return res.status(500).json({ error: 'Failed to migrate Telegram chat' });
+  }
+});
+
+/**
  * @route GET /internal/telegram/stats
  * @desc Số lượng thống kê tổng hợp (không chứa chatId, telegramUserId hay thông tin cá nhân).
  */
