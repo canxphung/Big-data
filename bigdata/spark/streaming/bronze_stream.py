@@ -134,7 +134,7 @@ def build_spark(cfg: BronzeConfig):
                .config("spark.hadoop.dfs.replication", str(cfg.replication))
                .config("spark.sql.parquet.compression.codec", "snappy")
                .config("spark.scheduler.mode", "FAIR"))
-    spark = lake.configure(builder).getOrCreate()
+    spark = kafka_conf.configure(lake.configure(builder)).getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
 

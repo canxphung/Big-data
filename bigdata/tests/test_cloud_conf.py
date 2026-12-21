@@ -49,7 +49,25 @@ class SparkKafkaTest(unittest.TestCase):
                          'SharedAccessKey=a\\"b\\\\c==";')
         # Event Hubs đóng kết nối rảnh sau 240 s: client phải đóng trước.
         self.assertLess(int(options["kafka.connections.max.idle.ms"]), 240_000)
+        # Request rơi vào kết nối đã chết hết hạn sau request.timeout; position() phải còn thời gian nối lại và gửi lại.
+        self.assertGreaterEqual(int(options["kafka.default.api.timeout.ms"]),
+                                2 * int(options["kafka.request.timeout.ms"]))
         self.assertTrue(all(key.startswith("kafka.") for key in options))
+
+    def test_pooled_consumers_close_before_event_hubs_drops_them(self):
+        class Builder:
+            def __init__(self):
+                self.conf = {}
+
+            def config(self, key, value):
+                self.conf[key] = value
+                return self
+
+        conf = kafka_conf.configure(Builder()).conf
+        seconds = {key: int(value.rstrip("s")) for key, value in conf.items()}
+        # Consumer rảnh bị đóng chậm nhất sau timeout + một chu kỳ evictor, phải trước mốc 240 s của Azure.
+        self.assertLess(seconds["spark.kafka.consumer.cache.timeout"]
+                        + seconds["spark.kafka.consumer.cache.evictorThreadRunInterval"], 240)
 
     def test_scram_uses_its_own_login_module(self):
         options = kafka_conf.security_options({**SASL, "KAFKA_SASL_MECHANISM": "scram-sha-512"})
