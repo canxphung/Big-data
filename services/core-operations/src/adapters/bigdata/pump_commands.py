@@ -108,6 +108,20 @@ def control_key(greenhouse_id: str, zone_id: str) -> str:
     return f"gh:{greenhouse_id}:z:{zone_id}:pump:control"
 
 
+DEFAULT_CORE_ZONES = "gh01/z1"  # như SIM_PRIMARY_ZONES mặc định của simulator
+
+
+def parse_zones(value: Optional[str]) -> frozenset:
+    """"gh01/z1, gh02/z3" → {"gh01/z1", "gh02/z3"}: cùng cú pháp với SIM_PRIMARY_ZONES của simulator."""
+    return frozenset(part.strip() for part in (value or "").split(",") if part.strip())
+
+
+def control_mode(greenhouse_id: str, zone_id: str, core_zones: frozenset) -> str:
+    """`mode` của GET …/pump: "core" nếu thiết bị không tự tưới (bơm chỉ chạy theo lệnh), "local" nếu thiết bị tự
+    tưới theo độ ẩm đất và vẫn nhận lệnh tay."""
+    return "core" if f"{greenhouse_id}/{zone_id}" in core_zones else "local"
+
+
 def _text(value: Any) -> Any:
     return value.decode("utf-8") if isinstance(value, bytes) else value
 

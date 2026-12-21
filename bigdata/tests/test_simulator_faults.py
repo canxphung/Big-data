@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "bigdata" / "simulator"))
 from greenhouse_sim.catalog import load_catalog  # noqa: E402
 from greenhouse_sim.faults import (COMMAND_TOPIC, CONTROL_NODE, GROUND_TRUTH_TOPIC, LEAK_LPM,  # noqa: E402
                                    FaultConfig, silence_gap_s)
-from greenhouse_sim.simulation import Simulation  # noqa: E402
+from greenhouse_sim.simulation import Simulation, iso_utc  # noqa: E402
 
 try:
     import jsonschema
@@ -211,6 +211,17 @@ class EpisodeTest(unittest.TestCase):
         end = [g for g in truths(out) if g["phase"] == "end"][0]
         self.assertEqual((end["fault"], end["expected"], end["details"]["pump_forced"]), ("pump_fault", ["pump_no_flow"],
                                                                                           True))
+
+    def test_pump_fault_does_not_start_pump_during_manual_off_hold(self):
+        sim = make_sim()
+        off = {"command_id": "c-off", "greenhouse_id": "gh01", "zone_id": "z2", "action": "off",
+               "issued_at": iso_utc(sim.now), "expires_at": iso_utc(sim.now + timedelta(minutes=1)),
+               "actor": "user", "correlation_id": "c-off"}
+        sim.handle_command("gh01/z2", json.dumps(off).encode(), sim.now)
+        out = inject(sim, fault="pump_fault", greenhouse_id="gh01", zone_id="z2", duration_s=30)
+        self.assertFalse([o for o in out if o.topic.endswith("/pump/state")])
+        self.assertFalse(sim.model.zone("gh01", "z2").pump_on)
+        self.assertEqual(truths(out)[0]["details"]["pump_forced"], False)
 
     def test_pump_fault_on_core_zone_never_starts_the_pump(self):
         sim = make_sim()

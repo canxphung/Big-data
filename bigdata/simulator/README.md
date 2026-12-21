@@ -55,7 +55,8 @@ Chỉ chạy medium/load trong một lượt benchmark riêng, không chạy cù
 | `SIM_GREENHOUSES` / `SIM_ZONES_PER_GREENHOUSE` | theo profile | Ghi đè topology của profile |
 | `SIM_TIME_SCALE` | theo profile | Hệ số tần suất phát > 0; không tăng tốc giờ mô phỏng realtime |
 | `SIM_SEED` | `42` | Cùng seed → cùng diễn biến vật lý |
-| `SIM_PRIMARY_ZONES` | `gh01/z1` | Zone nhận lệnh bơm từ core; zone khác tự tưới (bật < 30 %, tắt > 60 %) |
+| `SIM_PRIMARY_ZONES` | `gh01/z1` | Zone chỉ chạy theo lệnh của core, không tự tưới. Zone khác tự tưới (bật < 30 %, tắt > 60 %) và vẫn nhận lệnh tay |
+| `SIM_MANUAL_OFF_HOLD_S` | `900` | Zone tự tưới: sau lệnh tắt của người dùng, bộ tự tưới nghỉ chừng này giây; để bằng `PUMP_MANUAL_HOLD_S` của core |
 | `SIM_TZ_OFFSET_HOURS` | theo catalog | Ghi đè độ lệch giờ cho chu kỳ ngày/đêm; mặc định lấy từ `topology.timezone` |
 | `SIM_TANK_AUTO_REFILL` | `true` | Tắt để demo cảnh báo hết nước |
 | `SENSOR_CATALOG_PATH` | tự tìm | Đường dẫn `sensor_catalog.json` |
@@ -75,15 +76,21 @@ Chỉ chạy medium/load trong một lượt benchmark riêng, không chạy cù
 | Lên | `greenhouse/{gh}/{zone}/status` | `online`/`offline`, retained, Last Will |
 | Lên | `greenhouse/{gh}/{zone}/actuator/pump/state` | `pump_state.v1`, chỉ `on`/`off`, retained |
 | Lên | `greenhouse/{gh}/{zone}/actuator/pump/result` | `pump_command_result.v1`, không retained, một kết quả mỗi `command_id` |
-| Xuống | `greenhouse/{gh}/{zone}/cmd/pump` | `pump_command.v1`, chỉ zone trong `SIM_PRIMARY_ZONES` |
+| Xuống | `greenhouse/{gh}/{zone}/cmd/pump` | `pump_command.v1`, mọi zone |
 
 Mỗi zone (và bồn nước mỗi nhà kính) là một kết nối MQTT riêng, như một vi điều khiển.
+
+**Zone tự tưới nhận lệnh tay.** Như bộ điều khiển tưới thật: có lệnh thì làm theo lệnh, hết lệnh thì tự tưới
+tiếp theo ngưỡng độ ẩm. Lệnh bật giữ bơm chạy đúng `duration_s`, kể cả khi đất đã quá 60 %. Lệnh tắt của người dùng
+(`actor` = `user`) tạm dừng bộ tự tưới `SIM_MANUAL_OFF_HOLD_S` giây, để bơm không bật lại ngay khi đất còn khô. Lệnh
+tắt của lịch hoặc tưới tự động trả quyền ngay, giống cách core giữ quyền (ADR-0003). Thời gian còn giữ được lưu cùng
+trạng thái lệnh, nên vẫn còn sau restart. Zone trong `SIM_PRIMARY_ZONES` không tự tưới: bơm chỉ chạy khi core ra lệnh.
 `boot_id` đổi mỗi lần khởi động; `seq` tăng liên tục trong `(device_id, boot_id)`.
 
 Topic `state` chỉ mang trạng thái vật lý của bơm (`on`/`off`, retained). Kết quả xử lý lệnh đi
 trên topic `result`: `applied` (rồi state mới), `rejected` kèm mã `reason` (`missing_field`,
 `local_controller`, `scope_mismatch`, `invalid_action`, `invalid_timestamp`, `invalid_duration`),
-hoặc `expired`. Nhận lại cùng `command_id` thì gửi lại nguyên văn kết quả cũ, không chạy lại lệnh.
+hoặc `expired`. `local_controller` chỉ còn gặp khi tắt nhận lệnh ở zone tự tưới (backfill). Nhận lại cùng `command_id` thì gửi lại nguyên văn kết quả cũ, không chạy lại lệnh.
 `seq` dùng chung cho state và result.
 
 **Bền qua restart.** Với `SIM_STATE_FILE`, simulator lưu các `command_id` đã xử lý (kèm nguyên văn kết

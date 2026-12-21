@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { waterAdvice, dryZones, usable } from '../src/utils/irrigation.js';
+import { waterAdvice, dryZones, pumpModeText, usable } from '../src/utils/irrigation.js';
 import { correlate, dailyCsv, dayDelta, number, observedLitres, stability, trend, waterSummary } from '../src/utils/analytics.js';
 
 const catalog = JSON.parse(readFileSync(new URL('../../../packages/contracts/sensor_catalog.json', import.meta.url)));
@@ -10,6 +10,18 @@ const point = value => ({ value, is_stale: false, quality: 'valid', source: 'sim
 const min = sensors.soil_moisture.status_rule.normal_min;
 const low = sensors.water_level.status_rule.normal_min;
 const readings = { soil_moisture: point(min - 2), water_level: point(low + 1), water_flow: point(0) };
+
+test('pump mode text follows the API mode and its contract enum', () => {
+  const api = readFileSync(new URL('../../../packages/contracts/openapi/bigdata-api.yaml', import.meta.url), 'utf8');
+  const block = api.slice(api.indexOf('  /bigdata/zones/{gh}/{zone}/pump:\n'), api.indexOf('  /bigdata/zones/{gh}/{zone}/pump/{action}:\n'));
+  const modes = block.match(/^ +mode:\n(?: +.*\n)*? +enum: \[([^\]]*)\]/m)[1].split(',').map(m => m.trim());
+  assert.deepEqual(modes, ['core', 'local']);
+  for (const mode of modes) assert.ok(pumpModeText({ mode, state: 'off', control: null }), mode);
+  assert.match(pumpModeText({ mode: 'local' }), /^Tự tưới tại chỗ/);
+  assert.match(pumpModeText({ mode: 'core' }), /^Do core điều khiển/);
+  assert.equal(pumpModeText({ state: 'off' }), null); // API cũ chưa có mode: không đoán
+  assert.equal(pumpModeText(undefined), null);
+});
 
 test('only fresh measurements enter the dry-zone ranking; thresholds come from catalog', () => {
   const sample = [point(min - 1), point(min), point(min - 3), { ...point(0), is_stale: true },

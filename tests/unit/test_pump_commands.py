@@ -4,10 +4,12 @@ Không cần Kafka hay Redis. Phần chạy Lua (quyền điều khiển, idempo
 kiểm trên Redis thật ở tests/integration/test_actuator_feedback_live.py.
 """
 import json
+import os
 import pathlib
 import sys
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 from unittest.mock import MagicMock
 
 CORE_PATH = pathlib.Path(__file__).resolve().parents[2] / 'services' / 'core-operations'
@@ -182,6 +184,23 @@ class BigDataRoutesTest(unittest.TestCase):
         self.assertEqual((pump["state"], pump["control"]["actor"]), ("on", "user"))
         empty = self.client.get("/api/bigdata/zones/gh01/z2/pump").json()
         self.assertEqual((empty["state"], empty["control"]), (None, None))
+
+    def test_zone_pump_mode_follows_core_zones(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("PUMP_CORE_ZONES", None)  # mặc định như simulator: chỉ gh01/z1 không tự tưới
+            self.assertEqual(self.client.get("/api/bigdata/zones/gh01/z1/pump").json()["mode"], "core")
+            self.assertEqual(self.client.get("/api/bigdata/zones/gh01/z3/pump").json()["mode"], "local")
+            os.environ["PUMP_CORE_ZONES"] = " gh02/z3 ,gh01/z2"
+            modes = {zone: self.client.get(f"/api/bigdata/zones/{zone}/pump").json()["mode"]
+                     for zone in ("gh01/z1", "gh01/z2", "gh02/z3")}
+            self.assertEqual(modes, {"gh01/z1": "local", "gh01/z2": "core", "gh02/z3": "core"})
+            os.environ["PUMP_CORE_ZONES"] = ""  # không zone nào: mọi thiết bị tự tưới
+            self.assertEqual(self.client.get("/api/bigdata/zones/gh01/z1/pump").json()["mode"], "local")
+
+    def test_compose_gives_core_and_simulator_the_same_core_zones(self):
+        compose = (pathlib.Path(__file__).resolve().parents[2] / "compose.yaml").read_text(encoding="utf-8")
+        self.assertEqual(compose.count("PUMP_CORE_ZONES: ${SIM_PRIMARY_ZONES:-gh01/z1}\n"), 1)
+        self.assertEqual(compose.count("SIM_PRIMARY_ZONES: ${SIM_PRIMARY_ZONES:-gh01/z1}\n"), 1)
 
 
 if __name__ == '__main__':

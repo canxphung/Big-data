@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s tests/contracts   (uses jsonschema if insta
 """
 import ast
 import json
+import re
 import pathlib
 import sys
 import unittest
@@ -332,6 +333,16 @@ class StorageContractTest(unittest.TestCase):
         for p in required_paths:
             self.assertIn(p, api_text, f"Missing path {p}")
         self.assertIn('name: Idempotency-Key', api_text)
+
+    def test_openapi_zone_pump_reports_control_mode(self):
+        # Đọc dạng văn bản như test trên: job contracts của CI không cài pyyaml.
+        api_text = (ROOT / 'openapi' / 'bigdata-api.yaml').read_text(encoding='utf-8')
+        start = api_text.index('  /bigdata/zones/{gh}/{zone}/pump:\n')
+        block = api_text[start:api_text.index('  /bigdata/zones/{gh}/{zone}/pump/{action}:\n')]
+        mode = re.search(r'^( +)mode:\n((?:\1 .*\n)+)', block, re.M)
+        self.assertIsNotNone(mode, 'GET …/pump thiếu trường mode')
+        self.assertIn('enum: [core, local]', mode.group(2))
+        self.assertNotIn('nullable', mode.group(2))  # luôn có giá trị, kể cả khi thiết bị chưa xác nhận lần nào
 
 
 if __name__ == '__main__':

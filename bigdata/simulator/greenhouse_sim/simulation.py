@@ -37,6 +37,9 @@ DECIMALS = {
 # Bộ điều khiển cục bộ của zone không do core quản lý (có trễ để không bật/tắt liên tục).
 LOCAL_PUMP_ON_BELOW = 30.0
 LOCAL_PUMP_OFF_ABOVE = 60.0
+# Zone tự tưới vẫn nhận lệnh tay. Lệnh tắt của người dùng tạm dừng bộ tự tưới chừng này giây, để bơm không bật lại
+# ngay khi đất còn khô; bằng thời gian core giữ quyền sau lệnh tắt tay (PUMP_MANUAL_HOLD_S, ADR-0003).
+DEFAULT_MANUAL_OFF_HOLD_S = 900.0
 MAX_DURATION_S = 3600
 SEEN_COMMANDS_LIMIT = 1000
 DEFAULT_MAX_CATCH_UP_S = 60.0
@@ -81,7 +84,7 @@ class Node:
     """Một kết nối MQTT: vi điều khiển của một zone, hoặc của bồn nước nhà kính."""
     key: str                      # "gh01/z1" | "gh01/_greenhouse"
     status_topic: str
-    command_topic: Optional[str]  # chỉ zone do core điều khiển mới nhận lệnh
+    command_topic: Optional[str]  # zone nhận lệnh bơm; None với bồn nước, node điều khiển, và zone khi tắt lệnh
 
 
 @dataclass
@@ -105,10 +108,13 @@ class Pump:
     node: str
     greenhouse_id: str
     zone_id: str
-    remote: bool
+    remote: bool  # zone trong SIM_PRIMARY_ZONES: chỉ chạy theo lệnh, không có bộ tự tưới cục bộ
     state_topic: str
     result_topic: str
+    accepts_commands: bool = True  # False: lệnh bị từ chối `local_controller` (backfill không có lệnh)
     off_at: Optional[datetime] = None
+    # Zone tự tưới: bộ tự tưới nghỉ tới mốc này vì đang có lệnh (hết thời gian tưới, hoặc hết giữ sau lệnh tắt tay).
+    hold_until: Optional[datetime] = None
     command_id: Optional[str] = None
     seq: int = 0  # dùng chung cho pump_state và pump_command_result trong một boot
     # command_id → payload kết quả đã gửi, để gửi lại đúng bản cũ khi nhận trùng lệnh. Lưu bền qua
@@ -122,7 +128,8 @@ class Simulation:
                  auto_refill: bool = True, boot_id: Optional[str] = None,
                  max_catch_up_s: Optional[float] = DEFAULT_MAX_CATCH_UP_S,
                  faults: Optional[FaultConfig] = None, dataset_id: Optional[str] = None,
-                 publish_scale: float = 1.0):
+                 publish_scale: float = 1.0, local_zone_commands: bool = True,
+                 manual_off_hold_s: float = DEFAULT_MANUAL_OFF_HOLD_S):
         if start.tzinfo is None:
             raise ValueError("start phải có timezone")
         if not math.isfinite(publish_scale) or publish_scale <= 0:
@@ -140,6 +147,9 @@ class Simulation:
                                             tz_offset_hours, auto_refill)
         self.max_step_s = float(min(s.period_s for s in catalog.sensors.values())) / self.publish_scale
         self.primary_zones = set(primary_zones)
+        if not math.isfinite(manual_off_hold_s) or manual_off_hold_s < 0:
+            raise ValueError("manual_off_hold_s phải là số hữu hạn ≥ 0")
+        self.manual_off_hold = timedelta(seconds=manual_off_hold_s)
         self.stats = {"sensor_events": 0, "pump_states": 0, "command_results": 0, "commands": 0,
                       "commands_rejected": 0}
         # True khi trạng thái lệnh (đã xử lý, timer) đổi so với lần lưu gần nhất; xem take_command_state_dirty.
@@ -157,11 +167,14 @@ class Simulation:
                                  f"greenhouse/{gh_id}/{gh_key}/sensor/{sensor.sensor_type}", sensor)
             for zone_id in gh.zones:
                 node_key = f"{gh_id}/{zone_id}"
+                # Zone chính chỉ chạy theo lệnh của core. Zone khác tự tưới theo độ ẩm và vẫn nhận lệnh tay: có lệnh thì
+                # làm theo, hết lệnh thì tự tưới tiếp (local_zone_commands=False: không nhận lệnh, như backfill).
                 remote = node_key in self.primary_zones
+                accepts = remote or local_zone_commands
                 base = f"greenhouse/{gh_id}/{zone_id}"
-                self.nodes[node_key] = Node(node_key, f"{base}/status", f"{base}/cmd/pump" if remote else None)
+                self.nodes[node_key] = Node(node_key, f"{base}/status", f"{base}/cmd/pump" if accepts else None)
                 self.pumps[node_key] = Pump(node_key, gh_id, zone_id, remote, f"{base}/actuator/pump/state",
-                                            f"{base}/actuator/pump/result")
+                                            f"{base}/actuator/pump/result", accepts_commands=accepts)
                 for sensor in catalog.zone_sensors():
                     self._add_device(f"{gh_id}-{zone_id}-{sensor.sensor_type}", gh_id, zone_id, node_key,
                                      f"{base}/sensor/{sensor.sensor_type}", sensor)
@@ -207,15 +220,16 @@ class Simulation:
     # --- Lưu bền trạng thái lệnh (chống trùng qua restart) ---------------------------------
 
     def command_snapshot(self) -> dict:
-        """Trạng thái lệnh của các bơm do core điều khiển, dạng JSON được (xem state_store)."""
+        """Trạng thái lệnh của các bơm nhận lệnh, dạng JSON được (xem state_store)."""
         pumps = {}
         for key, pump in self.pumps.items():
-            if not pump.remote:
+            if not pump.accepts_commands:
                 continue
             pumps[key] = {
                 "seen": [[command_id, payload.decode("utf-8")] for command_id, payload in pump.seen_commands.items()],
                 "command_id": pump.command_id,
                 "off_at": iso_utc(pump.off_at) if pump.off_at else None,
+                "hold_until": iso_utc(pump.hold_until) if pump.hold_until else None,
             }
         return {"version": 1, "saved_at": iso_utc(self.now), "boot_id": self.boot_id, "pumps": pumps}
 
@@ -223,14 +237,14 @@ class Simulation:
         """Nạp trạng thái đã lưu; gọi trước initial_messages. Trả số bơm được nạp.
 
         Chính sách timer: bơm đang chạy theo lệnh lúc tắt máy được bật lại tới đúng `off_at` cũ (không
-        kéo dài thời gian tưới); đã quá `off_at` thì để tắt. Lệnh gửi lại sau restart nhận lại nguyên
-        văn kết quả cũ và không khởi động lại timer.
+        kéo dài thời gian tưới); đã quá `off_at` thì để tắt. Zone tự tưới giữ nốt `hold_until` còn lại. Lệnh
+        gửi lại sau restart nhận lại nguyên văn kết quả cũ và không khởi động lại timer.
         """
         restored = 0
         for key, data in ((snapshot or {}).get("pumps") or {}).items():
             pump = self.pumps.get(key)
-            if pump is None or not pump.remote or not isinstance(data, dict):
-                continue  # đổi topology hoặc zone không còn do core điều khiển
+            if pump is None or not pump.accepts_commands or not isinstance(data, dict):
+                continue  # đổi topology hoặc zone không còn nhận lệnh
             seen = [(item[0], item[1].encode("utf-8")) for item in data.get("seen") or []
                     if isinstance(item, list) and len(item) == 2]
             pump.seen_commands = OrderedDict(seen[-SEEN_COMMANDS_LIMIT:])
@@ -240,6 +254,9 @@ class Simulation:
                 self._set_pump(pump, True)
                 pump.off_at = off_at
                 logger.info("%s: bơm bật lại theo lệnh %s tới %s", key, pump.command_id, iso_utc(off_at))
+            hold_until = parse_iso(data.get("hold_until"))
+            if not pump.remote and hold_until is not None and hold_until > self.now:
+                pump.hold_until = hold_until
             restored += 1
         return restored
 
@@ -373,13 +390,18 @@ class Simulation:
             if self.faults.pump_forced(pump.node):
                 continue  # pump_fault đang giữ bơm chạy (chạy khô), bộ điều khiển cục bộ tạm dừng
             on = self._pump_on(pump)
+            if on and pump.off_at is not None and t >= pump.off_at:  # hết thời gian tưới của lệnh bật
+                self._set_pump(pump, False)
+                pump.off_at = None
+                on = False
+                self.command_state_dirty = True
+                out.append(self._pump_state(pump, "off", retain=True))
             if pump.remote:
-                if on and pump.off_at is not None and t >= pump.off_at:
-                    self._set_pump(pump, False)
-                    pump.off_at = None
-                    self.command_state_dirty = True
-                    out.append(self._pump_state(pump, "off", retain=True))
                 continue
+            if pump.hold_until is not None:
+                if t < pump.hold_until:
+                    continue  # lệnh đang giữ quyền: bộ tự tưới nghỉ
+                pump.hold_until = None
             moisture = self.model.zone(pump.greenhouse_id, pump.zone_id).soil_moisture
             if not on and moisture < LOCAL_PUMP_ON_BELOW:
                 self._set_pump(pump, True)
@@ -387,6 +409,7 @@ class Simulation:
                 out.append(self._pump_state(pump, "on", retain=True))
             elif on and moisture > LOCAL_PUMP_OFF_ABOVE:
                 self._set_pump(pump, False)
+                pump.command_id = None
                 out.append(self._pump_state(pump, "off", retain=True))
         return out
 
@@ -437,9 +460,14 @@ class Simulation:
         if command["action"] == "on":
             self._set_pump(pump, True)
             pump.off_at = now + timedelta(seconds=command["duration_s"])
+            if not pump.remote:
+                pump.hold_until = pump.off_at
             return [applied, self._pump_state(pump, "on", retain=True)]
         self._set_pump(pump, False)
         pump.off_at = None
+        if not pump.remote:
+            # Như core (ADR-0003): tắt tay giữ quyền một lúc; tắt của lịch/tưới tự động trả quyền ngay.
+            pump.hold_until = now + self.manual_off_hold if command["actor"] == "user" else None
         return [applied, self._pump_state(pump, "off", retain=True)]
 
 
@@ -448,7 +476,7 @@ def _command_problem(command: dict, pump: Pump) -> Optional[Tuple[str, str]]:
     missing = [name for name in COMMAND_REQUIRED if name not in command]
     if missing:
         return "missing_field", "thiếu " + ", ".join(missing)
-    if not pump.remote:
+    if not pump.accepts_commands:
         return "local_controller", "zone do bộ điều khiển cục bộ quản lý"
     if command["greenhouse_id"] != pump.greenhouse_id or command["zone_id"] != pump.zone_id:
         return "scope_mismatch", "greenhouse_id/zone_id không khớp topic"

@@ -81,7 +81,7 @@ def build_simulation(spec: BackfillSpec, catalog: Catalog) -> Simulation:
     return Simulation(catalog, greenhouses=spec.greenhouses, zones_per_greenhouse=spec.zones_per_greenhouse,
                       seed=spec.seed, start=start, tz_offset_hours=catalog.utc_offset_hours(start),
                       primary_zones=(), auto_refill=True, boot_id=spec.label, max_catch_up_s=None, faults=faults,
-                      dataset_id=spec.label)
+                      dataset_id=spec.label, local_zone_commands=False)
 
 
 def generate(sim: Simulation, end: datetime, chunk_s: int) -> Iterator[Tuple[datetime, List[Outgoing]]]:

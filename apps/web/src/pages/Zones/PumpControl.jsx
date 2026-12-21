@@ -3,7 +3,7 @@
 // (đã vào hàng đợi); trạng thái thật theo dõi qua /commands/{id} tới khi có kết quả từ thiết bị.
 import React, { useCallback, useEffect, useState } from 'react';
 import { Power, PowerOff, Lock } from 'lucide-react';
-import { waterAdvice } from '../../utils/irrigation';
+import { pumpModeText, waterAdvice } from '../../utils/irrigation';
 import Button from '../../components/ui/Button';
 import { Select } from '../../components/ui/Field';
 import StatusBadge from '../../components/ui/StatusBadge';
@@ -71,6 +71,7 @@ const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts
 
   const state = pump?.state;
   const control = pump?.control;
+  const modeText = pumpModeText(pump);
 
   const cmdBadgeStatus = command?.timedOut
     ? 'warning'
@@ -104,6 +105,7 @@ const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts
           </div>
         </div>
       </div>
+      {modeText && <p className="mt-2 text-xs text-ink-muted">{modeText}</p>}
 
       <div className="mt-4 border-l-2 border-brand-600 bg-brand-50 px-3 py-2 text-sm leading-6 text-brand-800">
         <h4 className="font-semibold">Gợi ý theo cảm biến</h4>
