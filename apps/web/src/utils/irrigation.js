@@ -30,6 +30,13 @@ export function waterAdvice(readings, sensors, alerts, pump) {
   return `Độ ẩm đất ${moisture}% dưới ngưỡng ${soilRule.normal_min}%. Bồn đủ nước và bơm đang tắt. Đề xuất tưới ngắn, sau đó đo lại độ ẩm.`;
 }
 
+// Cách zone được tưới, theo `mode` của GET …/pump (contract OpenAPI). null khi API chưa báo.
+export function pumpModeText(pump) {
+  if (pump?.mode === 'local') return 'Tự tưới tại chỗ: thiết bị tự bật, tắt bơm theo độ ẩm đất. Lệnh tay được ưu tiên; hết lệnh, thiết bị tự tưới tiếp.';
+  if (pump?.mode === 'core') return 'Do core điều khiển: thiết bị không tự tưới, bơm chỉ chạy theo lệnh (tưới tự động, lịch tưới hoặc lệnh tay).';
+  return null;
+}
+
 export function dryZones(houses, latest, sensors) {
   const rule = sensors.soil_moisture?.status_rule;
   const rows = [];

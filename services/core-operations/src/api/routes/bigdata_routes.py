@@ -9,6 +9,7 @@ POST trả 202 khi lệnh đã vào hàng đợi Kafka; trạng thái thật (`a
 thao tác thủ công (`actor = user`, ưu tiên cao nhất). `Idempotency-Key` cho phép gửi lại an toàn.
 Qua gateway, POST cần role trong CORE_WRITE_ROLES.
 """
+import os
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -23,8 +24,8 @@ from src.adapters.bigdata.actuator_feedback import pump_state_key
 from src.adapters.bigdata.cassandra_daily_stats import MAX_DAYS
 from src.adapters.bigdata.cassandra_readings import MAX_PAGE_LIMIT
 from src.adapters.bigdata.pipeline_metrics_reader import read_pipeline_metrics
-from src.adapters.bigdata.pump_commands import (GREENHOUSE_ID_RE, MAX_DURATION_S, ZONE_ID_RE, PumpCommandConflict,
-                                                PumpCommandError)
+from src.adapters.bigdata.pump_commands import (DEFAULT_CORE_ZONES, GREENHOUSE_ID_RE, MAX_DURATION_S, ZONE_ID_RE,
+                                                PumpCommandConflict, PumpCommandError, control_mode, parse_zones)
 from src.adapters.bigdata.redis_latest_repository import latest_key
 from src.core.ports import DependencyUnavailable
 from src.infrastructure import get_service_factory
@@ -277,5 +278,7 @@ def pump_status(gh: str, zone: str):
         "state": state.get("state"),  # None: chưa có xác nhận nào từ thiết bị
         "command_id": state.get("command_id") or None,
         "event_time": state.get("event_time"),
+        # PUMP_CORE_ZONES: zone có thiết bị không tự tưới; Compose lấy cùng giá trị SIM_PRIMARY_ZONES của simulator.
+        "mode": control_mode(gh, zone, parse_zones(os.getenv("PUMP_CORE_ZONES", DEFAULT_CORE_ZONES))),
         "control": control,
     }
