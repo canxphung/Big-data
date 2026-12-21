@@ -35,6 +35,10 @@ CONFIRM_PREFIX = "telegram:bot:confirm:"
 LINK_RATE_PREFIX = "telegram:bot:link_rate:"
 LINK_RATE_MAX_ATTEMPTS = 10
 LINK_RATE_WINDOW_S = 300
+# Chat riêng chưa liên kết bấm Start (`/start` không mã) hoặc gửi /help: trả hướng dẫn liên kết, mỗi chat tối đa
+# một lần trong khoảng này để không bị spam. Nhóm chưa liên kết vẫn im lặng.
+LINK_GUIDE_PREFIX = "telegram:bot:link_guide:"
+LINK_GUIDE_COOLDOWN_S = 60
 
 ALLOWED_ON_DURATIONS: Tuple[int, ...] = (60, 300)
 TERMINAL_COMMAND_STATUSES = frozenset({"applied", "rejected", "expired", "failed"})
@@ -190,6 +194,17 @@ def _help_text() -> str:
     )
 
 
+def _link_guide_text() -> str:
+    return (
+        "👋 Chào bạn! Đây là bot cảnh báo nhà kính SmartWater.\n\n"
+        "Chat này chưa liên kết với tài khoản SmartWater nào. Cách liên kết:\n"
+        "1. Đăng nhập web SmartWater, vào trang Hồ sơ (/profile).\n"
+        "2. Bấm \"Tạo mã liên kết\".\n"
+        "3. Quét mã QR bằng điện thoại, hoặc gửi cho bot: /link <MÃ>\n\n"
+        "Sau khi liên kết, gõ /help để xem các lệnh."
+    )
+
+
 def _format_chat_title(chat: Mapping[str, Any], from_user: Mapping[str, Any]) -> str:
     title = chat.get("title")
     if isinstance(title, str) and title.strip():
@@ -312,6 +327,23 @@ class TelegramBotRunner(threading.Thread):
         enabled = snap.get("enabled") is True
         chat_id = str(snap.get("chat_id") or "").strip()
         return enabled and (bool(chat_id) or self._supports_self_link()), chat_id
+
+    def _should_send_link_guide(self, chat: Any, from_user: Any, message: Mapping[str, Any]) -> bool:
+        """Chỉ chat riêng của người thật, chưa nhận hướng dẫn trong LINK_GUIDE_COOLDOWN_S giây gần nhất."""
+        if not isinstance(chat, Mapping) or chat.get("type") != "private":
+            return False
+        if message.get("sender_chat") is not None:
+            return False
+        if not isinstance(from_user, Mapping) or from_user.get("is_bot") is True:
+            return False
+        chat_id = normalize_chat_id(chat.get("id"))
+        if not chat_id:
+            return False
+        try:
+            return bool(self.redis.set(f"{LINK_GUIDE_PREFIX}{chat_id}", "1", nx=True, ex=LINK_GUIDE_COOLDOWN_S))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Không ghi được nhịp gửi hướng dẫn liên kết (%s)", type(exc).__name__)
+            return False
 
     def _check_link_rate_limit(self, tg_user_id: str) -> bool:
         """Trả True nếu được phép thử `/link`, False nếu vượt ngưỡng tạm thời."""
@@ -612,6 +644,8 @@ class TelegramBotRunner(threading.Thread):
         if not decision.allowed:
             if decision.reason != "wrong_chat":
                 self._send(reply_chat_id, f"⛔ {decision.message}")
+            elif command in ("/start", "/help") and self._should_send_link_guide(chat, from_user, message):
+                self._send(reply_chat_id, _link_guide_text())
             return
 
         result = self._dispatch_command(command, args, decision)
