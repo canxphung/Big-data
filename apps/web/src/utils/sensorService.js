@@ -154,6 +154,32 @@ class SensorService {
     }
   }
 
+  async fetchSeriesHistory(options = {}) {
+    const {
+      gh, zone, sensorType: requestedType, hours = 24, from, to, signal,
+    } = options;
+    const sensorType = backendType(requestedType);
+    const windowTo = to instanceof Date ? to : (to ? new Date(to) : new Date());
+    const windowFrom = from instanceof Date ? from : (from ? new Date(from) : new Date(windowTo.getTime() - hours * 3600e3));
+    const result = hours <= 6
+      ? await getReadings({ gh, zone, sensorType, from: windowFrom, to: windowTo, signal })
+      : await getAggregates({ gh, zone, sensorType, from: windowFrom, to: windowTo, signal });
+    const items = [...result.items].reverse();
+    const timestamps = items.map((item) => item.event_time || item.window_start);
+    const values = items.map((item) => item.value ?? item.avg ?? null);
+    const latestTimestamp = timestamps.length ? [...timestamps].sort().at(-1) : null;
+    return {
+      sensorType: requestedType,
+      timestamps,
+      values,
+      unit: result.unit,
+      truncated: result.truncated,
+      from: windowFrom.toISOString(),
+      to: windowTo.toISOString(),
+      latestTimestamp,
+    };
+  }
+
   async fetchHistoricalData(options = {}) {
     const {
       hours = 24, sensorTypes = ['temperature', 'moisture', 'light', 'soil'],
