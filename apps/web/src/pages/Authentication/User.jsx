@@ -5,6 +5,7 @@ import { PermissionGate } from "../../contexts/AuthContext";
 import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
 import NotificationToast from "../../components/NotificationToast";
 import Modal from "../../components/Modal";
+import TelegramLinkCard from "../../components/TelegramLinkCard";
 import api from "../../utils/api";
 import { API_ENDPOINTS } from "../../utils/constants"; // Import API_ENDPOINTS
 import { roleNames } from "../../utils/roles";
@@ -508,6 +509,8 @@ const User = () => {
             onChangePassword={handleChangePasswordSubmit}
             isLoading={isProcessing}
           />
+
+          <TelegramLinkCard onNotify={showToast} />
       </div>
     </div>
   );

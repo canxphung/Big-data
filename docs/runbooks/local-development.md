@@ -185,6 +185,40 @@ dùng số đo nhiệt độ để xác minh nguồn. Sau khi xác nhận, MQTT 
 Kiểm tra số đo và cảnh báo để xác minh kết quả thực tế. Đặt lại `SIM_FAULT_UI=false` và
 tạo lại container core khi kết thúc demo.
 
+### Thông báo & bot Telegram hai chiều
+
+Tính năng mặc định tắt (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_USER_MAP`,
+`TELEGRAM_AUTH_SECRET` để trống trong `.env.example`). Thiếu cấu hình không làm lỗi startup của
+`data_processor`; không commit token hay secret thật vào repo.
+
+1. Điền biến môi trường trong `.env` (hoặc Infisical), chỉ dùng giá trị thật ở môi trường chạy:
+   - `TELEGRAM_BOT_TOKEN`: chỉ `data_processor` đọc.
+   - `TELEGRAM_CHAT_ID`: ID chat vận hành (ví dụ nhóm riêng).
+   - `TELEGRAM_USER_MAP`: JSON object ánh xạ ID Telegram dạng chuỗi sang ID tài khoản ứng dụng.
+   - `TELEGRAM_AUTH_SECRET`: khóa nội bộ dùng chung giữa `data_processor` và `user_auth_service`.
+   - `TELEGRAM_BOT_USERNAME` (tùy chọn): lọc lệnh `@ten_bot` trong nhóm.
+   - `data_processor` gọi auth qua địa chỉ nội bộ Compose `http://user_auth_service:3001` và dùng
+     cùng chính sách ghi `CORE_WRITE_ROLES` (mặc định `admin,manager`).
+2. Vào `/config-device` bằng tài khoản `admin` hoặc `manager` để xem trạng thái sẵn sàng, bật/tắt
+   thông báo, chọn bộ lọc mức độ (`warning`/`critical`), luật cảnh báo (6 luật theo schema chuẩn),
+   báo phục hồi, lưu cấu hình và bấm **Gửi thử kết nối** (hoạt động cả khi thông báo tự động đang
+   tắt, có giới hạn tần suất 30 giây). Danh sách lọc rỗng nghĩa là không gửi cảnh báo tương ứng;
+   khi tắt sẽ ngừng cả gửi cảnh báo chủ động lẫn nhận lệnh bot.
+3. Tài khoản `user` chỉ được xem trạng thái và cấu hình; gateway và giao diện chặn đổi cấu hình
+   hoặc gửi thử.
+4. Kiểm thử cô lập (không dùng token thật, không gửi tin thật, không điều khiển thiết bị thật):
+   ```bash
+   python3 -m unittest discover -s tests/contracts -v
+   python3 -m unittest discover -s tests/unit -p 'test_telegram_settings*.py' -v
+   python3 -m unittest discover -s tests/unit -p 'test_telegram_runtime*.py' -v
+   cd apps/web && npm test && npm run lint && npm run build
+   make config PIPELINE=1
+   ```
+   Sau khi ghép đủ cả 3 nhánh (`feat/telegram-alerts`, `feat/telegram-bot`, `feat/telegram-settings`)
+   trên nhánh/worktree tích hợp, chạy lại thêm `test_telegram_client*.py`, `test_telegram_alerts*.py`,
+   `test_telegram_bot*.py`, `test_telegram_access*.py`, `test_telegram_queries*.py`, `make test-all`
+   và kiểm thử luồng xuyên suốt từ sự kiện cảnh báo tới phản hồi mô phỏng thiết bị.
+
 ### Đo tài nguyên một stack riêng
 
 Dùng Compose project riêng để không lẫn container và volume của stack chính. Dừng simulator cho pha idle,
