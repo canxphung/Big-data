@@ -225,8 +225,10 @@ export const AuthProvider = ({ children }) => {
     return hasRole(DEFAULT_ROLES.ADMIN) || hasPermission(PERMISSIONS.ADMIN_ACCESS);
   }, [hasRole, hasPermission]);
 
+  // Các thao tác quản lý người dùng dưới đây không bật `loading`: cờ đó chỉ báo đang xác định phiên đăng nhập.
+  // RouteGuards gỡ trang khi `loading` bật, nên trang Admin gọi các hàm này lúc mount sẽ bị gỡ rồi gắn lại và
+  // tải lại vô hạn (3 request/giây), làm cạn giới hạn 100 request/15 phút của auth và chặn cả đăng nhập (429).
   const fetchUsers = useCallback(async (filters = {}) => {
-    setLoading(true);
     try {
       const params = new URLSearchParams();
       Object.entries(filters).forEach(([key, value]) => {
@@ -245,13 +247,10 @@ export const AuthProvider = ({ children }) => {
       console.error("Error fetching users:", error.message, error.originalError);
       setAuthError(error.message || "Lỗi tải danh sách người dùng.");
       return { success: false, message: error.message || "Lỗi tải danh sách người dùng.", data: [] };
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   const createUser = useCallback(async (userData) => {
-    setLoading(true);
     try {
       const response = await api.post(API_ENDPOINTS.USERS.BASE, userData);
       const newUser = response.data;
@@ -262,13 +261,10 @@ export const AuthProvider = ({ children }) => {
       const message = error.message || "Lỗi tạo người dùng.";
       setAuthError(message);
       return { success: false, message };
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   const updateUserProfile = useCallback(async (userId, updatedData) => {
-    setLoading(true);
     try {
       const canUpdate = hasPermission(PERMISSIONS.UPDATE_USER)
         || (currentUser && currentUser.id === userId && hasPermission(PERMISSIONS.EDIT_PROFILE));
@@ -295,13 +291,10 @@ export const AuthProvider = ({ children }) => {
       const message = error.message || "Lỗi cập nhật thông tin.";
       setAuthError(message);
       return { success: false, message };
-    } finally {
-      setLoading(false);
     }
   }, [hasPermission, currentUser, loadUserCompleteData]);
 
   const changePassword = useCallback(async (currentPassword, newPassword) => {
-    setLoading(true);
     try {
       const response = await api.post(API_ENDPOINTS.USERS.CHANGE_PASSWORD, { currentPassword, newPassword });
       return { success: true, message: response.data.message || "Thay đổi mật khẩu thành công" };
@@ -310,13 +303,10 @@ export const AuthProvider = ({ children }) => {
       const message = error.message || "Lỗi đổi mật khẩu.";
       setAuthError(message);
       return { success: false, message };
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   const deleteUser = useCallback(async (userId) => {
-    setLoading(true);
     try {
       await api.delete(API_ENDPOINTS.USERS.BY_ID(userId));
       setUsers((prevUsers) => prevUsers.filter((user) => user.id !== userId));
@@ -326,13 +316,10 @@ export const AuthProvider = ({ children }) => {
       const message = error.message || "Lỗi xóa người dùng.";
       setAuthError(message);
       return { success: false, message };
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   const loadSystemRolesAndPermissions = useCallback(async () => {
-    setLoading(true);
     try {
       const [rolesRes, permissionsRes] = await Promise.all([
         api.get(API_ENDPOINTS.ROLES.BASE),
@@ -345,8 +332,6 @@ export const AuthProvider = ({ children }) => {
       console.error("Error loading system roles/permissions:", error.message, error.originalError);
       setAuthError(error.message || "Lỗi tải danh sách vai trò/quyền hệ thống.");
       return { success: false, message: error.message || "Lỗi tải danh sách vai trò/quyền hệ thống." };
-    } finally {
-      setLoading(false);
     }
   }, []);
 
