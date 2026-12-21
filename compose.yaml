@@ -108,6 +108,8 @@ services:
     environment:
       API_HOST: 0.0.0.0
       API_PORT: "8000"
+      SIM_FAULT_UI: ${SIM_FAULT_UI:-false}
+      SIM_FAULT_COMMANDS: ${SIM_FAULT_COMMANDS:-true}
       # Kafka: lệnh bơm (iot.actuator.commands) và phản hồi (iot.actuator.state/results), ADR-0002. Không có profile
       # pipeline thì Kafka vắng: API bơm trả 503, phần còn lại của core vẫn chạy.
       # Cassandra: lịch sử (/api/bigdata/readings) đọc iot.sensor_readings; vắng thì API đó trả 503.

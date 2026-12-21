@@ -9,12 +9,13 @@ import { Select } from '../../components/ui/Field';
 import { EmptyState, ErrorState, StaleBanner } from '../../components/ui/StateBlocks';
 import { useAuth } from '../../contexts/authContextStore';
 import { usePolling } from '../../hooks/usePolling';
-import { errorMessage, getAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
+import { errorMessage, getActiveAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
 import AlertsPanel from './AlertsPanel';
 import DailyStatsPanel from './DailyStatsPanel';
 import HistoryChart from './HistoryChart';
 import PipelinePanel from './PipelinePanel';
 import PumpControl from './PumpControl';
+import FaultDialog from './FaultDialog';
 import SensorTile from './SensorTile';
 import ZoneComparisonChart from './ZoneComparisonChart';
 import { timeFormatter } from './zoneFormat';
@@ -32,10 +33,12 @@ const ZoneDetail = () => {
   const { data: catalog } = usePolling(getCatalog, 0);
   const { data: zonesResponse } = usePolling(getZones, 60000);
   const fetchLatest = useCallback((signal) => getZoneLatest(gh, zone, signal), [gh, zone]);
-  const { data: latest, error, loading, lastUpdated, refresh } = usePolling(fetchLatest, REFRESH_MS, [gh, zone]);
+  const { data: snapshot, error, loading, lastUpdated, refresh } = usePolling(fetchLatest, REFRESH_MS, [gh, zone]);
+  const latest = snapshot?.greenhouse_id === gh && snapshot?.zone_id === zone ? snapshot : null;
+  const stale = latest && !Object.values(latest.readings).some(r => r?.scope === 'zone' && !r.is_stale);
 
   const fetchAlerts = useCallback(async (signal) => {
-    const page = await getAlerts({ gh, status: 'active', limit: 200, signal });
+    const page = await getActiveAlerts(gh, signal);
     return (page.alerts || []).map((a) => ({ ...a, greenhouse_id: a.greenhouse_id || gh }));
   }, [gh]);
   const { data: activeAlerts, error: alertsError } = usePolling(fetchAlerts, ALERTS_REFRESH_MS, [gh]);
@@ -111,6 +114,7 @@ const ZoneDetail = () => {
                 ))}
               </Select>
             </label>
+            {canControl && <FaultDialog key={gh + zone} gh={gh} zone={zone} readings={!error && latest?.readings} sensors={sensors} />}
             <Button type="button" variant="secondary" onClick={refresh} disabled={loading}>
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
               <span>Làm mới</span>
@@ -120,8 +124,8 @@ const ZoneDetail = () => {
       />
 
       {error && <ErrorState message={errorMessage(error)} onRetry={refresh} />}
-      {latest?.is_stale && (
-        <StaleBanner message="Zone đang mất tín hiệu mới; các số đo bên dưới là bản lưu gần nhất (dữ liệu cũ)." />
+      {stale && (
+        <StaleBanner message="Zone chưa có số đo mới. Các giá trị bên dưới là bản lưu gần nhất." />
       )}
 
       {loading && !latest ? (
@@ -155,7 +159,8 @@ const ZoneDetail = () => {
                 timeZone={timeZone}
               />
             </div>
-            <PumpControl gh={gh} zone={zone} canControl={canControl} timeZone={timeZone} />
+            <PumpControl key={gh + zone} readings={!error && !stale && latest?.readings} sensors={sensors}
+              alerts={!alertsError && activeAlerts && zoneAlerts} gh={gh} zone={zone} canControl={canControl} timeZone={timeZone} />
           </div>
 
           <ZoneComparisonChart
@@ -166,6 +171,7 @@ const ZoneDetail = () => {
           />
 
           <DailyStatsPanel
+            key={gh + zone}
             gh={gh}
             zone={zone}
             sensorType={sensorType}
@@ -174,6 +180,7 @@ const ZoneDetail = () => {
           />
 
           <AlertsPanel
+            fixedZone={zone}
             activeAlerts={zoneAlerts}
             activeError={alertsError}
             greenhouseIds={[gh]}

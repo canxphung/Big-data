@@ -1,6 +1,8 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import PageHeader from '../../components/PageHeader';
+import HouseAnalysis from './HouseAnalysis';
+import Correlation from './Correlation';
 import Graph from '../../components/Graph';
 import Button from '../../components/ui/Button';
 import { Select } from '../../components/ui/Field';
@@ -10,7 +12,7 @@ import DailyStatsPanel from '../Zones/DailyStatsPanel';
 import AlertsPanel from '../Zones/AlertsPanel';
 import { useSensorData, useSensorHistory } from '../../hooks/useSensorData';
 import { usePolling } from '../../hooks/usePolling';
-import { errorMessage, getAlerts } from '../../utils/bigdataService';
+import { errorMessage, getActiveAlerts } from '../../utils/bigdataService';
 
 const GRAPH_TYPES = ['temperature', 'soil_moisture', 'humidity'];
 
@@ -38,13 +40,15 @@ const Reports = () => {
     error: topologyError, refreshing,
   } = useSensorData({ autoRefresh: false });
   const [sensorType, setSensorType] = useState('soil_moisture');
+  const [days, setDays] = useState(7);
+  const [revision, setRevision] = useState(0);
   const gh = selectedZone?.gh;
   const zone = selectedZone?.zone;
   const history = useSensorHistory({ hours: 24, sensorTypes: GRAPH_TYPES, gh, zone, autoRefresh: false });
   const graphData = useMemo(() => mergeChartData(history.chartData), [history.chartData]);
   const fetchAlerts = useCallback(async (signal) => {
     if (!gh) return [];
-    const response = await getAlerts({ gh, status: 'active', limit: 500, signal });
+    const response = await getActiveAlerts(gh, signal);
     return (response.alerts || []).map((alert) => ({ ...alert, greenhouse_id: alert.greenhouse_id || gh }));
   }, [gh]);
   const alerts = usePolling(fetchAlerts, 15000, [gh]);
@@ -56,7 +60,7 @@ const Reports = () => {
     <div className="space-y-6">
       <PageHeader
         title="Báo cáo dữ liệu"
-        description="Biểu đồ 24 giờ tách riêng trục đo, thống kê ngày B1 và cảnh báo Q4; không có báo cáo mẫu."
+        description="Đối chiếu các zone, lượng nước tưới và xu hướng môi trường."
         meta={history.lastUpdated ? `Cập nhật gần nhất: ${history.lastUpdated.toLocaleString('vi-VN')}` : null}
         actions={(
           <>
@@ -86,7 +90,7 @@ const Reports = () => {
             </label>
             <Button
               type="button"
-              onClick={() => { history.refresh(); alerts.refresh(); }}
+              onClick={() => { history.refresh(); alerts.refresh(); setRevision(r => r + 1); }}
               disabled={history.loading}
             >
               <RefreshCw size={15} className={history.loading || refreshing ? 'animate-spin' : ''} aria-hidden="true" />
@@ -96,6 +100,30 @@ const Reports = () => {
         )}
       />
 
+      {selectedZone && (
+        <section className="space-y-3" aria-label="Thống kê theo ngày">
+          <Select className="lg:hidden" aria-label="Cảm biến cho thống kê ngày" value={sensorType}
+            onChange={event => setSensorType(event.target.value)}>
+            {Object.values(sensors).map(sensor => (
+              <option key={sensor.sensor_type} value={sensor.sensor_type}>{sensor.label}</option>
+            ))}
+          </Select>
+          <Tabs
+            className="max-lg:hidden lg:grid lg:grid-cols-5 [&>button]:whitespace-normal [&>button]:px-1"
+            ariaLabel="Cảm biến cho thống kê ngày"
+            value={sensorType}
+            onChange={setSensorType}
+            tabs={(catalog?.sensors || []).map((sensor) => ({
+              value: sensor.sensor_type,
+              label: sensor.label,
+            }))}
+          />
+          <DailyStatsPanel key={gh + zone + sensorType + days} range={days} onRange={setDays} revision={revision} gh={gh} zone={zone} sensorType={sensorType} definition={definition} timeZone={timeZone} />
+          <HouseAnalysis key={gh + days} gh={gh} zones={greenhouses.find(g => g.greenhouse_id === gh)?.zones || []}
+            zone={zone} sensors={sensors} onSelect={selectZone} days={days} revision={revision} />
+        </section>
+      )}
+
       {history.stale && <StaleBanner message="Đang hiển thị dữ liệu lịch sử đã lưu từ lần tải trước." />}
       {(topologyError || history.error) && (
         <ErrorState message={history.error || topologyError} onRetry={() => { history.refresh(); }} />
@@ -104,7 +132,7 @@ const Reports = () => {
       <section className="rounded-xl border border-border bg-surface p-4 sm:p-6" aria-labelledby="report-chart">
         <h2 id="report-chart" className="text-lg font-bold text-ink">Biểu đồ cảm biến 24 giờ qua</h2>
         <p className="mb-4 text-xs text-ink-subtle">
-          Mỗi đại lượng một trục Y riêng theo cùng trục thời gian; giá trị thiếu được để trống.
+          Trung bình từng phút trên cùng trục thời gian. Giá trị thiếu được để trống.
         </p>
         {topologyLoading || (history.loading && graphData.length === 0) ? (
           <div className="flex h-72 items-center justify-center" aria-label="Đang tải biểu đồ">
@@ -113,7 +141,10 @@ const Reports = () => {
         ) : history.error && graphData.length === 0 ? (
           <ErrorState message={history.error} onRetry={history.refresh} />
         ) : graphData.length ? (
-          <Graph data={graphData} />
+          <>
+            <Graph data={graphData} />
+            <Correlation chartData={history.chartData} sensors={sensors} />
+          </>
         ) : (
           <EmptyState title="Không có dữ liệu trong 24 giờ qua" />
         )}
@@ -124,24 +155,9 @@ const Reports = () => {
         )}
       </section>
 
-      {selectedZone && (
-        <section className="space-y-3" aria-label="Thống kê theo ngày">
-          <Tabs
-            ariaLabel="Cảm biến cho thống kê ngày"
-            value={sensorType}
-            onChange={setSensorType}
-            tabs={(catalog?.sensors || []).map((sensor) => ({
-              value: sensor.sensor_type,
-              label: sensor.label,
-            }))}
-          />
-          <DailyStatsPanel gh={gh} zone={zone} sensorType={sensorType} definition={definition} timeZone={timeZone} />
-        </section>
-      )}
-
       {gh && (
         <section aria-label="Cảnh báo hệ thống">
-          <AlertsPanel activeAlerts={alerts.data} activeError={alerts.error} greenhouseIds={[gh]}
+          <AlertsPanel greenhouses={greenhouses} activeAlerts={alerts.data} activeError={alerts.error} greenhouseIds={[gh]}
             sensors={sensors} timeZone={timeZone} onSelectZone={selectZone} />
         </section>
       )}

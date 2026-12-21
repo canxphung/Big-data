@@ -8,6 +8,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getAggregates, getReadings } from '../../utils/bigdataService';
 import { bucketizeAggregates, downsample, formatValue, timeFormatter } from './zoneFormat';
+import { trend, number } from '../../utils/analytics';
 import { CHART_SERIES, CHART_UI } from '../../utils/chartTheme';
 
 const RANGES = [
@@ -37,6 +38,7 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
   const formatTick = useMemo(() => timeFormatter(timeZone, range.ms > 6 * 3600e3), [timeZone, range.ms]);
   const formatFull = useMemo(() => timeFormatter(timeZone), [timeZone]);
   const rule = definition?.status_rule?.type === 'static' ? definition.status_rule : null;
+  const delta = data ? trend(data.items, range.source === 'raw') : null;
   const hasBand = points.some((p) => p.max !== null && p.max !== p.min);
 
   return (
@@ -65,6 +67,14 @@ const HistoryChart = ({ gh, zone, sensorType, definition, timeZone }) => {
         </div>
       </div>
 
+      {delta !== null && (
+        <p className="mb-2 text-xs text-ink-muted">
+          <strong className="mr-2 text-brand-800">
+            {Math.abs(delta) < 0.005 ? 'Gần như không đổi' : (delta > 0 ? '↗ Tăng ' : '↘ Giảm ') + number(Math.abs(delta)) + ' ' + (data.unit === '%' ? 'điểm %' : data.unit)}
+          </strong>
+          So trung bình 10% mẫu cuối với 10% mẫu đầu của dữ liệu đã tải.
+        </p>
+      )}
       <div className="h-72">
         {error && !data ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-status-critical-text">

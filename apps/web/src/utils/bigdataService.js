@@ -65,14 +65,29 @@ export async function getAggregates({ gh, sensorType, zone, from, to, maxPoints 
 }
 
 /** Một trang cảnh báo (Spark Q4) của một nhà kính; trả { alerts, next_cursor }. */
-export async function getAlerts({ gh, status = 'all', severity, from, to, limit = 100, cursor, signal }) {
+export async function getAlerts({ gh, status = 'all', severity, rule, from, to, limit = 100, cursor, signal }) {
   const params = { gh, status, limit };
   if (severity) params.severity = severity;
+  if (rule) params.rule = rule;
   if (from) params.from = from.toISOString();
   if (to) params.to = to.toISOString();
   if (cursor) params.cursor = cursor;
   const { data } = await api.get(B.ALERTS, { params, signal });
   return data;
+}
+
+// Giữ cùng khoảng thời gian cho mọi trang, kể cả khi một trang rỗng do lọc ở Cassandra.
+export async function getActiveAlerts(gh, signal) {
+  const to = new Date();
+  const from = new Date(to.getTime() - 7 * 86400e3);
+  const alerts = [];
+  let cursor;
+  do {
+    const page = await getAlerts({ gh, signal, from, to, status: 'active', limit: 500, cursor });
+    alerts.push(...page.alerts);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return { alerts };
 }
 
 /** Thống kê ngày (batch B1): `days` ngày gần nhất tính cả hôm nay, theo giờ địa phương của nhà kính. */
