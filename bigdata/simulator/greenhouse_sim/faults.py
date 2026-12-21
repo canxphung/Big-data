@@ -283,8 +283,10 @@ class FaultInjector:
             if fault == "pump_fault":
                 zone_state.flow_blocked = True
                 # Zone tự điều khiển: chính vi điều khiển này bật bơm để tưới (chạy khô). Zone do core điều khiển
-                # thì không tự bật (ADR-0003): lỗi chỉ lộ ra khi core bật bơm.
-                if not pump.remote and not zone_state.pump_on:
+                # thì không tự bật (ADR-0003): lỗi chỉ lộ ra khi core bật bơm. Bộ tự tưới đang nghỉ vì lệnh tay
+                # (`hold_until`) cũng không tự bật.
+                held = pump.hold_until is not None and t < pump.hold_until
+                if not pump.remote and not held and not zone_state.pump_on:
                     zone_state.pump_on = True
                     ep.pump_forced = True
                     out.append(sim._pump_state(pump, "on", retain=True, command_id=None))

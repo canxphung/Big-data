@@ -14,7 +14,7 @@ from pathlib import Path
 from .catalog import load_catalog
 from .faults import FaultConfig
 from .runner import StdoutPublisher, run_realtime, utc_now
-from .simulation import Simulation, parse_primary_zones
+from .simulation import DEFAULT_MANUAL_OFF_HOLD_S, Simulation, parse_primary_zones
 from .state_store import CommandStateStore
 
 
@@ -85,6 +85,7 @@ def main() -> None:
         auto_refill=_env_bool("SIM_TANK_AUTO_REFILL", True),
         faults=FaultConfig.from_env(os.environ, run_id=""),
         publish_scale=publish_scale,
+        manual_off_hold_s=_env_float("SIM_MANUAL_OFF_HOLD_S", DEFAULT_MANUAL_OFF_HOLD_S),
     )
     rate = sum(1 / d.publish_period_s for d in sim.devices)
     log.info("catalog %s, %d greenhouse × %d zone ×%.3g tần suất → %d luồng, ≈%.1f msg/s, boot_id=%s, primary=%s, UTC%+g (%s)",
@@ -108,7 +109,7 @@ def main() -> None:
         restored = sim.restore_commands(store.load())
         store.save(sim.command_snapshot())  # kiểm tra ghi được ngay lúc khởi động, không đợi lệnh đầu tiên
         log.info("trạng thái lệnh bền ở %s (%d bơm được nạp)", state_file, restored)
-    elif sim.primary_zones:
+    elif any(node.command_topic for node in sim.nodes.values()):
         log.warning("SIM_STATE_FILE trống: chống trùng lệnh chỉ trong bộ nhớ, mất khi restart")
 
     if args.dry_run:

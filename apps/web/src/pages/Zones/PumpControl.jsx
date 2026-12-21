@@ -138,6 +138,7 @@ const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts
               Tắt
             </Button>
           </div>
+          <p className="text-xs text-ink-subtle">Lệnh tay giữ quyền điều khiển một thời gian; hết thời gian đó, zone quay về chế độ tự động.</p>
         </div>
       ) : (
         <p className="mt-4 text-xs text-ink-subtle">Chỉ quản trị viên hoặc quản lý mới điều khiển được bơm.</p>

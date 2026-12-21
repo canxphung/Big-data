@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bigdata" / "simulator"))
 
 from greenhouse_sim.catalog import load_catalog  # noqa: E402
-from greenhouse_sim.simulation import Simulation, iso_utc  # noqa: E402
+from greenhouse_sim.simulation import LOCAL_PUMP_OFF_ABOVE, Simulation, iso_utc  # noqa: E402
 from greenhouse_sim.runner import run_realtime, utc_now  # noqa: E402
 from greenhouse_sim.state_store import CommandStateStore  # noqa: E402
 from greenhouse_sim.__main__ import profile_settings  # noqa: E402
@@ -104,16 +104,19 @@ class TopologyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_sim(publish_scale=float("nan"))
 
-    def test_water_level_is_greenhouse_scope_and_only_primary_zone_takes_commands(self):
+    def test_water_level_is_greenhouse_scope_and_every_zone_takes_commands(self):
         sim = make_sim()
         water = [d for d in sim.devices if d.sensor.sensor_type == "water_level"]
         self.assertEqual(len(water), 1)
         self.assertEqual(water[0].device_id, "gh01-water_level")
         self.assertIsNone(water[0].zone_id)
         self.assertEqual(water[0].topic, "greenhouse/gh01/_greenhouse/sensor/water_level")
-        commanded = {key for key, node in sim.nodes.items() if node.command_topic}
-        self.assertEqual(commanded, {"gh01/z1"})
-        self.assertEqual(sim.nodes["gh01/z1"].command_topic, "greenhouse/gh01/z1/cmd/pump")
+        commanded = {key: node.command_topic for key, node in sim.nodes.items() if node.command_topic}
+        self.assertEqual(commanded, {"gh01/z1": "greenhouse/gh01/z1/cmd/pump",
+                                     "gh01/z2": "greenhouse/gh01/z2/cmd/pump"})
+        self.assertEqual({key for key, pump in sim.pumps.items() if pump.remote}, {"gh01/z1"})
+        only_primary = make_sim(local_zone_commands=False)
+        self.assertEqual({key for key, node in only_primary.nodes.items() if node.command_topic}, {"gh01/z1"})
 
 
 class DayRunTest(unittest.TestCase):
@@ -277,8 +280,8 @@ class PumpTest(unittest.TestCase):
         self.assertEqual(out[-1].json()["state"], "on")
         self.assertEqual(out[-1].json()["event_time"], iso_utc(later))
 
-    def test_command_to_locally_controlled_zone_is_rejected(self):
-        sim = make_sim()
+    def test_command_to_zone_that_takes_no_commands_is_rejected(self):
+        sim = make_sim(local_zone_commands=False)
         acks = sim.handle_command("gh01/z2", command(zone_id="z2"), START)
         self.assertEqual([(a.json()["result"], a.json()["reason"]) for a in acks], [("rejected", "local_controller")])
 
@@ -315,6 +318,63 @@ class PumpTest(unittest.TestCase):
         off = pump_states(sim.advance(START + timedelta(seconds=6)), node="gh01/z2")
         self.assertEqual([o.json()["state"] for o in off], ["off"])
 
+    def test_local_zone_follows_on_command_then_resumes_its_controller(self):
+        sim = make_sim()
+        zone = sim.model.zone("gh01", "z2")
+        zone.soil_moisture = 59.0
+        out = sim.handle_command("gh01/z2", command(zone_id="z2", duration_s=600), START)
+        self.assertEqual([(a.json()["result"], a.topic) for a in pump_results(out, node="gh01/z2")],
+                         [("applied", "greenhouse/gh01/z2/actuator/pump/result")])
+        self.assertEqual([(o.json()["state"], o.json()["command_id"]) for o in pump_states(out, node="gh01/z2")],
+                         [("on", "cmd-1")])
+        during = run(sim, 590, step_s=10)
+        self.assertGreater(zone.soil_moisture, LOCAL_PUMP_OFF_ABOVE)  # bộ tự tưới đã muốn tắt, nhưng lệnh đang giữ
+        self.assertEqual(pump_states(during, node="gh01/z2"), [])
+        self.assertTrue(zone.pump_on)
+        after = run(sim, 20, step_s=10)
+        self.assertEqual([(o.json()["state"], o.json()["command_id"]) for o in pump_states(after, node="gh01/z2")],
+                         [("off", "cmd-1")])
+        self.assertIsNone(sim.pumps["gh01/z2"].hold_until)
+        zone.soil_moisture = 25.0  # hết lệnh: bộ tự tưới chạy lại
+        resumed = pump_states(run(sim, 10, step_s=10), node="gh01/z2")
+        self.assertEqual([(o.json()["state"], o.json()["command_id"]) for o in resumed], [("on", None)])
+
+    def test_manual_off_on_local_zone_holds_its_controller(self):
+        sim = make_sim(manual_off_hold_s=120)
+        zone = sim.model.zone("gh01", "z2")
+        zone.soil_moisture = 25.0
+        self.assertEqual([o.json()["state"] for o in pump_states(sim.advance(START + timedelta(seconds=2)),
+                                                                 node="gh01/z2")], ["on"])  # tự tưới bật
+        now = sim.now
+        out = sim.handle_command("gh01/z2", command(action="off", zone_id="z2", now=now), now)
+        self.assertEqual([(o.json()["state"], o.json()["command_id"]) for o in pump_states(out, node="gh01/z2")],
+                         [("off", "cmd-1")])
+        zone.soil_moisture = 25.0
+        self.assertEqual(pump_states(run(sim, 110, step_s=10), node="gh01/z2"), [])  # đất còn khô vẫn không bật
+        self.assertFalse(zone.pump_on)
+        resumed = pump_states(run(sim, 20, step_s=10), node="gh01/z2")
+        self.assertEqual([(o.json()["state"], o.json()["command_id"]) for o in resumed], [("on", None)])
+
+    def test_off_from_schedule_or_auto_does_not_hold_local_zone(self):
+        for actor in ("schedule", "auto"):
+            sim = make_sim()
+            zone = sim.model.zone("gh01", "z2")
+            zone.soil_moisture = 25.0
+            out = sim.handle_command("gh01/z2", command(action="off", zone_id="z2", actor=actor), START)
+            self.assertEqual([o.json()["state"] for o in pump_states(out, node="gh01/z2")], ["off"], actor)
+            self.assertIsNone(sim.pumps["gh01/z2"].hold_until, actor)
+            resumed = pump_states(run(sim, 2, step_s=2), node="gh01/z2")
+            self.assertEqual([o.json()["state"] for o in resumed], ["on"], actor)
+
+    def test_primary_zone_never_waters_by_itself(self):
+        sim = make_sim()
+        sim.model.zone("gh01", "z1").soil_moisture = 20.0
+        sim.handle_command("gh01/z1", command(action="off"), START)
+        self.assertEqual(pump_states(run(sim, 3600), node="gh01/z1"), [])
+        self.assertIsNone(sim.pumps["gh01/z1"].hold_until)
+        with self.assertRaises(ValueError):
+            make_sim(manual_off_hold_s=-1)
+
     def test_empty_tank_gives_no_flow_while_pump_on(self):
         sim = make_sim(auto_refill=False)
         sim.model.greenhouses["gh01"].tank_liters = 20.0
@@ -347,7 +407,7 @@ class DurableDedupTest(unittest.TestCase):
     def restart(self, sim, at, boot_id="boot-2"):
         snapshot = json.loads(json.dumps(sim.command_snapshot()))  # như qua file
         fresh = make_sim(start=at, boot_id=boot_id)
-        self.assertEqual(fresh.restore_commands(snapshot), 1)
+        self.assertEqual(fresh.restore_commands(snapshot), 2)  # gh01/z1 và gh01/z2
         return fresh
 
     def test_resend_after_restart_gets_original_result_and_timer_keeps_deadline(self):
@@ -373,15 +433,26 @@ class DurableDedupTest(unittest.TestCase):
         self.assertEqual([o.payload for o in again], [first[0].payload])
         self.assertFalse(sim2.model.zone("gh01", "z1").pump_on)
 
-    def test_snapshot_only_covers_core_controlled_pumps(self):
-        sim = make_sim()
-        snapshot = sim.command_snapshot()
+    def test_snapshot_only_covers_pumps_that_take_commands(self):
+        self.assertEqual(set(make_sim().command_snapshot()["pumps"]), {"gh01/z1", "gh01/z2"})
+        snapshot = make_sim(local_zone_commands=False).command_snapshot()
         self.assertEqual(set(snapshot["pumps"]), {"gh01/z1"})
         snapshot["pumps"]["gh01/z2"] = {"seen": [], "command_id": "x", "off_at": "2099-01-01T00:00:00Z"}
         snapshot["pumps"]["gh09/z9"] = {"seen": []}
-        fresh = make_sim()
+        fresh = make_sim(local_zone_commands=False)
         self.assertEqual(fresh.restore_commands(snapshot), 1)
-        self.assertFalse(fresh.model.zone("gh01", "z2").pump_on)  # zone tự tưới không bị bật từ file
+        self.assertFalse(fresh.model.zone("gh01", "z2").pump_on)  # zone không nhận lệnh không bị bật từ file
+
+    def test_restart_keeps_manual_off_hold_of_local_zone(self):
+        sim = make_sim()
+        sim.model.zone("gh01", "z2").soil_moisture = 25.0
+        sim.handle_command("gh01/z2", command(command_id="c-off", action="off", zone_id="z2"), START)
+        sim2 = self.restart(sim, START + timedelta(seconds=300))
+        sim2.model.zone("gh01", "z2").soil_moisture = 25.0
+        self.assertEqual(sim2.pumps["gh01/z2"].hold_until, START + timedelta(seconds=900))
+        self.assertEqual(pump_states(run(sim2, 590, step_s=10), node="gh01/z2"), [])
+        on = pump_states(run(sim2, 20, step_s=10), node="gh01/z2")
+        self.assertEqual([(o.json()["state"], o.json()["command_id"]) for o in on], [("on", None)])
 
     def test_dirty_flag_tracks_command_state(self):
         sim = make_sim()
