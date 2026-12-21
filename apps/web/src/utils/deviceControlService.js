@@ -1,6 +1,7 @@
 // src/utils/deviceControlService.js
 import api from "./api"; // Đã được cập nhật
 import { API_ENDPOINTS, ERROR_MESSAGES } from "./constants";
+import { TELEGRAM_CONFIG_PATH, buildTelegramBulkUpdates, normalizeTelegramSettings } from "./telegramSettings";
 
 class DeviceControlService {
   constructor() {
@@ -304,6 +305,72 @@ class DeviceControlService {
     }
   }
 
+
+  // --- TELEGRAM NOTIFICATIONS ---
+  async getTelegramSettings() {
+    const res = await this.getSystemConfiguration(TELEGRAM_CONFIG_PATH);
+    if (!res.success) {
+      return res;
+    }
+    const rawValue = res.data?.value ?? res.data;
+    return { success: true, data: normalizeTelegramSettings(rawValue) };
+  }
+
+  async getTelegramStatus() {
+    try {
+      const response = await api.get(API_ENDPOINTS.CORE_OPERATIONS.TELEGRAM_STATUS);
+      return { success: true, data: response.data };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message || ERROR_MESSAGES.SERVER_ERROR,
+        status: error.status,
+      };
+    }
+  }
+
+  async updateTelegramSettings(settings) {
+    try {
+      const updates = buildTelegramBulkUpdates(settings);
+      const response = await api.put(API_ENDPOINTS.CORE_OPERATIONS.SYSTEM_CONFIG_BULK, { updates });
+      if (response.data?.success !== false) {
+        return { success: true, data: response.data };
+      }
+      return {
+        success: false,
+        error: response.data?.message || "Cập nhật cấu hình Telegram thất bại",
+        details: response.data,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message || ERROR_MESSAGES.SERVER_ERROR,
+        status: error.status,
+      };
+    }
+  }
+
+  async sendTelegramTest() {
+    try {
+      const response = await api.post(API_ENDPOINTS.CORE_OPERATIONS.TELEGRAM_TEST, {});
+      if (response.data?.success !== false) {
+        return { success: true, data: response.data };
+      }
+      return {
+        success: false,
+        error: response.data?.message || "Gửi thử Telegram thất bại",
+        retryAfterS: response.data?.retry_after_s ?? null,
+      };
+    } catch (error) {
+      const retryAfterS = error.originalError?.retry_after_s ?? null;
+      return {
+        success: false,
+        error: error.message || ERROR_MESSAGES.SERVER_ERROR,
+        status: error.status,
+        retryAfterS,
+      };
+    }
+  }
 
   // --- HELPERS --- (some were in main component, can be here or stay in component for UI formatting)
   calculatePumpEfficiency(pumpStatus) { /* ... as before or if backend provides ... */ return pumpStatus.efficiency || {efficiency: 0, unit: 'N/A'} }
