@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 CORE_PATH = pathlib.Path(__file__).resolve().parents[2] / "services" / "core-operations"
@@ -15,6 +16,7 @@ from src.adapters.telegram_access import TelegramAccessChecker  # noqa: E402
 from src.adapters.telegram_bot import (  # noqa: E402
     CONFIRM_PREFIX,
     LEASE_KEY,
+    LINK_GUIDE_PREFIX,
     OFFSET_KEY,
     TelegramBotRunner,
     alert_keyboard,
@@ -533,6 +535,69 @@ class TelegramBotRunnerTest(unittest.TestCase):
         self.assertEqual(len(self.client.sent), 1)
         self.assertIn("bị khóa", self.client.sent[0]["text"])
         self.assertEqual(self.factory.pump_service.calls, [])
+
+    def private_update(self, update_id, text, user_id=555, chat_type="private", chat_id=None, is_bot=False):
+        return {
+            "update_id": update_id,
+            "message": {
+                "chat": {"id": user_id if chat_id is None else chat_id, "type": chat_type},
+                "from": {"id": user_id, "is_bot": is_bot},
+                "date": int(self.clock().timestamp()),
+                "text": text,
+            },
+        }
+
+    def test_unlinked_private_start_gets_link_guide_once_per_minute(self):
+        runner = self.make_runner(worker_id="w1")
+        runner._acquire_lease()
+        try:
+            runner._process_update(self.private_update(20, "/start"), "-1001")
+            runner._process_update(self.private_update(21, "/help@SmartWaterBot"), "-1001")  # trong 60 s: không gửi lại
+            runner._process_update(self.private_update(22, "/status"), "-1001")  # lệnh khác: vẫn im lặng
+            runner._process_update(self.private_update(23, "/start", user_id=556), "-1001")  # chat riêng khác
+            self.clock.advance(61)
+            runner._process_update(self.private_update(24, "/help"), "-1001")
+        finally:
+            runner._release_lease()
+
+        sent = [(m["chat_id"], m["text"]) for m in self.client.sent]
+        self.assertEqual([chat for chat, _ in sent], ["555", "556", "555"])
+        for _, text in sent:
+            self.assertIn("chưa liên kết", text)
+            self.assertIn("/link <MÃ>", text)
+            self.assertIn("Tạo mã liên kết", text)
+        self.assertEqual(self.factory.pump_service.calls, [])
+
+    def test_link_guide_skips_groups_bots_channels_and_redis_errors(self):
+        runner = self.make_runner(worker_id="w1")
+        runner._acquire_lease()
+        try:
+            runner._process_update(self.private_update(30, "/start", user_id=557, chat_type="group", chat_id=-4242), "-1001")
+            runner._process_update(self.private_update(31, "/start", user_id=558, chat_type="supergroup", chat_id=-1004242), "-1001")
+            runner._process_update(self.private_update(32, "/start", user_id=559, is_bot=True), "-1001")
+            channel_post = self.private_update(33, "/start", user_id=560)
+            channel_post["message"]["sender_chat"] = {"id": -100777, "type": "channel"}
+            runner._process_update(channel_post, "-1001")
+            real_set = self.redis.set
+
+            def failing_guide_set(key, *args, **kwargs):
+                if key.startswith(LINK_GUIDE_PREFIX):
+                    raise RuntimeError("redis down")
+                return real_set(key, *args, **kwargs)
+
+            with mock.patch.object(self.redis, "set", side_effect=failing_guide_set):
+                runner._process_update(self.private_update(34, "/start", user_id=561), "-1001")
+            runner._process_update(self.private_update(35, "/start", user_id=562), "-1001")  # Redis lành: có gửi
+        finally:
+            runner._release_lease()
+
+        guides = [m["chat_id"] for m in self.client.sent if "chưa liên kết" in m["text"]]
+        self.assertEqual(guides, ["562"])
+        # Nhóm chưa liên kết vẫn im lặng; bot và tin dưới danh nghĩa kênh giữ lời từ chối ⛔ như trước.
+        self.assertFalse(any(m["chat_id"] in ("-4242", "-1004242") for m in self.client.sent))
+        others = {m["chat_id"]: m["text"] for m in self.client.sent if m["chat_id"] in ("559", "560")}
+        self.assertIn("tài khoản bot", others["559"])
+        self.assertIn("danh nghĩa kênh", others["560"])
 
     def test_pump_confirm_binding_wrong_user_expiry_double_click_and_final_feedback(self):
         runner = self.make_runner(worker_id="w1")
