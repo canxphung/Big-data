@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from .telegram_client import TelegramError
 
@@ -122,30 +122,49 @@ class _Partition:
     completed: dict = field(default_factory=dict)
 
 
-# Chỉ bỏ qua lỗi 403 cho chat động khi chính người dùng chặn bot hoặc tài khoản bị ngừng hoạt động.
-# Lỗi 401 (token sai/thu hồi), 403 (bot bị xóa khỏi nhóm, thiếu quyền) hoặc mọi lỗi ở chat vận hành cũ
-# đều phải thử lại để tránh mất cảnh báo khi sự cố được khắc phục.
-_USER_UNREACHABLE_403_MARKERS = (
-    "bot was blocked by the user",
-    "user is deactivated",
-)
+# Phân loại lỗi riêng của từng chat (không được chặn các chat khác và có thể đánh dấu lỗi trên auth):
+# - Mọi lỗi HTTP 403 (bot bị xóa khỏi nhóm, người dùng chặn bot, thiếu quyền gửi, v.v.).
+# - HTTP 400 báo không tìm thấy/không gửi được tới chat (không gồm migrate_to_chat_id hoặc lỗi nội dung tin).
+# Các lỗi chung (401, 429, 5xx, timeout, mất mạng, lỗi payload) vẫn giữ cơ chế tạm dừng toàn bộ và thử lại.
 DEFAULT_GLOBAL_MIN_SEND_INTERVAL_S = 1.0 / 25.0
 MAX_MIGRATION_HOPS = 3
 
 
-def _is_skippable_chat_error(exc: TelegramError, chat_id: str, legacy_chat_id: str) -> bool:
-    if legacy_chat_id and chat_id == legacy_chat_id:
-        return False
-    if exc.status != 403:
-        return False
+def _classify_per_chat_error(exc: TelegramError) -> Optional[Tuple[str, str]]:
+    if exc.retryable or exc.status in (401, 429) or exc.status is None:
+        return None
     desc = str(exc).lower()
-    return any(marker in desc for marker in _USER_UNREACHABLE_403_MARKERS)
+    if exc.status == 403:
+        if "kicked" in desc or "not a member" in desc:
+            return "bot_kicked", "Bot đã bị xóa khỏi nhóm hoặc không còn là thành viên."
+        if "blocked" in desc:
+            return "bot_blocked", "Người dùng đã chặn bot Telegram."
+        if "group chat was deactivated" in desc:
+            return "chat_deactivated", "Nhóm Telegram đã bị giải tán hoặc vô hiệu hóa."
+        if "user is deactivated" in desc:
+            return "user_deactivated", "Tài khoản Telegram đã ngừng hoạt động."
+        if "no rights" in desc or "not enough rights" in desc or "chat_write_forbidden" in desc:
+            return "no_send_rights", "Bot không có quyền gửi tin nhắn trong nhóm này."
+        return "forbidden", "Bot không thể gửi tin tới cuộc trò chuyện này (HTTP 403)."
+    if exc.status == 400:
+        if "chat not found" in desc or "peer_id_invalid" in desc or "chat_id is empty" in desc:
+            return "chat_not_found", "Không tìm thấy cuộc trò chuyện Telegram."
+        if "group chat was deactivated" in desc:
+            return "chat_deactivated", "Nhóm Telegram đã bị giải tán hoặc vô hiệu hóa."
+        if "no rights" in desc or "not enough rights" in desc or "chat_write_forbidden" in desc:
+            return "no_send_rights", "Bot không có quyền gửi tin nhắn trong nhóm này."
+        if "kicked" in desc or "not a member" in desc:
+            return "bot_kicked", "Bot đã bị xóa khỏi nhóm hoặc không còn là thành viên."
+        if "user is deactivated" in desc:
+            return "user_deactivated", "Tài khoản Telegram đã ngừng hoạt động."
+    return None
 
 
 class TelegramAlertRunner(threading.Thread):
     def __init__(self, *, client, redis, consumer_factory: Callable[[], Any], settings, keyboard_for=None,
                  targets_provider: Optional[Callable[[], list]] = None, targets_ttl_s: float = 15.0,
                  chat_migrator: Optional[Callable[[str, str], Any]] = None,
+                 chat_error_reporter: Optional[Callable[[str, str, str], Any]] = None,
                  batch_window_s: float = 4.0, stale_after_s: float = 600.0, dedupe_ttl_s: int = 7 * 86400,
                  min_send_interval_s: float = 1.0, global_min_send_interval_s: Optional[float] = None,
                  error_backoff_s: float = 5.0, poll_timeout_s: float = 1.0,
@@ -160,6 +179,7 @@ class TelegramAlertRunner(threading.Thread):
         self.targets_provider = targets_provider
         self.targets_ttl_s = max(0.0, float(targets_ttl_s))
         self.chat_migrator = chat_migrator
+        self.chat_error_reporter = chat_error_reporter
         self.batch_window_s = float(batch_window_s)
         self.stale_after_s = float(stale_after_s)
         self.dedupe_ttl_s = int(dedupe_ttl_s)
@@ -189,6 +209,8 @@ class TelegramAlertRunner(threading.Thread):
         self._chat_redirects: Dict[str, str] = {}
         self._pending_migrations: Dict[str, str] = {}
         self._pending_migrations_retry_at = 0.0
+        self._pending_delivery_errors: Dict[str, tuple] = {}
+        self._pending_delivery_errors_retry_at = 0.0
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -311,8 +333,52 @@ class TelegramAlertRunner(threading.Thread):
         if failed:
             self._pending_migrations_retry_at = now + max(1.0, self.error_backoff_s)
 
+    def _flush_pending_delivery_errors(self) -> None:
+        if not self._pending_delivery_errors or self.chat_error_reporter is None:
+            return
+        now = self._monotonic()
+        if now < self._pending_delivery_errors_retry_at:
+            return
+        failed: Dict[str, tuple] = {}
+        for chat_id, (error_code, error_message) in list(self._pending_delivery_errors.items()):
+            try:
+                self.chat_error_reporter(chat_id, error_code, error_message)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Thử lại đánh dấu lỗi gửi Telegram cho chat %s thất bại (%s)",
+                               chat_id, type(exc).__name__)
+                failed[chat_id] = (error_code, error_message)
+        self._pending_delivery_errors = failed
+        if failed:
+            self._pending_delivery_errors_retry_at = now + max(1.0, self.error_backoff_s)
+
+    def _report_chat_delivery_error(self, chat_id: str, error_code: str, error_message: str,
+                                    legacy_chat_id: str, exc: TelegramError) -> None:
+        self._dynamic_targets_refresh_at = 0.0
+        if legacy_chat_id and chat_id == legacy_chat_id:
+            logger.error(
+                "Nhóm vận hành TELEGRAM_CHAT_ID gặp lỗi gửi riêng (%s: %s); "
+                "bỏ lô của chat này để không chặn các chat khác. Hãy kiểm tra lại bot/quyền trong nhóm.",
+                error_code, exc,
+            )
+        else:
+            logger.warning(
+                "Bỏ qua cảnh báo cho chat %s do lỗi gửi riêng (%s): %s",
+                chat_id, error_code, exc,
+            )
+        if self.chat_error_reporter is None:
+            return
+        try:
+            self.chat_error_reporter(chat_id, error_code, error_message)
+            self._pending_delivery_errors.pop(chat_id, None)
+        except Exception as report_exc:  # noqa: BLE001
+            logger.warning("Không đánh dấu được lỗi gửi Telegram cho chat %s trên auth (%s); sẽ thử lại",
+                           chat_id, type(report_exc).__name__)
+            self._pending_delivery_errors[chat_id] = (error_code, error_message)
+            self._pending_delivery_errors_retry_at = self._monotonic() + max(1.0, self.error_backoff_s)
+
     def _register_chat_migration(self, old_chat_id: str, new_chat_id: str, legacy_chat_id: str) -> None:
         self._chat_redirects[old_chat_id] = new_chat_id
+        self._pending_delivery_errors.pop(old_chat_id, None)
         self._dynamic_targets_refresh_at = 0.0
         if legacy_chat_id and self._resolve_chat_id(legacy_chat_id) == new_chat_id and old_chat_id == legacy_chat_id:
             logger.warning(
@@ -417,6 +483,7 @@ class TelegramAlertRunner(threading.Thread):
 
     def _flush_ready(self, snapshot: Mapping[str, Any]) -> float:
         self._flush_pending_migrations()
+        self._flush_pending_delivery_errors()
         legacy_chat_id = snapshot.get("chat_id") or ""
         while self._batches and not self._stop_event.is_set():
             now = self._monotonic()
@@ -480,10 +547,11 @@ class TelegramAlertRunner(threading.Thread):
                         self._register_chat_migration(target_chat_id, migrate_to, legacy_chat_id)
                         target_chat_id = migrate_to
                         continue
-                    if not exc.retryable and _is_skippable_chat_error(exc, target_chat_id, legacy_chat_id):
-                        logger.warning(
-                            "Bỏ qua cảnh báo cho chat %s do người dùng chặn bot hoặc ngừng hoạt động: %s",
-                            target_chat_id, exc,
+                    per_chat_error = _classify_per_chat_error(exc)
+                    if per_chat_error is not None:
+                        error_code, error_message = per_chat_error
+                        self._report_chat_delivery_error(
+                            target_chat_id, error_code, error_message, legacy_chat_id, exc
                         )
                         skip_batch = True
                         break

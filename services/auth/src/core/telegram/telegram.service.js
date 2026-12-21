@@ -6,6 +6,7 @@ const {
   ALERT_SEVERITIES,
   ALERT_RULES,
   CHAT_TYPES,
+  DELIVERY_ERROR_CODES,
   TELEGRAM_USER_ID_RE,
   CHAT_ID_RE,
   GREENHOUSE_ID_RE,
@@ -19,6 +20,7 @@ const User = require('../users/user.model');
 const SEVERITY_SET = new Set(ALERT_SEVERITIES);
 const RULE_SET = new Set(ALERT_RULES);
 const CHAT_TYPE_SET = new Set(CHAT_TYPES);
+const DELIVERY_ERROR_CODE_SET = new Set(DELIVERY_ERROR_CODES.filter(Boolean));
 
 function getBotUsername() {
   const raw = String(process.env.TELEGRAM_BOT_USERNAME || '').trim().replace(/^@+/, '');
@@ -62,6 +64,9 @@ function serializeLink(doc) {
     rules: Array.isArray(doc.rules) ? [...doc.rules] : [...ALERT_RULES],
     notifyResolved: doc.notifyResolved !== false,
     greenhouses: Array.isArray(doc.greenhouses) ? [...doc.greenhouses] : [],
+    deliveryError: typeof doc.deliveryError === 'string' ? doc.deliveryError : '',
+    deliveryErrorMessage: typeof doc.deliveryErrorMessage === 'string' ? doc.deliveryErrorMessage : '',
+    deliveryErrorAt: doc.deliveryErrorAt ? new Date(doc.deliveryErrorAt).toISOString() : null,
     createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : null,
     updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null
   };
@@ -229,6 +234,11 @@ async function updateUserLinkPreferences(userId, linkId, body) {
     throw err;
   }
   const patch = validateLinkPreferences(body);
+  if (patch.alertsEnabled === true) {
+    patch.deliveryError = '';
+    patch.deliveryErrorMessage = '';
+    patch.deliveryErrorAt = null;
+  }
   if (Object.keys(patch).length === 0) {
     const existing = await TelegramLink.findOne({ _id: linkId, userId }).lean();
     if (!existing) {
@@ -376,10 +386,13 @@ async function consumeLinkCode({ code, telegramUserId, chatId, chatType, chatTit
           telegramUserId: tgUserId,
           chatType: normChatType,
           chatTitle: safeTitle,
-          telegramUsername: safeUsername
+          telegramUsername: safeUsername,
+          alertsEnabled: true,
+          deliveryError: '',
+          deliveryErrorMessage: '',
+          deliveryErrorAt: null
         },
         $setOnInsert: {
-          alertsEnabled: true,
           severities: [...ALERT_SEVERITIES],
           rules: [...ALERT_RULES],
           notifyResolved: true,
@@ -468,7 +481,13 @@ async function resolveTelegramBinding({ chatId, telegramUserId }) {
 }
 
 async function listActiveAlertTargets() {
-  const links = await TelegramLink.find({ alertsEnabled: true })
+  const links = await TelegramLink.find({
+    alertsEnabled: true,
+    $or: [
+      { deliveryError: '' },
+      { deliveryError: { $exists: false } }
+    ]
+  })
     .select({
       userId: 1,
       chatId: 1,
@@ -538,7 +557,15 @@ async function migrateChatId({ oldChatId, newChatId }) {
     try {
       const updated = await TelegramLink.updateOne(
         { _id: doc._id, chatId: oldId },
-        { $set: { chatId: newId, chatType: 'supergroup' } }
+        {
+          $set: {
+            chatId: newId,
+            chatType: 'supergroup',
+            deliveryError: '',
+            deliveryErrorMessage: '',
+            deliveryErrorAt: null
+          }
+        }
       );
       if (updated && updated.modifiedCount > 0) {
         migrated += 1;
@@ -560,11 +587,51 @@ async function migrateChatId({ oldChatId, newChatId }) {
   };
 }
 
+async function markChatDeliveryError({ chatId, errorCode, errorMessage }) {
+  const normChatId = typeof chatId === 'string' || typeof chatId === 'number'
+    ? String(chatId).trim()
+    : '';
+  const code = typeof errorCode === 'string' ? errorCode.trim() : '';
+
+  if (!CHAT_ID_RE.test(normChatId) || !DELIVERY_ERROR_CODE_SET.has(code)) {
+    return { ok: false, status: 400, error: 'invalid_delivery_error' };
+  }
+
+  const safeMessage = sanitizeText(errorMessage, 200);
+  const result = await TelegramLink.updateMany(
+    { chatId: normChatId },
+    {
+      $set: {
+        alertsEnabled: false,
+        deliveryError: code,
+        deliveryErrorMessage: safeMessage,
+        deliveryErrorAt: new Date()
+      }
+    }
+  );
+
+  return {
+    ok: true,
+    status: 200,
+    data: {
+      chatId: normChatId,
+      errorCode: code,
+      updated: Number(result && result.modifiedCount) || 0
+    }
+  };
+}
+
 async function getLinkStats() {
   const [distinctChats, distinctUsers, activeAlertTargets] = await Promise.all([
     TelegramLink.distinct('chatId'),
     TelegramLink.distinct('userId'),
-    TelegramLink.countDocuments({ alertsEnabled: true })
+    TelegramLink.countDocuments({
+      alertsEnabled: true,
+      $or: [
+        { deliveryError: '' },
+        { deliveryError: { $exists: false } }
+      ]
+    })
   ]);
   return {
     linkedChats: Array.isArray(distinctChats) ? distinctChats.length : 0,
@@ -589,5 +656,6 @@ module.exports = {
   listActiveAlertTargets,
   listLinkedChatIds,
   migrateChatId,
+  markChatDeliveryError,
   getLinkStats
 };

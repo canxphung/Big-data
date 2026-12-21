@@ -10,6 +10,16 @@ const ALERT_RULES = Object.freeze([
   'leak'
 ]);
 const CHAT_TYPES = Object.freeze(['private', 'group', 'supergroup', 'channel']);
+const DELIVERY_ERROR_CODES = Object.freeze([
+  '',
+  'bot_kicked',
+  'bot_blocked',
+  'user_deactivated',
+  'chat_deactivated',
+  'no_send_rights',
+  'chat_not_found',
+  'forbidden'
+]);
 
 const TELEGRAM_USER_ID_RE = /^[1-9][0-9]*$/;
 const CHAT_ID_RE = /^-?[0-9]+$/;
@@ -80,6 +90,21 @@ const telegramLinkSchema = new mongoose.Schema({
       validator: (arr) => Array.isArray(arr) && arr.every((gh) => typeof gh === 'string' && GREENHOUSE_ID_RE.test(gh)),
       message: 'Greenhouse IDs must match ghXX'
     }
+  },
+  deliveryError: {
+    type: String,
+    enum: DELIVERY_ERROR_CODES,
+    default: ''
+  },
+  deliveryErrorMessage: {
+    type: String,
+    trim: true,
+    maxlength: 200,
+    default: ''
+  },
+  deliveryErrorAt: {
+    type: Date,
+    default: null
   }
 }, {
   collection: 'telegram_links',
@@ -148,6 +173,7 @@ module.exports = {
   ALERT_SEVERITIES,
   ALERT_RULES,
   CHAT_TYPES,
+  DELIVERY_ERROR_CODES,
   TELEGRAM_USER_ID_RE,
   CHAT_ID_RE,
   GREENHOUSE_ID_RE,

@@ -317,6 +317,22 @@ class HttpAuthUserLookup:
         )
         return payload or {"migrated": 0, "deduplicated": 0, "oldChatId": old_norm, "newChatId": new_norm}
 
+    def report_chat_delivery_error(self, chat_id: str, error_code: str, error_message: str = "") -> Dict[str, Any]:
+        norm_chat = normalize_chat_id(chat_id)
+        code = str(error_code or "").strip()
+        if not norm_chat or not code:
+            raise AuthLookupError("Thông tin lỗi gửi Telegram không hợp lệ")
+        _, payload = self._request_json(
+            "POST",
+            "/internal/telegram/chat/delivery-error",
+            payload={
+                "chatId": norm_chat,
+                "errorCode": code,
+                "errorMessage": str(error_message or "")[:200],
+            },
+        )
+        return payload or {"chatId": norm_chat, "errorCode": code, "updated": 0}
+
     def get_link_stats(self) -> Optional[Dict[str, int]]:
         status, payload = self._request_json("GET", "/internal/telegram/stats", allow_statuses=frozenset({404}))
         if status != 200 or not payload:
@@ -584,6 +600,17 @@ class TelegramAccessChecker:
                 self._local_linked_chats[new_norm] = self._known_chat_ids_version
                 self._known_chat_ids_refresh_at = 0.0
         return dict(result) if isinstance(result, Mapping) else {"migrated": migrated, "deduplicated": deduplicated}
+
+    def report_chat_delivery_error(self, chat_id: str, error_code: str, error_message: str = "") -> Dict[str, Any]:
+        report_fn = getattr(self._auth_lookup, "report_chat_delivery_error", None)
+        if not self.auth_configured or not callable(report_fn):
+            raise AuthLookupError("Chưa cấu hình TELEGRAM_AUTH_SECRET")
+        norm_chat = normalize_chat_id(chat_id)
+        code = str(error_code or "").strip()
+        if not norm_chat or not code:
+            raise AuthLookupError("Thông tin lỗi gửi Telegram không hợp lệ")
+        result = report_fn(chat_id=norm_chat, error_code=code, error_message=str(error_message or "")[:200])
+        return dict(result) if isinstance(result, Mapping) else {"chatId": norm_chat, "errorCode": code, "updated": 0}
 
     def list_alert_targets(self) -> List[Dict[str, Any]]:
         targets_fn = getattr(self._auth_lookup, "list_alert_targets", None)

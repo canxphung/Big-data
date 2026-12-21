@@ -54,9 +54,27 @@ export function normalizeTelegramLink(raw) {
     rules,
     notifyResolved: raw.notifyResolved !== false,
     greenhouses,
+    deliveryError: typeof raw.deliveryError === "string" ? raw.deliveryError : "",
+    deliveryErrorMessage: typeof raw.deliveryErrorMessage === "string" ? raw.deliveryErrorMessage : "",
+    deliveryErrorAt: raw.deliveryErrorAt || null,
     createdAt: raw.createdAt || null,
     updatedAt: raw.updatedAt || null,
   };
+}
+
+const DELIVERY_ERROR_LABELS = {
+  bot_kicked: "Bot đã bị xóa khỏi nhóm",
+  bot_blocked: "Người dùng đã chặn bot",
+  user_deactivated: "Tài khoản đã ngừng hoạt động",
+  chat_deactivated: "Nhóm đã bị vô hiệu hóa",
+  no_send_rights: "Bot thiếu quyền gửi tin",
+  chat_not_found: "Không tìm thấy chat",
+  forbidden: "Bị từ chối gửi tin (403)",
+};
+
+export function deliveryErrorLabel(errorCode, fallbackMessage = "") {
+  if (!errorCode) return "";
+  return DELIVERY_ERROR_LABELS[errorCode] || fallbackMessage || "Không gửi được cảnh báo";
 }
 
 export function buildTelegramLinkPayload(link) {

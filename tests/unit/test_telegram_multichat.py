@@ -259,6 +259,8 @@ class TelegramMultiChatHttpClientTest(unittest.TestCase):
                 return FakeHttpResponse(200, {"chatIds": ["-1001", "42"]})
             if req.full_url.endswith("/internal/telegram/chat/migrate"):
                 return FakeHttpResponse(200, {"migrated": 1, "deduplicated": 0, "oldChatId": "-123", "newChatId": "-100999"})
+            if req.full_url.endswith("/internal/telegram/chat/delivery-error"):
+                return FakeHttpResponse(200, {"chatId": "-100888", "errorCode": "bot_kicked", "updated": 1})
             if req.full_url.endswith("/internal/telegram/stats"):
                 return FakeHttpResponse(200, {"linkedChats": 3, "linkedUsers": 2, "activeAlertTargets": 3})
             raise AssertionError(req.full_url)
@@ -271,6 +273,7 @@ class TelegramMultiChatHttpClientTest(unittest.TestCase):
         self.assertEqual(len(client.list_alert_targets()), 1)
         self.assertEqual(client.list_linked_chats(), ["-1001", "42"])
         self.assertEqual(client.migrate_chat("-123", "-100999")["migrated"], 1)
+        self.assertEqual(client.report_chat_delivery_error("-100888", "bot_kicked", "removed")["updated"], 1)
         self.assertEqual(client.get_link_stats(), {"linked_chats": 3, "linked_users": 2, "active_alert_targets": 3})
 
 
@@ -572,8 +575,8 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
         self.assertEqual([chat for chat, _ in sent], ["dm-gh01", "-100999"])
         self.assertEqual(consumer.commits, [(0, 0, False)])
 
-    def test_401_403_kicked_and_legacy_errors_are_retried_without_committing_offset(self):
-        # 401 token sai/thu hồi: phải giữ cảnh báo, đặt backoff toàn cục và gửi lại được khi token sửa.
+    def test_401_and_payload_400_are_retried_globally_without_committing_offset(self):
+        # 401 token sai/thu hồi: lỗi chung nên phải tạm dừng toàn cục, giữ cảnh báo và gửi lại khi token sửa.
         now = [10.0]
         sent = []
         state = {"error": TelegramError("Telegram HTTP 401: Unauthorized", retryable=False, status=401)}
@@ -611,6 +614,7 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
         self.assertEqual(delay, 5.0)
         self.assertEqual(client.send_message.call_count, 1)  # global backoff prevented hammering other chats
         self.assertEqual(consumer.commits, [])
+        self.assertTrue(runner._has_failed_batch())
 
         # Sửa token -> cả 3 chat (legacy + chat-1 + chat-2) đều nhận đủ cảnh báo.
         state["error"] = None
@@ -620,35 +624,152 @@ class TelegramMultiChatAlertsTest(unittest.TestCase):
         self.assertEqual(sorted(c for c, _ in sent), ["-100000", "chat-1", "chat-2"])
         self.assertEqual(consumer.commits, [(0, 0, False)])
 
-        # 403 bot bị xóa khỏi nhóm và 403 ở chat vận hành cũ đều không bị bỏ qua.
-        for err_chat, err_msg in (
-            ("chat-group", "Telegram HTTP 403: Forbidden: bot was kicked from the supergroup chat"),
-            ("-100000", "Telegram HTTP 403: Forbidden: bot was blocked by the user"),
-        ):
-            with self.subTest(chat=err_chat, err=err_msg):
-                c2 = MagicMock()
-                c2.send_message.side_effect = TelegramError(err_msg, retryable=False, status=403)
-                cons2 = FakeConsumer()
-                t2 = [] if err_chat == "-100000" else [
-                    {"chatId": err_chat, "severities": ["critical"], "rules": ["leak"], "notifyResolved": True, "greenhouses": []}
+        # 400 lỗi nội dung tin (không phải lỗi chat) cũng phải giữ thử lại.
+        c2 = MagicMock()
+        c2.send_message.side_effect = TelegramError("Telegram HTTP 400: Bad Request: message is too long", retryable=False, status=400)
+        cons2 = FakeConsumer()
+        r2 = TelegramAlertRunner(
+            client=c2,
+            redis=FakeRedisSimple(),
+            consumer_factory=lambda: cons2,
+            settings=lambda: {"enabled": True, "chat_id": "-100000", "severities": ["critical"], "rules": ["leak"], "notify_resolved": True},
+            batch_window_s=0,
+            min_send_interval_s=0,
+            error_backoff_s=2.0,
+            clock=lambda: NOW,
+        )
+        snap2 = r2._snapshot()
+        r2._process_with_retry(cons2, FakeMessage(make_alert(2, greenhouse_id="gh01"), offset=5), snap2)
+        r2._flush_ready(snap2)
+        r2._commit_ready(cons2)
+        self.assertEqual(cons2.commits, [])
+        self.assertTrue(r2._has_failed_batch())
+
+    def test_two_chats_real_loop_broken_chat_does_not_block_healthy_chat(self):
+        cases = (
+            (
+                "dynamic_kicked_group_403",
+                "-100000",
+                "-100999",
+                "-100000",
+                TelegramError("Telegram HTTP 403: Forbidden: bot was kicked from the supergroup chat", retryable=False, status=403),
+                "bot_kicked",
+            ),
+            (
+                "dynamic_chat_not_found_400",
+                "-100000",
+                "-100777",
+                "-100000",
+                TelegramError("Telegram HTTP 400: Bad Request: chat not found", retryable=False, status=400),
+                "chat_not_found",
+            ),
+            (
+                "legacy_kicked_does_not_block_dm",
+                "-100000",
+                "-100000",
+                "dm-healthy",
+                TelegramError("Telegram HTTP 403: Forbidden: bot was kicked from the group chat", retryable=False, status=403),
+                "bot_kicked",
+            ),
+        )
+        for name, legacy_chat, broken_chat, healthy_chat, broken_exc, expected_code in cases:
+            with self.subTest(case=name):
+                messages = [
+                    FakeMessage(make_alert(1, greenhouse_id="gh01"), offset=0),
+                    FakeMessage(make_alert(2, greenhouse_id="gh01"), offset=1),
                 ]
-                r2 = TelegramAlertRunner(
-                    client=c2,
+                done_commits = threading.Event()
+                sent_healthy = []
+                reported = []
+                broken_send_attempts = []
+                fail_report_once = [name == "dynamic_kicked_group_403"]
+
+                class LoopConsumer:
+                    def __init__(self):
+                        self.commits = []
+                        self.polls = 0
+
+                    def subscribe(self, _topics):
+                        return None
+
+                    def poll(self, timeout=1.0):
+                        self.polls += 1
+                        if messages:
+                            return messages.pop(0)
+                        time.sleep(min(timeout, 0.01))
+                        return None
+
+                    def commit(self, message=None, asynchronous=False):
+                        self.commits.append((message.partition(), message.offset(), asynchronous))
+                        if message.offset() == 1:
+                            done_commits.set()
+
+                    def close(self):
+                        return None
+
+                dynamic_targets = []
+                if broken_chat != legacy_chat:
+                    dynamic_targets.append(
+                        {"chatId": broken_chat, "severities": ["critical"], "rules": ["leak"], "notifyResolved": True, "greenhouses": []}
+                    )
+                if healthy_chat != legacy_chat:
+                    dynamic_targets.append(
+                        {"chatId": healthy_chat, "severities": ["critical"], "rules": ["leak"], "notifyResolved": True, "greenhouses": []}
+                    )
+
+                def targets_provider():
+                    return list(dynamic_targets)
+
+                def report_error(chat_id, code, message):
+                    if fail_report_once[0]:
+                        fail_report_once[0] = False
+                        raise AuthLookupError("auth temporarily down")
+                    reported.append((chat_id, code, message))
+                    dynamic_targets[:] = [t for t in dynamic_targets if t["chatId"] != chat_id]
+
+                def send_msg(chat_id, text, reply_markup=None):
+                    if str(chat_id) == broken_chat:
+                        broken_send_attempts.append(str(chat_id))
+                        raise broken_exc
+                    sent_healthy.append(str(chat_id))
+                    return {"message_id": len(sent_healthy)}
+
+                consumer = LoopConsumer()
+                client = MagicMock()
+                client.send_message.side_effect = send_msg
+                runner = TelegramAlertRunner(
+                    client=client,
                     redis=FakeRedisSimple(),
-                    consumer_factory=lambda: cons2,
-                    settings=lambda: {"enabled": True, "chat_id": "-100000" if err_chat == "-100000" else "", "severities": ["critical"], "rules": ["leak"], "notify_resolved": True},
-                    targets_provider=lambda: t2,
-                    batch_window_s=0,
-                    min_send_interval_s=0,
-                    error_backoff_s=2.0,
+                    consumer_factory=lambda: consumer,
+                    settings=lambda: {"enabled": True, "chat_id": legacy_chat, "severities": ["critical"], "rules": ["leak"], "notify_resolved": True},
+                    targets_provider=targets_provider,
+                    chat_error_reporter=report_error,
+                    targets_ttl_s=0.0,
+                    batch_window_s=0.0,
+                    min_send_interval_s=0.0,
+                    error_backoff_s=0.01,
+                    poll_timeout_s=0.02,
                     clock=lambda: NOW,
                 )
-                snap2 = r2._snapshot()
-                r2._process_with_retry(cons2, FakeMessage(make_alert(2, greenhouse_id="gh01"), offset=5), snap2)
-                r2._flush_ready(snap2)
-                r2._commit_ready(cons2)
-                self.assertEqual(cons2.commits, [])
-                self.assertEqual(len(r2._batches), 1)
+                runner.start()
+                try:
+                    self.assertTrue(done_commits.wait(timeout=2.0), f"commits={consumer.commits}, sent={sent_healthy}")
+                    deadline = time.monotonic() + 1.0
+                    while not reported and time.monotonic() < deadline:
+                        runner._flush_pending_delivery_errors()
+                        time.sleep(0.01)
+                finally:
+                    runner.stop()
+                    runner.join(timeout=2.0)
+
+                self.assertEqual(sent_healthy, [healthy_chat, healthy_chat])
+                self.assertEqual([off for (_, off, _) in consumer.commits], [0, 1])
+                self.assertGreaterEqual(consumer.polls, 2)
+                # Chat động bị đánh dấu lỗi ở auth nên chỉ báo 1 lần; chat env cũ vẫn thử gửi lại ở cảnh báo sau
+                # (nhưng vẫn bỏ lô lỗi để không chặn DM) nên sẽ phục hồi ngay khi thêm lại bot vào nhóm vận hành.
+                expected_reports = 1 if broken_chat != legacy_chat else 2
+                self.assertEqual(len(reported), expected_reports)
+                self.assertTrue(all(r[0] == broken_chat and r[1] == expected_code and r[2] for r in reported))
 
     def test_supergroup_migration_in_send_message_and_client_error_parsing(self):
         # TelegramClient trích xuất parameters.migrate_to_chat_id.

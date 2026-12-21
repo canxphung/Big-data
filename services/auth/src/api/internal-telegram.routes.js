@@ -181,6 +181,29 @@ router.post('/chat/migrate', verifyInternalSecret, async (req, res) => {
 });
 
 /**
+ * @route POST /internal/telegram/chat/delivery-error
+ * @desc Đánh dấu liên kết chat bị lỗi gửi riêng (ví dụ bot bị xóa khỏi nhóm, người dùng chặn bot)
+ * để ngừng gửi cảnh báo tới chat đó và hiển thị trạng thái trên trang /profile.
+ */
+router.post('/chat/delivery-error', verifyInternalSecret, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const result = await telegramService.markChatDeliveryError({
+      chatId: body.chatId,
+      errorCode: body.errorCode,
+      errorMessage: body.errorMessage
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.status(200).json(result.data);
+  } catch (error) {
+    logger.error('Internal Telegram chat delivery error mark failed', { message: error.message });
+    return res.status(500).json({ error: 'Failed to mark Telegram delivery error' });
+  }
+});
+
+/**
  * @route GET /internal/telegram/stats
  * @desc Số lượng thống kê tổng hợp (không chứa chatId, telegramUserId hay thông tin cá nhân).
  */

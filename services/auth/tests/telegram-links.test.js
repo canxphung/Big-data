@@ -456,8 +456,85 @@ describe('Telegram self-linking user and internal routes', () => {
     });
     expect(updateSpy).toHaveBeenCalledWith(
       { _id: linkA, chatId: '-12345' },
-      { $set: { chatId: '-100999888', chatType: 'supergroup' } }
+      {
+        $set: {
+          chatId: '-100999888',
+          chatType: 'supergroup',
+          deliveryError: '',
+          deliveryErrorMessage: '',
+          deliveryErrorAt: null
+        }
+      }
     );
     expect(deleteSpy).toHaveBeenCalledWith({ _id: linkB });
+  });
+
+  test('internal chat/delivery-error marks broken links and re-enabling alerts clears the error', async () => {
+    const blocked = await request(app)
+      .post('/internal/telegram/chat/delivery-error')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .set('X-Gateway-Service', 'user-auth')
+      .send({ chatId: '-100999', errorCode: 'bot_kicked', errorMessage: 'removed' });
+    expect(blocked.statusCode).toBe(403);
+
+    const badCode = await request(app)
+      .post('/internal/telegram/chat/delivery-error')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .send({ chatId: '-100999', errorCode: 'unknown_code', errorMessage: 'nope' });
+    expect(badCode.statusCode).toBe(400);
+
+    const updateManySpy = jest.spyOn(TelegramLink, 'updateMany').mockResolvedValueOnce({ modifiedCount: 2 });
+    const marked = await request(app)
+      .post('/internal/telegram/chat/delivery-error')
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .send({ chatId: '-100999', errorCode: 'bot_kicked', errorMessage: 'Bot đã bị xóa khỏi nhóm.' });
+    expect(marked.statusCode).toBe(200);
+    expect(marked.body).toEqual({ chatId: '-100999', errorCode: 'bot_kicked', updated: 2 });
+    expect(updateManySpy.mock.calls[0][0]).toEqual({ chatId: '-100999' });
+    expect(updateManySpy.mock.calls[0][1].$set).toMatchObject({
+      alertsEnabled: false,
+      deliveryError: 'bot_kicked',
+      deliveryErrorMessage: 'Bot đã bị xóa khỏi nhóm.'
+    });
+    expect(updateManySpy.mock.calls[0][1].$set.deliveryErrorAt).toBeInstanceOf(Date);
+
+    // Re-enabling alertsEnabled clears deliveryError fields.
+    jest.spyOn(User, 'findById').mockReturnValue(mockQuery({ _id: USER_A, isActive: true, role: 'user' }));
+    const updateOneSpy = jest.spyOn(TelegramLink, 'findOneAndUpdate').mockReturnValueOnce(mockQuery({
+      _id: LINK_ID,
+      userId: USER_A,
+      chatId: '-100999',
+      telegramUserId: '777',
+      alertsEnabled: true,
+      severities: ['critical'],
+      rules: ['leak'],
+      notifyResolved: true,
+      greenhouses: [],
+      deliveryError: '',
+      deliveryErrorMessage: '',
+      deliveryErrorAt: null
+    }));
+    const cleared = await request(app)
+      .put(`/api/v1/users/me/telegram/links/${LINK_ID}`)
+      .set('Authorization', `Bearer ${makeAccessToken(USER_A)}`)
+      .send({ alertsEnabled: true });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.body.deliveryError).toBe('');
+    expect(updateOneSpy.mock.calls[0][1].$set).toMatchObject({
+      alertsEnabled: true,
+      deliveryError: '',
+      deliveryErrorMessage: '',
+      deliveryErrorAt: null
+    });
+
+    // Active alert targets exclude links with deliveryError.
+    const findSpy = jest.spyOn(TelegramLink, 'find').mockReturnValueOnce(mockQuery([]));
+    await request(app)
+      .get('/internal/telegram/targets')
+      .set('X-Telegram-Auth-Secret', SECRET);
+    expect(findSpy.mock.calls[0][0]).toEqual({
+      alertsEnabled: true,
+      $or: [{ deliveryError: '' }, { deliveryError: { $exists: false } }]
+    });
   });
 });

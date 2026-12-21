@@ -28,6 +28,7 @@ import {
   parseGreenhouseInput,
   updateMyTelegramLink,
 } from "../utils/telegramLinkService";
+import { deliveryErrorLabel } from "../utils/telegramLinkHelpers";
 
 const TelegramLinkCard = ({ onNotify }) => {
   const [links, setLinks] = useState([]);
@@ -329,13 +330,28 @@ const TelegramLinkCard = ({ onNotify }) => {
                       {chatTypeLabel(link.chatType)}
                     </span>
                     <StatusBadge
-                      status={draft.alertsEnabled ? "normal" : "unknown"}
-                      label={draft.alertsEnabled ? "Nhận cảnh báo" : "Đang tắt cảnh báo"}
+                      status={link.deliveryError ? "critical" : draft.alertsEnabled ? "normal" : "unknown"}
+                      label={
+                        link.deliveryError
+                          ? deliveryErrorLabel(link.deliveryError, link.deliveryErrorMessage)
+                          : draft.alertsEnabled
+                            ? "Nhận cảnh báo"
+                            : "Đang tắt cảnh báo"
+                      }
                     />
                   </div>
                   <p className="mt-1 text-xs text-ink-subtle font-mono break-all">
                     chat_id: {link.chatId} · tg_user_id: {link.telegramUserId}
                   </p>
+                  {link.deliveryError && (
+                    <p
+                      role="alert"
+                      className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                    >
+                      {link.deliveryErrorMessage || deliveryErrorLabel(link.deliveryError)} Bot đã tạm ngừng gửi cảnh báo tới chat này.
+                      {" "}Hãy khắc phục (ví dụ thêm lại bot vào nhóm hoặc bỏ chặn), sau đó bật lại <strong>Nhận cảnh báo chủ động</strong> và bấm lưu, hoặc hủy liên kết.
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
                   {confirmDeleteId === link.id ? (
