@@ -1,197 +1,147 @@
-import numpy as np
-import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 import os
 import sys
+from typing import Any, Dict, Union
+import numpy as np
+import pandas as pd
 
-# Add project root to sys.path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
-from src.database.db_client import get_db_session
+from src.core.catalog import get_all_sensor_types, get_sensors_by_type, normalize_sensor_dict
 from src.database.sensor_data import SensorData
 
+DEFAULT_SENSOR_VALUES: Dict[str, float] = {
+    "temperature": 25.0,
+    "humidity": 60.0,
+    "light": 2500.0,
+    "soil_moisture": 50.0,
+    "co2": 600.0,
+    "soil_temperature": 22.0,
+    "soil_ph": 6.5,
+    "soil_ec": 1.8,
+    "water_level": 70.0,
+    "water_flow": 0.0,
+}
+
+TIME_FEATURE_COLUMNS = ["hour", "day_of_week", "is_daytime"]
+
+
 class FeatureEngineering:
-    """
-    Utilities for processing and engineering features from sensor data.
-    """
+    """Feature processing & normalization across all 10 canonical greenhouse sensors."""
+
     @staticmethod
-    def normalize_data(data):
-        """
-        Normalize sensor data to a 0-1 range.
-        
-        Args:
-            data: Dictionary or DataFrame with sensor readings
-            
-        Returns:
-            Dictionary with normalized values
-        """
-        # Define typical ranges for each sensor
-        ranges = {
-            'soil_moisture': (0, 100),
-            'temperature': (0, 50),
-            'humidity': (0, 100),
-            'light_level': (0, 20000)
-        }
+    def get_model_feature_columns():
+        return get_all_sensor_types() + list(TIME_FEATURE_COLUMNS)
 
-        # Normalize each sensor reading
-        normalized_data = {}
+    @staticmethod
+    def normalize_data(data: Union[Dict[str, Any], pd.DataFrame]) -> Union[Dict[str, float], pd.DataFrame]:
+        """Normalize sensor values to [0, 1] using valid_range from sensor_catalog.json.
+        Supports both dict and pd.DataFrame.
+        """
+        sensors_meta = get_sensors_by_type()
 
-        # Check if data is a DataFrame or a dictionary
         if isinstance(data, pd.DataFrame):
-            for feature, (min_val, max_val) in ranges.items():
-                normalized_data[feature] = (data[feature] - min_val) / (max_val - min_val)
-                # Clip values to ensure they are within the range [0, 1]
-                normalized_data[feature] = max(0, min(1, normalized_data[feature]))
+            df = data.copy()
+            # Map legacy aliases if present
+            if "light_level" in df.columns and "light" not in df.columns:
+                df["light"] = df["light_level"]
+            result = pd.DataFrame(index=df.index)
+            for sensor, meta in sensors_meta.items():
+                if sensor not in df.columns:
+                    continue
+                vr = meta.get("valid_range") or {}
+                vmin = float(vr.get("min", 0.0))
+                vmax = float(vr.get("max", 100.0))
+                span = vmax - vmin if vmax > vmin else 1.0
+                series = pd.to_numeric(df[sensor], errors="coerce")
+                result[sensor] = ((series - vmin) / span).clip(0.0, 1.0)
+            return result
 
-        return normalized_data
-    
+        norm_input = normalize_sensor_dict(data)
+        normalized: Dict[str, float] = {}
+        for sensor, meta in sensors_meta.items():
+            val = norm_input.get(sensor)
+            if val is None:
+                continue
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                continue
+            vr = meta.get("valid_range") or {}
+            vmin = float(vr.get("min", 0.0))
+            vmax = float(vr.get("max", 100.0))
+            span = vmax - vmin if vmax > vmin else 1.0
+            normalized[sensor] = float(np.clip((num - vmin) / span, 0.0, 1.0))
+        return normalized
+
     @staticmethod
-    def get_time_features(timestamp):
-        """
-        Extract time-based features from a timestamp.
-        
-        Args:
-            timestamp: Datetime object
-        """
+    def get_time_features(timestamp=None) -> Dict[str, float]:
+        if isinstance(timestamp, str):
+            try:
+                timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            except ValueError:
+                timestamp = datetime.now(timezone.utc)
+        if timestamp is None:
+            timestamp = datetime.now(timezone.utc)
         return {
-            'hour': timestamp.hour / 24.0,  # Normalize hour to [0, 1]
-            'day_of_week': timestamp.weekday() / 6.0,  # Normalize day of week to [0, 1]
-            'month': timestamp.month / 12.0,  # Normalize month to [0, 1]
-            'is_daytime': 1.0 if 6 <= timestamp.hour < 18 else 0.0,  # Daytime or nighttime
+            "hour": round(timestamp.hour / 23.0, 4),
+            "day_of_week": round(timestamp.weekday() / 6.0, 4),
+            "is_daytime": 1.0 if 7 <= timestamp.hour < 17 else 0.0,
         }
-        
-    @staticmethod
-    def get_historical_features(current_timestamp, hours_back=24, interval_hours=3):
-        """
-        Get historical features for the last 'hours_back' hours with 'interval_hours' intervals.
-        
-        Args:
-            current_timestamp: Current datetime object
-            hours_back: Number of hours to look back
-            interval_hours: Interval in hours for historical data
-        """
-        features = {}
-        with get_db_session() as session:
-            for i in range(interval_hours, hours_back + 1, interval_hours):
-                past_timestamp = current_timestamp - timedelta(hours=i)
-                # Query the database for sensor data at the past timestamp
-                feature = {}
-                data = session.query(SensorData).filter(SensorData.timestamp <= past_timestamp).order_by(SensorData.timestamp.desc()).first()
-                if data:
-
-                    h_prefix = f"h{i}_"
-                    features[f"{h_prefix}soil_moisture"] = data.soil_moisture
-                    features[f"{h_prefix}temperature"] = data.temperature
-                    features[f"{h_prefix}humidity"] = data.humidity
-                    features[f"{h_prefix}light_level"] = data.light_level
-                else:
-                    # If no data is found, use NaN or some default value
-                    h_prefix = f"h{i}_"
-                    features[f"{h_prefix}soil_moisture"] = None
-                    features[f"{h_prefix}temperature"] = None
-                    features[f"{h_prefix}humidity"] = None
-                    features[f"{h_prefix}light_level"] = None
-            return features
 
     @staticmethod
-    def prepare_model_input(current_data, include_historical=True, include_time=True):
-        """
-        Prepare the input data for the model.
-        
-        Args:
-            current_data: Current sensor readings as dict or SensorData object
-            include_historical: Whether to include historical data
-            include_time: Whether to include time-based features
-            
-        Returns:
-            Dictionary with prepared features
-        """
-
-        features = {}
-        # Extract current sensor data
+    def prepare_model_input(current_data, include_time: bool = True, normalize: bool = False) -> Dict[str, float]:
+        """Extract all 10 sensor values + time features from dict or SensorData."""
         if isinstance(current_data, SensorData):
-            # If it's a SensorData object
-            features.update({
-                'soil_moisture': current_data.soil_moisture,
-                'temperature': current_data.temperature,
-                'humidity': current_data.humidity,
-                'light_level': current_data.light_level,
-                'timestamp': current_data.timestamp
-            })
-            timestamp = current_data.timestamp
+            raw = current_data.to_sensor_dict()
+            ts = current_data.timestamp
+        elif isinstance(current_data, dict):
+            raw = normalize_sensor_dict(current_data)
+            ts = current_data.get("timestamp")
         else:
-            # If it's a dictionary
-            features.update({
-                'soil_moisture': current_data.get('soil_moisture'),
-                'temperature': current_data.get('temperature'),
-                'humidity': current_data.get('humidity'),
-                'light_level': current_data.get('light_level'),
-            })
-            timestamp = current_data.get('timestamp', datetime.now())
+            raw = {}
+            ts = None
 
-        # Add historical features
-        if include_historical:
-            historical_features = FeatureEngineering.get_historical_features(timestamp)
-            features.update(historical_features)
+        features: Dict[str, Any] = {}
+        for sensor in get_all_sensor_types():
+            features[sensor] = raw.get(sensor)
 
-        # Normalize current features
-        norm_current = FeatureEngineering.normalize_data({
-            'soil_moisture': features['soil_moisture'],
-            'temperature': features['temperature'],
-            'humidity': features['humidity'],
-            'light_level': features['light_level']
-        })
+        if include_time:
+            features.update(FeatureEngineering.get_time_features(ts))
 
-        # Update features with normalized values
-        for k, v in norm_current.items():
-            features[f"{k}"] = v
-        
-        return features
-    
+        if normalize:
+            norm_vals = FeatureEngineering.normalize_data(features)
+            for k, v in norm_vals.items():
+                features[k] = v
+
+        return FeatureEngineering.handle_missing_values(features)
+
     @staticmethod
-    def handle_missing_value(feature_dict):
-        """
-        Handle missing values in the feature dictionary.
-        
-        Args:
-            feature_dict: Dictionary with features
-        returns:
-            Dictionary with missing values handled
-        """
-        result = {}
-        # For each feature, replace None with the mean of the feature
+    def handle_missing_values(feature_dict: Dict[str, Any]) -> Dict[str, float]:
+        """Fill None / NaN values with neutral catalog defaults."""
+        defaults = {
+            **DEFAULT_SENSOR_VALUES,
+            "hour": 0.5,
+            "day_of_week": 0.5,
+            "month": 0.5,
+            "is_daytime": 1.0,
+        }
+        result: Dict[str, float] = {}
         for key, value in feature_dict.items():
-            if value is None:
-                # For historical features, use the current value
-                if key.startswith("h") and '_' in key:
-                    # Extract the sensor type
-                    sensor_type = key.split('_',1)[1]
-                    # Use the current value for that sensor type
-                    if sensor_type in feature_dict and feature_dict[sensor_type] is not None:
-                        result[key] = feature_dict[sensor_type]
-                    else:
-                        # Default value if no current value is available
-                        defaults = {
-                            'soil_moisture': 50.0,
-                            'temperature': 25.0,
-                            'humidity': 60.0,
-                            'light_level': 5000
-                        }
-                        result[key] = defaults.get(sensor_type, 0.0)   
-
+            if value is None or (isinstance(value, float) and np.isnan(value)):
+                if key.startswith("h") and "_" in key:
+                    base = key.split("_", 1)[1]
+                    fallback = feature_dict.get(base)
+                    result[key] = float(fallback) if fallback is not None else defaults.get(base, 0.0)
                 else:
-                    # For non-historical features, use the mean of the feature
-                    defaults = {
-                        'soil_moisture': 50.0,
-                        'temperature': 25.0,
-                        'humidity': 60.0,
-                        'light_level': 5000,
-                        'hour': 0.5,
-                        'day_of_week': 0.5,
-                        'month': 0.5,
-                        'is_daytime': 1.0
-                    }
-                    result[key] = defaults.get(key, 0.0)
+                    result[key] = float(defaults.get(key, 0.0))
             else:
-                result[key] = value
+                try:
+                    result[key] = float(value)
+                except (TypeError, ValueError):
+                    result[key] = float(defaults.get(key, 0.0))
         return result
-    
+
+    @staticmethod
+    def handle_missing_value(feature_dict: Dict[str, Any]) -> Dict[str, float]:
+        """Backward-compatible singular alias."""
+        return FeatureEngineering.handle_missing_values(feature_dict)

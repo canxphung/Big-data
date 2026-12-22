@@ -303,83 +303,159 @@ class IrrigationManager:
             "auto_decisions": decision_history,
             "statistics": self.pump_controller.calculate_statistics()
         }
-    def process_ai_recommendation(self, recommendation_data: Dict[str, Any]) -> Dict[str, Any]:
+    def process_ai_recommendation(self, recommendation_data: Any) -> Dict[str, Any]:
         """
-        Xử lý khuyến nghị tưới từ AI Service.
-        
-        Args:
-            recommendation_data: Dữ liệu khuyến nghị từ AI Service
-            
-        Returns:
-            Dict chứa kết quả xử lý
+        Xử lý khuyến nghị tưới từ AI Service (hỗ trợ cả dict và Pydantic model, đa zone Big Data).
         """
-        logger.info(f"Received AI recommendation: {recommendation_data}")
-        
-        # Trích xuất dữ liệu
-        source = recommendation_data.get("source", "unknown")
-        priority = recommendation_data.get("priority", "normal")
-        recommendation = recommendation_data.get("recommendation", {})
-        
-        # Kiểm tra cấu hình để xem có áp dụng khuyến nghị hay không
-        config = self.config.get('control.ai_recommendation', {})
-        apply_recommendations = config.get('enabled', False)
-        allowed_sources = config.get('allowed_sources', [])
-        
-        if not apply_recommendations:
-            return {
-                "success": False,
-                "message": "AI recommendations are disabled",
-                "accepted": False
-            }
-        
+        from src.adapters.bigdata.pump_commands import PumpCommandConflict, PumpCommandError
+        from src.core.ports import DependencyUnavailable
+        from src.infrastructure import get_service_factory
+
+        if hasattr(recommendation_data, "model_dump"):
+            payload = recommendation_data.model_dump()
+        elif hasattr(recommendation_data, "dict"):
+            payload = recommendation_data.dict()
+        else:
+            payload = dict(recommendation_data or {})
+
+        logger.info(f"Received AI recommendation: {payload}")
+
+        source = payload.get("source", "unknown")
+        priority = str(payload.get("priority", "normal")).lower()
+        raw_rec = payload.get("recommendation", {})
+        if hasattr(raw_rec, "model_dump"):
+            recommendation = raw_rec.model_dump()
+        elif hasattr(raw_rec, "dict"):
+            recommendation = raw_rec.dict()
+        else:
+            recommendation = dict(raw_rec or {})
+
+        config = self.config.get('control.ai_recommendation', {}) or {}
+        apply_recommendations = bool(config.get('enabled', False))
+        allowed_sources = config.get('allowed_sources') or ['ai_service', 'all']
+
         if source not in allowed_sources and 'all' not in allowed_sources:
             return {
                 "success": False,
                 "message": f"Source '{source}' is not allowed",
                 "accepted": False
             }
-        
-        # Kiểm tra xem khuyến nghị có đề xuất tưới không
-        should_irrigate = recommendation.get("should_irrigate", False)
-        duration_minutes = recommendation.get("duration_minutes", 0)
-        zones = recommendation.get("zones", None)
-        
-        if should_irrigate and duration_minutes > 0:
-            # Nếu đây là khuyến nghị ưu tiên cao, thực hiện ngay
-            if priority == "high":
-                if zones:
-                    # Xử lý tưới theo từng vùng (cần triển khai)
-                    result = self._handle_zone_irrigation(zones)
-                else:
-                    # Tưới toàn bộ
-                    result = self.manually_control_pump("on", duration_minutes * 60, source="ai_recommendation")
-                
+
+        should_irrigate = bool(recommendation.get("should_irrigate", False))
+        duration_minutes = float(recommendation.get("duration_minutes") or 0)
+        top_gh = recommendation.get("greenhouse_id") or payload.get("greenhouse_id")
+        top_zone = recommendation.get("zone_id") or payload.get("zone_id")
+        zones = recommendation.get("zones")
+
+        zone_targets = []
+        if isinstance(zones, list) and zones:
+            for z in zones:
+                z_dict = z.model_dump() if hasattr(z, "model_dump") else (z.dict() if hasattr(z, "dict") else dict(z))
+                z_should = bool(z_dict.get("should_irrigate", should_irrigate))
+                z_dur = float(z_dict.get("duration_minutes") if z_dict.get("duration_minutes") is not None else duration_minutes)
+                z_gh = z_dict.get("greenhouse_id") or top_gh
+                z_id = z_dict.get("zone_id") or z_dict.get("id")
+                if z_should and z_dur > 0 and z_gh and z_id:
+                    zone_targets.append((z_gh, z_id, z_dur))
+        elif should_irrigate and duration_minutes > 0 and top_gh and top_zone and top_zone != "all":
+            zone_targets.append((top_gh, top_zone, duration_minutes))
+
+        if (should_irrigate and duration_minutes > 0) or zone_targets:
+            if priority == "high" or apply_recommendations:
+                if zone_targets:
+                    try:
+                        pump_service = get_service_factory().create_pump_command_service()
+                    except DependencyUnavailable as exc:
+                        return {
+                            "success": False,
+                            "accepted": True,
+                            "action_taken": "failed",
+                            "message": str(exc),
+                            "command_ids": [],
+                            "zone_results": [
+                                {"greenhouse_id": gh, "zone_id": zn, "success": False, "error": str(exc)}
+                                for gh, zn, _ in zone_targets
+                            ],
+                        }
+
+                    command_ids = []
+                    zone_results = []
+                    for gh, zn, dur_min in zone_targets:
+                        duration_s = max(1, min(3600, int(round(dur_min * 60))))
+                        try:
+                            cmd_res = pump_service.send(
+                                gh, zn, "on", duration_s, actor="auto", audit_source="auto"
+                            )
+                            cmd_id = cmd_res.get("command_id")
+                            if cmd_id:
+                                command_ids.append(cmd_id)
+                            zone_results.append({
+                                "greenhouse_id": gh,
+                                "zone_id": zn,
+                                "success": True,
+                                "command_id": cmd_id,
+                                "status": cmd_res.get("status", "pending"),
+                            })
+                        except (PumpCommandConflict, PumpCommandError, DependencyUnavailable) as exc:
+                            zone_results.append({
+                                "greenhouse_id": gh,
+                                "zone_id": zn,
+                                "success": False,
+                                "error": str(exc),
+                            })
+
+                    any_ok = any(r["success"] for r in zone_results)
+                    action_label = "immediate_irrigation" if priority == "high" else "auto_irrigation"
+                    msg = (
+                        f"Dispatched {len(command_ids)}/{len(zone_results)} pump command(s)"
+                        if any_ok
+                        else f"Could not dispatch pump command(s): {zone_results[0].get('error', 'unknown')}"
+                    )
+                    return {
+                        "success": any_ok,
+                        "message": msg,
+                        "accepted": True,
+                        "action_taken": action_label,
+                        "command_ids": command_ids,
+                        "zone_results": zone_results,
+                    }
+
+                result = self.manually_control_pump("on", max(1, int(round(duration_minutes * 60))))
                 return {
-                    "success": result["success"],
-                    "message": f"Applied high priority AI recommendation: {result['message']}",
+                    "success": result.get("success", False),
+                    "message": f"Applied high priority AI recommendation: {result.get('message', '')}",
                     "accepted": True,
                     "action_taken": "immediate_irrigation"
                 }
-            else:
-                # Lưu vào hàng đợi để xem xét trong chu kỳ quyết định tiếp theo
-                self._queue_recommendation(recommendation)
-                
-                return {
-                    "success": True,
-                    "message": "Recommendation queued for next decision cycle",
-                    "accepted": True,
-                    "action_taken": "queued"
-                }
-        else:
+
+            self._queue_recommendation(recommendation, greenhouse_id=top_gh, zone_id=top_zone, zone_targets=zone_targets)
             return {
                 "success": True,
-                "message": "Recommendation received but no irrigation action needed",
+                "message": "Recommendation queued for next decision cycle",
                 "accepted": True,
-                "action_taken": "none"
+                "action_taken": "queued"
             }
 
-    def _queue_recommendation(self, recommendation):
-        """Lưu khuyến nghị vào hàng đợi."""
-        # Thực hiện lưu vào Redis hoặc bộ nhớ
-        recommendation_key = f"{self.redis_key_prefix}ai_recommendation"
-        self.redis_client.set(recommendation_key, recommendation)
+        return {
+            "success": True,
+            "message": "Recommendation received but no irrigation action needed",
+            "accepted": True,
+            "action_taken": "none"
+        }
+
+    def _queue_recommendation(self, recommendation, greenhouse_id=None, zone_id=None, zone_targets=None):
+        """Lưu khuyến nghị vào hàng đợi Redis theo (gh, zone) và key mặc định."""
+        from src.infrastructure import get_service_factory
+
+        redis_client = getattr(self, "redis_client", None) or get_service_factory().create_redis_client()
+        prefix = getattr(self, "redis_key_prefix", None) or self.config.get("redis.key_prefixes.ai_recommendation", "ai:")
+        default_key = f"{prefix}ai_recommendation"
+        redis_client.set(default_key, recommendation)
+
+        targets = set()
+        if greenhouse_id and zone_id and zone_id != "all":
+            targets.add((greenhouse_id, zone_id))
+        for gh, zn, _ in (zone_targets or []):
+            targets.add((gh, zn))
+        for gh, zn in targets:
+            redis_client.set(f"{prefix}ai_recommendation:{gh}:{zn}", recommendation)

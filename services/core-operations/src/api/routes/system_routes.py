@@ -5,11 +5,12 @@ import logging
 import os
 from typing import Dict, Any, Optional, List
 from src.core.data.data_manager import DataManager
-from fastapi import APIRouter, HTTPException, Query, Body, Path, Depends
+from fastapi import APIRouter, HTTPException, Query, Body, Path, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime, timezone
 
+from src.api.audit_auth import extract_verified_identity
 from src.infrastructure import get_service_factory
 from src.infrastructure.config.system_config import SystemConfigManager
 from src.infrastructure.dependencies import handle_exceptions
@@ -202,14 +203,18 @@ def get_telegram_notification_status():
 
 
 @router.post("/notifications/telegram/test", summary="Gửi tin nhắn kiểm thử Telegram")
-def send_telegram_test_notification(body: Optional[TelegramTestRequest] = Body(None)):
-    """Gửi nội dung kiểm thử cố định tới chat Telegram đã cấu hình (kể cả khi tự động đang tắt).
+def send_telegram_test_notification(request: Request, body: Optional[TelegramTestRequest] = Body(None)):
+    """Gửi nội dung kiểm thử cố định (kể cả khi thông báo tự động đang tắt).
 
+    Đích: nhóm vận hành `TELEGRAM_CHAT_ID` nếu có; nếu không, các chat mà chính người bấm đã liên kết
+    (danh tính lấy từ JWT/gateway đã xác minh, không nhận chat_id từ request).
     Qua gateway, method POST yêu cầu quyền ghi (CORE_WRITE_ROLES: mặc định admin,manager).
     """
     _ = body
+    identity = extract_verified_identity(request.headers)
+    user_id = identity.user_id if identity is not None else None
     try:
-        return get_service_factory().get_telegram_runtime().send_test_message()
+        return get_service_factory().get_telegram_runtime().send_test_message(user_id=user_id)
     except TelegramTestError as exc:
         headers = {"Retry-After": str(exc.retry_after_s)} if exc.retry_after_s is not None else None
         content = {

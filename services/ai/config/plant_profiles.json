@@ -1,0 +1,62 @@
+{
+  "tomato": {
+    "name": "Cà chua",
+    "water_need_factor": 1.2,
+    "optimal_soil_moisture": 65,
+    "optimal_ph_range": [5.8, 6.8],
+    "optimal_ec_range": [1.5, 3.0],
+    "optimal_temp_range": [18, 28],
+    "drought_tolerance": 0.4,
+    "description": "Cây cà chua cần độ ẩm đất trung bình đến cao, pH hơi chua, EC ổn định ở giai đoạn nuôi quả."
+  },
+  "cucumber": {
+    "name": "Dưa chuột",
+    "water_need_factor": 1.3,
+    "optimal_soil_moisture": 70,
+    "optimal_ph_range": [5.8, 7.0],
+    "optimal_ec_range": [1.5, 2.5],
+    "optimal_temp_range": [20, 30],
+    "drought_tolerance": 0.3,
+    "description": "Dưa chuột cần nhiều nước và độ ẩm đều, tránh để đất khô hạn hoặc úng kéo dài."
+  },
+  "lettuce": {
+    "name": "Xà lách",
+    "water_need_factor": 1.0,
+    "optimal_soil_moisture": 60,
+    "optimal_ph_range": [6.0, 7.0],
+    "optimal_ec_range": [0.8, 1.8],
+    "optimal_temp_range": [15, 24],
+    "drought_tolerance": 0.2,
+    "description": "Xà lách ưa mát, nhạy cảm với độ mặn (EC cao) và thiếu ẩm bề mặt."
+  },
+  "pepper": {
+    "name": "Ớt",
+    "water_need_factor": 0.85,
+    "optimal_soil_moisture": 55,
+    "optimal_ph_range": [5.8, 6.8],
+    "optimal_ec_range": [1.2, 2.5],
+    "optimal_temp_range": [20, 30],
+    "drought_tolerance": 0.6,
+    "description": "Ớt chịu hạn khá, tránh tưới thừa gây thối rễ; cần đất thoát nước tốt."
+  },
+  "strawberry": {
+    "name": "Dâu tây",
+    "water_need_factor": 1.15,
+    "optimal_soil_moisture": 65,
+    "optimal_ph_range": [5.5, 6.5],
+    "optimal_ec_range": [1.0, 1.8],
+    "optimal_temp_range": [15, 25],
+    "drought_tolerance": 0.25,
+    "description": "Dâu tây rễ nông, ưa mát, nhạy cảm với EC cao và pH kiềm."
+  },
+  "default": {
+    "name": "Mặc định",
+    "water_need_factor": 1.0,
+    "optimal_soil_moisture": 60,
+    "optimal_ph_range": [5.5, 7.5],
+    "optimal_ec_range": [0.8, 3.0],
+    "optimal_temp_range": [15, 35],
+    "drought_tolerance": 0.5,
+    "description": "Cấu hình mặc định khớp ngưỡng chuẩn của nhà kính."
+  }
+}

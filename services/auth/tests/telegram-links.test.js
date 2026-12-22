@@ -584,4 +584,46 @@ describe('Telegram self-linking user and internal routes', () => {
       $or: [{ deliveryError: '' }, { deliveryError: { $exists: false } }]
     });
   });
+
+  test('internal user chats lists a user\'s linked chats and refuses missing or inactive users', async () => {
+    const noSecret = await request(app).get(`/internal/telegram/users/${USER_A}/chats`);
+    expect(noSecret.statusCode).toBe(401);
+
+    const viaGateway = await request(app)
+      .get(`/internal/telegram/users/${USER_A}/chats`)
+      .set('X-Telegram-Auth-Secret', SECRET)
+      .set('X-Gateway-Service', 'user-auth');
+    expect(viaGateway.statusCode).toBe(403);
+
+    const badId = await request(app)
+      .get('/internal/telegram/users/not-an-id/chats')
+      .set('X-Telegram-Auth-Secret', SECRET);
+    expect(badId.statusCode).toBe(404);
+
+    jest.spyOn(User, 'findById').mockReturnValue(mockQuery({ _id: USER_A, isActive: true, role: 'admin' }));
+    const findSpy = jest.spyOn(TelegramLink, 'find').mockReturnValue(mockQuery([
+      { chatId: '555' },
+      { chatId: '-100999' },
+      { chatId: '555' },
+      { chatId: 'garbage' }
+    ]));
+    const ok = await request(app)
+      .get(`/internal/telegram/users/${USER_A}/chats`)
+      .set('X-Telegram-Auth-Secret', SECRET);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toEqual({ chatIds: ['555', '-100999'] });
+    expect(findSpy).toHaveBeenCalledWith({ userId: USER_A });
+
+    User.findById.mockReturnValue(mockQuery({ _id: USER_B, isActive: false, role: 'user' }));
+    const inactive = await request(app)
+      .get(`/internal/telegram/users/${USER_B}/chats`)
+      .set('X-Telegram-Auth-Secret', SECRET);
+    expect(inactive.statusCode).toBe(403);
+
+    User.findById.mockReturnValue(mockQuery(null));
+    const missing = await request(app)
+      .get(`/internal/telegram/users/${USER_B}/chats`)
+      .set('X-Telegram-Auth-Secret', SECRET);
+    expect(missing.statusCode).toBe(404);
+  });
 });

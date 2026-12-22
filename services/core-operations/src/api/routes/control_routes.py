@@ -67,7 +67,8 @@ async def receive_ai_recommendation(
     Nhận khuyến nghị tưới từ AI Service và xử lý dựa trên
     cấu hình hệ thống hiện tại.
     """
-    result = manager.process_ai_recommendation(recommendation)
+    payload = recommendation.model_dump() if hasattr(recommendation, "model_dump") else recommendation.dict()
+    result = manager.process_ai_recommendation(payload)
     return result
 
 @router.get("/status", summary="Lấy trạng thái hệ thống tưới")

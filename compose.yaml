@@ -205,7 +205,10 @@ services:
     logging: *default-logging
     profiles: [ai]
     image: da_cnpm_242-ai_service:local
-    build: ./services/ai
+    build:
+      context: ./services/ai
+      additional_contexts:
+        contracts: ./packages/contracts
     ports:
       - "127.0.0.1:${AI_PUBLISH_PORT:-8080}:8080"
     volumes:
@@ -217,9 +220,18 @@ services:
       CORE_OPS_API_URL: http://data_processor:8000
       CORE_OPS_REDIS_HOST: redis
       CORE_OPS_REDIS_PORT: "6379"
+      MODEL_STORAGE_PATH: /app/data/models
+      CACHE_STORAGE_PATH: /app/data/cache
+      SENSOR_CATALOG_PATH: /app/contracts/sensor_catalog.json
     env_file:
       - path: ./services/ai/.env
         required: false
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 20s
     depends_on:
       redis:
         condition: service_healthy

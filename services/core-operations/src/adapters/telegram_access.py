@@ -305,6 +305,28 @@ class HttpAuthUserLookup:
                 cleaned.append(norm)
         return cleaned
 
+    def list_user_chats(self, app_user_id: str) -> List[str]:
+        """Chat đã liên kết của một tài khoản; rỗng khi tài khoản không tồn tại hoặc đã bị khóa."""
+        if not isinstance(app_user_id, str) or not APP_USER_ID_RE.fullmatch(app_user_id):
+            return []
+        quoted_id = urllib.parse.quote(app_user_id, safe="")
+        status, payload = self._request_json(
+            "GET",
+            f"/internal/telegram/users/{quoted_id}/chats",
+            allow_statuses=frozenset({403, 404}),
+        )
+        if status != 200 or not payload:
+            return []
+        chat_ids = payload.get("chatIds")
+        if not isinstance(chat_ids, list):
+            raise AuthLookupError("Phản hồi chats của người dùng không hợp lệ")
+        cleaned: List[str] = []
+        for item in chat_ids:
+            norm = normalize_chat_id(item)
+            if norm and norm not in cleaned:
+                cleaned.append(norm)
+        return cleaned
+
     def migrate_chat(self, old_chat_id: str, new_chat_id: str) -> Dict[str, Any]:
         old_norm = normalize_chat_id(old_chat_id)
         new_norm = normalize_chat_id(new_chat_id)
@@ -617,6 +639,12 @@ class TelegramAccessChecker:
         if not self.auth_configured or not callable(targets_fn):
             return []
         return list(targets_fn())
+
+    def list_user_chats(self, app_user_id: str) -> List[str]:
+        chats_fn = getattr(self._auth_lookup, "list_user_chats", None)
+        if not self.auth_configured or not callable(chats_fn):
+            raise AuthLookupError("Chưa cấu hình TELEGRAM_AUTH_SECRET")
+        return list(chats_fn(app_user_id))
 
     def get_link_stats(self) -> Optional[Dict[str, int]]:
         stats_fn = getattr(self._auth_lookup, "get_link_stats", None)

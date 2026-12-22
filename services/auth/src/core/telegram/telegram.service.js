@@ -536,6 +536,26 @@ async function listLinkedChatIds() {
   return Array.isArray(chatIds) ? chatIds.map((id) => String(id)) : [];
 }
 
+// Chat đã liên kết của một tài khoản còn hoạt động, dùng cho nút "Gửi thử" khi không có nhóm vận hành.
+// Gồm cả chat đang tắt cảnh báo hoặc đang lỗi gửi: gửi thử chính là cách kiểm tra lại chat đó.
+async function listUserChatIds(userId) {
+  await assertActiveUser(userId);
+  const links = await TelegramLink.find({ userId })
+    .sort({ createdAt: 1 })
+    .select({ chatId: 1, _id: 0 })
+    .lean();
+  const seen = new Set();
+  const chatIds = [];
+  for (const link of links || []) {
+    const chatId = String(link.chatId || '');
+    if (CHAT_ID_RE.test(chatId) && !seen.has(chatId)) {
+      seen.add(chatId);
+      chatIds.push(chatId);
+    }
+  }
+  return chatIds;
+}
+
 async function migrateChatId({ oldChatId, newChatId }) {
   const oldId = typeof oldChatId === 'string' || typeof oldChatId === 'number'
     ? String(oldChatId).trim()
@@ -664,6 +684,7 @@ module.exports = {
   resolveTelegramBinding,
   listActiveAlertTargets,
   listLinkedChatIds,
+  listUserChatIds,
   migrateChatId,
   markChatDeliveryError,
   getLinkStats

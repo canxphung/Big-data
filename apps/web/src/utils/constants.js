@@ -96,8 +96,14 @@ export const API_ENDPOINTS = {
 
   // AI Service
   AI: {
+    // Catalog & Zones (AI version)
+    CATALOG: `/greenhouse-ai/api/sensors/catalog`,
+    ZONES: `/greenhouse-ai/api/sensors/zones`,
+
     // Analytics routes
     ANALYTICS_HISTORY: `/greenhouse-ai/api/analytics/history`,
+    ANALYTICS_CORRELATION: `/greenhouse-ai/api/analytics/correlation`,
+    ANALYTICS_FORECAST: `/greenhouse-ai/api/analytics/forecast`,
     ANALYTICS_OPTIMIZE: `/greenhouse-ai/api/analytics/optimize`,
     ANALYTICS_MODEL_PERFORMANCE: `/greenhouse-ai/api/analytics/model-performance`,
     

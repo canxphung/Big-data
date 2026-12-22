@@ -16,8 +16,10 @@ import {
   TELEGRAM_RULE_OPTIONS,
   TELEGRAM_SEVERITY_OPTIONS,
   canManageTelegram,
+  describeTelegramTestTarget,
   formatMissingTelegramEnv,
   normalizeTelegramSettings,
+  shouldShowTelegramGlobalFilters,
   toggleTelegramListValue,
 } from "../../utils/telegramSettings";
 
@@ -60,6 +62,8 @@ const ConfigDevice = () => {
   const [telegramTesting, setTelegramTesting] = useState(false);
   const [telegramFeedback, setTelegramFeedback] = useState(null);
   const [telegramCooldownS, setTelegramCooldownS] = useState(0);
+  const showTelegramGlobalFilters = shouldShowTelegramGlobalFilters(telegramStatus);
+  const telegramTestHint = describeTelegramTestTarget(telegramStatus);
   
   // Debounce timers (still useful for sliders if not sending every change immediately)
   const [pumpDebounceTimer, setPumpDebounceTimer] = useState(null);
@@ -552,7 +556,7 @@ const ConfigDevice = () => {
                 <div className="min-w-0">
                   <h2 className="text-lg font-semibold text-ink sm:text-xl">Thông báo & Bot Telegram</h2>
                   <p className="mt-0.5 text-sm text-ink-muted">
-                    Quản lý bật/tắt chung và bộ lọc cho nhóm vận hành mặc định (nếu cấu hình <code className="font-mono">TELEGRAM_CHAT_ID</code>). Mỗi tài khoản có thể tự liên kết tin nhắn riêng hoặc nhiều nhóm tại{" "}
+                    Công tắc tổng bật/tắt bot và cảnh báo cho mọi tài khoản. Mỗi người tự liên kết chat và chọn loại cảnh báo muốn nhận tại{" "}
                     <Link to="/profile" className="font-semibold text-brand-700 hover:underline">
                       trang Hồ sơ
                     </Link>.
@@ -656,7 +660,7 @@ const ConfigDevice = () => {
                     <label htmlFor="telegramEnabledToggle" className="block text-sm font-medium text-ink">
                       Bật Telegram hai chiều
                     </label>
-                    <p className="text-xs text-ink-muted">Khi tắt sẽ ngừng cả gửi cảnh báo và nhận lệnh từ bot.</p>
+                    <p className="text-xs text-ink-muted">Khi tắt sẽ ngừng gửi cảnh báo và nhận lệnh từ bot cho mọi chat đã liên kết.</p>
                   </div>
                   <button
                     type="button"
@@ -676,8 +680,17 @@ const ConfigDevice = () => {
                     />
                   </button>
                 </div>
+              </div>
 
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3.5">
+              {showTelegramGlobalFilters ? (
+              <div className="space-y-5 rounded-lg border border-border p-3.5 sm:p-4">
+                <div>
+                  <p className="text-sm font-semibold text-ink">Bộ lọc cho nhóm vận hành</p>
+                  <p className="mt-0.5 text-xs text-ink-muted">
+                    Chỉ áp dụng cho chat <code className="font-mono">TELEGRAM_CHAT_ID</code>. Chat tự liên kết dùng bộ lọc riêng ở trang Hồ sơ.
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3.5 sm:max-w-md">
                   <div>
                     <label htmlFor="telegramNotifyResolvedToggle" className="block text-sm font-medium text-ink">
                       Báo khi sự cố phục hồi
@@ -702,7 +715,6 @@ const ConfigDevice = () => {
                     />
                   </button>
                 </div>
-              </div>
 
               <div>
                 <p className="text-sm font-medium text-ink">Mức độ cảnh báo gửi chủ động</p>
@@ -757,6 +769,18 @@ const ConfigDevice = () => {
                   })}
                 </div>
               </div>
+              </div>
+              ) : telegramStatus ? (
+                <div className="flex items-start gap-2 rounded-lg border border-border bg-surface-subtle p-3 text-xs text-ink-muted">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Chưa cấu hình nhóm vận hành (<code className="font-mono">TELEGRAM_CHAT_ID</code>) nên không có bộ lọc chung. Mỗi người chọn mức độ, loại cảnh báo và báo phục hồi cho chat của mình tại{" "}
+                    <Link to="/profile" className="font-semibold text-brand-700 hover:underline">
+                      trang Hồ sơ
+                    </Link>.
+                  </span>
+                </div>
+              ) : null}
 
               {telegramFeedback && (
                 <div
@@ -801,6 +825,7 @@ const ConfigDevice = () => {
                       : "Gửi thử kết nối"}
                 </Button>
               </div>
+              {telegramTestHint && <p className="-mt-2 text-xs text-ink-muted">{telegramTestHint}</p>}
             </div>
           </Card>
       </div>
