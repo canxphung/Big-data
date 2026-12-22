@@ -93,3 +93,29 @@ export function formatMissingTelegramEnv(missing) {
   if (!Array.isArray(missing) || missing.length === 0) return "";
   return missing.map((key) => MISSING_ENV_LABELS[key] || key).join(", ");
 }
+
+// Bộ lọc chung (mức độ, luật, báo phục hồi) chỉ áp cho nhóm vận hành TELEGRAM_CHAT_ID.
+// Chat tự liên kết dùng bộ lọc riêng ở trang Hồ sơ, nên không có nhóm vận hành thì ẩn bộ lọc chung.
+export function shouldShowTelegramGlobalFilters(status) {
+  return Boolean(status && status.chat_id_configured === true);
+}
+
+// Nơi nhận tin "Gửi thử": "ops_chat" (nhóm vận hành), "linked_chats" (chat của chính người bấm) hoặc null.
+export function getTelegramTestTarget(status) {
+  if (!status || !status.ready_to_send_test) return null;
+  if (status.test_target === "ops_chat" || status.test_target === "linked_chats") {
+    return status.test_target;
+  }
+  // Core cũ chưa trả test_target: khi đó chỉ gửi thử được tới nhóm vận hành.
+  return status.chat_id_configured ? "ops_chat" : null;
+}
+
+const TEST_TARGET_HINTS = {
+  ops_chat: "Tin thử gửi tới nhóm vận hành (TELEGRAM_CHAT_ID).",
+  linked_chats: "Tin thử gửi tới các chat Telegram bạn đã liên kết ở trang Hồ sơ.",
+};
+
+export function describeTelegramTestTarget(status) {
+  const target = getTelegramTestTarget(status);
+  return target ? TEST_TARGET_HINTS[target] : "";
+}

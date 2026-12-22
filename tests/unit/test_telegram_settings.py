@@ -333,6 +333,50 @@ class TelegramSystemRoutesTest(unittest.TestCase):
         self.assertNotIn(token, err.text)
         self.assertIn("bot***", err.text)
 
+    def test_without_ops_chat_test_goes_to_jwt_users_linked_chats(self):
+        import base64
+        import hashlib
+        import hmac
+        import os
+        import time
+        from unittest import mock
+
+        def b64(data):
+            return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+        jwt_secret = "unit-test-jwt-secret-at-least-32-chars"
+        head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+        body = b64(json.dumps({"sub": "u-admin", "role": "admin", "type": "access",
+                               "exp": int(time.time()) + 600}).encode())
+        sig = b64(hmac.new(jwt_secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest())
+        token = f"{head}.{body}.{sig}"
+
+        class FakeAccess:
+            def list_user_chats(self_inner, user_id):
+                return {"u-admin": ["777", "-100888"]}.get(user_id, [])
+
+        self.env["TELEGRAM_CHAT_ID"] = ""
+        self.runtime._get_access_checker = lambda: FakeAccess()
+
+        status = self.client.get("/api/system/notifications/telegram/status").json()
+        self.assertTrue(status["ready_to_send_test"])
+        self.assertEqual(status["test_target"], "linked_chats")
+
+        with mock.patch.dict(os.environ, {"JWT_SECRET": jwt_secret, "CORE_GATEWAY_SECRET": ""}):
+            anon = self.client.post("/api/system/notifications/telegram/test", json={})
+            # Không phải 401: web sẽ coi là hết phiên và đăng xuất admin.
+            self.assertEqual(anon.status_code, 503)
+            self.assertEqual(anon.json()["error_code"], "telegram_test_identity_unavailable")
+
+            ok = self.client.post(
+                "/api/system/notifications/telegram/test",
+                json={},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(ok.json()["target"], "linked_chats")
+        self.assertEqual([chat for chat, _ in self.sent_calls], ["777", "-100888"])
+
 
 if __name__ == "__main__":
     unittest.main()

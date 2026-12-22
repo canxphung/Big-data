@@ -1,188 +1,116 @@
-import os 
-import sys    
-import pickle
 import json
-import numpy as np
-from datetime import datetime
+import os
+import pickle
+import sys
+from datetime import datetime, timezone
 
-# Add project root to sys.path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 from config.config import MODEL_STORAGE_PATH
 from src.database import get_db_session
 from src.database.models_storage import ModelMetadata
 
+
 class BaseModel:
-    """
-    Base class for all local models in the system.
-    Provides methods for loading, saving, and evaluating models.
-    """
-    def __init__(self, model_type, version="0.1.0"):
-        """
-        Initialize the BaseModel with model type and version.
-        
-        Args:
-            model_type (str): Type of the model.
-            version (str): Version of the model.
-        """
+    """Base class for all local ML models with consistent save/load and DB registration."""
+
+    def __init__(self, model_type: str, version: str = "0.2.0"):
         self.model_type = model_type
         self.version = version
         self.model = None
         self.model_path = None
         self.feature_columns = []
+        self.metrics = {}
 
-    def save_model(self, accuracy = None, extra_metadata=None):
-        """
-        Save the model tho disk and register in the database.
-        Atgs:
-            acuracy: Optional accuracy metric for the model.
-            extra_metadata: Optional dictionary for additional metadata.
-        Returns
-            Path to the saved model.
-        """
+    def save_model(self, accuracy=None, extra_metadata=None):
         if self.model is None:
             raise ValueError("Model is not trained yet. Cannot save.")
-        # Create models filename using model type and version
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        storage_dir = os.getenv("MODEL_STORAGE_PATH") or MODEL_STORAGE_PATH or "./data/models"
+        os.makedirs(storage_dir, exist_ok=True)
+
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
         filename = f"{self.model_type}_{self.version}_{timestamp}.pkl"
+        filepath = os.path.join(storage_dir, filename)
 
-        # Ensure the directory exists
-        os.makedirs(MODEL_STORAGE_PATH, exist_ok=True)
-        filepath = os.path.join(MODEL_STORAGE_PATH, filename)
-
-        # Create matadata file for feature columns and other info
+        acc_val = float(accuracy) if accuracy is not None else 0.0
         metadata = {
             "model_type": self.model_type,
             "version": self.version,
             "feature_columns": self.feature_columns,
-            "create_at": datetime.now().isoformat(),
-            "accuracy": accuracy,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "accuracy": acc_val,
         }
-
         if extra_metadata:
             metadata.update(extra_metadata)
-        
-        metadata_path = os.path.join(MODEL_STORAGE_PATH, f"{self.model_type}_{self.version}_{timestamp}.json")
+        self.metrics = dict(metadata)
 
-        # Save the model and metadata
-        with open(filepath, 'wb') as file:
+        metadata_path = filepath.replace(".pkl", ".json")
+        with open(filepath, "wb") as file:
             pickle.dump(self.model, file)
 
-        with open(metadata_path, 'w') as file:
-            json.dump(metadata, indent=2)
+        with open(metadata_path, "w", encoding="utf-8") as file:
+            json.dump(metadata, file, ensure_ascii=False, indent=2)
 
-        # Register the model in the database
-        with get_db_session() as session:
-            ModelMetadata.create(
-                db=session,
-                type=self.model_type,
-                version=self.version,
-                file_path=filepath,
-                accuracy=accuracy
-            )
+        try:
+            with get_db_session() as session:
+                ModelMetadata.create(
+                    db=session,
+                    type=self.model_type,
+                    version=self.version,
+                    file_path=filepath,
+                    accuracy=acc_val,
+                )
+        except Exception:
+            # Allow saving to disk even if DB isn't initialized yet
+            pass
 
-        # Update the model path
         self.model_path = filepath
         return filepath
 
-    def load_model(self, model_path=None):
-        """
-        Load the model from the file system.
-        
-        Args:
-            model_path (str): Optional path to specific model file.
+    def save(self, accuracy=None, extra_metadata=None):
+        return self.save_model(accuracy=accuracy, extra_metadata=extra_metadata)
 
-        Returns:
-            Self with loaded model.
-        """
+    def load_model(self, model_path=None):
         if model_path:
-            # Load from specific path
-            with open(model_path, 'rb') as file:
+            if not os.path.exists(model_path):
+                raise FileNotFoundError(f"Model file not found: {model_path}")
+            with open(model_path, "rb") as file:
                 self.model = pickle.load(file)
             self.model_path = model_path
+            self._load_metadata_sidecar(model_path)
+            return self
 
-            # Try to load metadata file if it exists
-            metadata_path = model_path.replace(".pkl", ".json")
-            if os.path.exists(metadata_path):
-                with open(metadata_path, 'r') as file:
-                    metadata = json.load(file)
-                    if "feature_columns" in metadata:
-                        self.feature_columns = metadata["feature_columns"]
-        else:
-            # Get active model from the database
-            with get_db_session() as session:
-                model_metadata = ModelMetadata.get_active_model(
-                    session,
-                    self.model_type
-                )
-                if model_metadata:
-                    self.model_path = model_metadata.file_path
-                    with open(self.model_path, 'rb') as file:
-                        self.model = pickle.load(file)
-
-                    self.model_path = model_metadata.file_path
-                    self.version = model_metadata.version
-
-                    # Load metadata
-                    metadata_path = self.model_path.replace(".pkl", ".json")
-                    if os.path.exists(metadata_path):
-                        with open(metadata_path, 'r') as file:
-                            metadata = json.load(file)
-                            if "feature_columns" in metadata:
-                                self.feature_columns = metadata["feature_columns"]
-                else:
-                    raise ValueError(f"No active model found for type {self.model_type}")
+        with get_db_session() as session:
+            model_metadata = ModelMetadata.get_active_model(session, self.model_type)
+            if not model_metadata or not model_metadata.file_path or not os.path.exists(model_metadata.file_path):
+                raise ValueError(f"No active model found for type {self.model_type}")
+            self.model_path = model_metadata.file_path
+            self.version = model_metadata.version
+            with open(self.model_path, "rb") as file:
+                self.model = pickle.load(file)
+            self._load_metadata_sidecar(self.model_path)
         return self
+
+    def load(self, model_path=None):
+        return self.load_model(model_path=model_path)
+
+    def _load_metadata_sidecar(self, model_path: str) -> None:
+        metadata_path = model_path.replace(".pkl", ".json")
+        if os.path.exists(metadata_path):
+            with open(metadata_path, "r", encoding="utf-8") as file:
+                metadata = json.load(file)
+            self.metrics = metadata
+            if "feature_columns" in metadata:
+                self.feature_columns = metadata["feature_columns"]
+
     def preprocess_input(self, data):
-        """
-        Preprocess input data before prediction.
-        To be implemented by subclasses.
-        
-        Args:
-            data: Input data for prediction
-            
-        Returns:
-            Preprocessed data ready for model input
-        """
         raise NotImplementedError("Subclasses must implement preprocess_input method")
-    
+
     def predict(self, data):
-        """
-        Make a prediction using the model.
-        To be implemented by subclasses.
-        
-        Args:
-            data: Input data for prediction
-            
-        Returns:
-            Model prediction
-        """
         raise NotImplementedError("Subclasses must implement predict method")
-    
+
     def train(self, data):
-        """
-        Train the model.
-        To be implemented by subclasses.
-        
-        Args:
-            data: Training data
-            
-        Returns:
-            Trained model
-        """
         raise NotImplementedError("Subclasses must implement train method")
-    
+
     def evaluate(self, test_data):
-        """
-        Evaluate model performance.
-        To be implemented by subclasses.
-        
-        Args:
-            test_data: Test data
-            
-        Returns:
-            Evaluation metrics
-        """
         raise NotImplementedError("Subclasses must implement evaluate method")
-    
-
-

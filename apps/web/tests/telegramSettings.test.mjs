@@ -6,8 +6,11 @@ import {
   TELEGRAM_SEVERITY_OPTIONS,
   buildTelegramBulkUpdates,
   canManageTelegram,
+  describeTelegramTestTarget,
   formatMissingTelegramEnv,
+  getTelegramTestTarget,
   normalizeTelegramSettings,
+  shouldShowTelegramGlobalFilters,
   toggleTelegramListValue,
 } from "../src/utils/telegramSettings.js";
 
@@ -64,4 +67,24 @@ test("toggleTelegramListValue and formatMissingTelegramEnv work cleanly", () => 
   assert.deepEqual(toggleTelegramListValue(["leak", "pump_no_flow"], "leak"), ["pump_no_flow"]);
   assert.match(formatMissingTelegramEnv(["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]), /TELEGRAM_BOT_TOKEN/);
   assert.equal(formatMissingTelegramEnv([]), "");
+});
+
+test("global filters only show when the ops chat (TELEGRAM_CHAT_ID) is configured", () => {
+  assert.equal(shouldShowTelegramGlobalFilters(null), false);
+  assert.equal(shouldShowTelegramGlobalFilters({ chat_id_configured: false }), false);
+  assert.equal(shouldShowTelegramGlobalFilters({ chat_id_configured: true }), true);
+});
+
+test("test target prefers ops chat, falls back to the caller's linked chats", () => {
+  assert.equal(getTelegramTestTarget(null), null);
+  assert.equal(getTelegramTestTarget({ ready_to_send_test: false, test_target: "linked_chats" }), null);
+  assert.equal(getTelegramTestTarget({ ready_to_send_test: true, test_target: "ops_chat" }), "ops_chat");
+  assert.equal(getTelegramTestTarget({ ready_to_send_test: true, test_target: "linked_chats" }), "linked_chats");
+  // Core cũ không trả test_target.
+  assert.equal(getTelegramTestTarget({ ready_to_send_test: true, chat_id_configured: true }), "ops_chat");
+  assert.equal(getTelegramTestTarget({ ready_to_send_test: true, test_target: "weird" }), null);
+
+  assert.match(describeTelegramTestTarget({ ready_to_send_test: true, test_target: "linked_chats" }), /bạn đã liên kết/);
+  assert.match(describeTelegramTestTarget({ ready_to_send_test: true, test_target: "ops_chat" }), /TELEGRAM_CHAT_ID/);
+  assert.equal(describeTelegramTestTarget({ ready_to_send_test: false }), "");
 });

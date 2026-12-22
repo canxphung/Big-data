@@ -29,6 +29,10 @@ TEST_RATE_LIMIT_KEY = "telegram:test:rate_limit"
 DEFAULT_TEST_COOLDOWN_S = 30.0
 DEFAULT_ALERT_TOPIC = "iot.alerts"
 DEFAULT_ALERTS_GROUP = "core-telegram-alerts"
+# Giới hạn số chat nhận tin thử khi gửi tới các chat người dùng tự liên kết.
+MAX_TEST_CHATS = 10
+TEST_TARGET_OPS_CHAT = "ops_chat"
+TEST_TARGET_LINKED_CHATS = "linked_chats"
 
 _TOKEN_URL_RE = re.compile(r"bot[0-9]+:[A-Za-z0-9_-]+", re.IGNORECASE)
 _TG_USER_ID_RE = re.compile(r"^[1-9][0-9]*$")
@@ -267,10 +271,18 @@ class TelegramRuntime:
             bot_running = _is_alive(self._bot_runner)
             alerts_running = _is_alive(self._alert_runner)
         configured = token_ok and (chat_ok or auth_secret_ok)
-        ready_to_send_test = token_ok and chat_ok
+        # Gửi thử: ưu tiên nhóm vận hành; không có thì gửi tới các chat chính người bấm đã liên kết.
+        if token_ok and chat_ok:
+            test_target: Optional[str] = TEST_TARGET_OPS_CHAT
+        elif self_link_ok:
+            test_target = TEST_TARGET_LINKED_CHATS
+        else:
+            test_target = None
+        ready_to_send_test = test_target is not None
         return {
             "configured": configured,
             "ready_to_send_test": ready_to_send_test,
+            "test_target": test_target,
             "self_link_configured": self_link_ok,
             "bot_username": self._get_bot_username(),
             "linked_chats_count": linked_chats_count,
@@ -471,22 +483,59 @@ class TelegramRuntime:
         self._last_test_at = now
         return None
 
-    def send_test_message(self) -> Dict[str, Any]:
-        """Gửi tin nhắn thử cố định tới chat đã cấu hình (cho phép khi thông báo tự động đang tắt)."""
-        token = self._get_token()
+    def _resolve_test_targets(self, user_id: Optional[str]) -> Tuple[str, List[str]]:
+        """Trả `(loại đích, danh sách chat)` cho tin thử; ném TelegramTestError nếu không có đích."""
         chat_id = self._get_chat_id()
+        if chat_id:
+            return TEST_TARGET_OPS_CHAT, [chat_id]
+        if not user_id:
+            # Gateway đã xác thực JWT; core không đọc được danh tính là lỗi cấu hình phía server.
+            # Không trả 401: web sẽ hiểu là phiên hết hạn và đăng xuất người dùng.
+            raise TelegramTestError(
+                status_code=503,
+                code="telegram_test_identity_unavailable",
+                message="Core không xác minh được tài khoản đang đăng nhập (thiếu JWT_SECRET hoặc "
+                "CORE_GATEWAY_SECRET) nên không biết gửi tin thử tới chat nào.",
+            )
+        try:
+            chats = self._get_access_checker().list_user_chats(user_id)
+        except Exception as exc:  # noqa: BLE001
+            raise TelegramTestError(
+                status_code=503,
+                code="telegram_auth_unavailable",
+                message="Không lấy được danh sách chat Telegram đã liên kết: "
+                f"{redact_secrets(exc, self._get_token(), self._get_auth_secret()) or type(exc).__name__}",
+            ) from None
+        if not chats:
+            raise TelegramTestError(
+                status_code=409,
+                code="telegram_no_linked_chats",
+                message="Tài khoản của bạn chưa liên kết chat Telegram nào. "
+                "Vào Trang cá nhân, lấy mã liên kết rồi gửi /link cho bot, sau đó gửi thử lại.",
+            )
+        return TEST_TARGET_LINKED_CHATS, list(chats)[:MAX_TEST_CHATS]
+
+    def send_test_message(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """Gửi tin thử cố định (cho phép khi thông báo tự động đang tắt).
+
+        Có `TELEGRAM_CHAT_ID` thì gửi tới nhóm vận hành. Không có thì gửi tới các chat mà chính
+        tài khoản `user_id` đã tự liên kết (cần `TELEGRAM_AUTH_SECRET` để hỏi auth).
+        """
+        token = self._get_token()
         auth_secret = self._get_auth_secret()
         missing = []
         if not token:
             missing.append("TELEGRAM_BOT_TOKEN")
-        if not chat_id:
-            missing.append("TELEGRAM_CHAT_ID")
+        if not self._get_chat_id() and not auth_secret:
+            missing.append("TELEGRAM_CHAT_ID hoặc TELEGRAM_AUTH_SECRET")
         if missing:
             raise TelegramTestError(
                 status_code=503,
                 code="telegram_not_configured",
                 message=f"Chưa cấu hình đầy đủ Telegram ({', '.join(missing)}).",
             )
+
+        target_kind, chats = self._resolve_test_targets(user_id)
 
         with self._lock:
             retry_after = self._consume_test_rate_limit()
@@ -512,9 +561,19 @@ class TelegramRuntime:
                     message=f"Không khởi tạo được client Telegram: {redact_secrets(exc, token, auth_secret)}",
                 ) from None
 
-        try:
-            result = client.send_message(chat_id, TEST_MESSAGE_TEXT)
-        except Exception as exc:  # noqa: BLE001
+        message_ids: List[Any] = []
+        failures: List[Exception] = []
+        for chat in chats:
+            try:
+                result = client.send_message(chat, TEST_MESSAGE_TEXT)
+            except Exception as exc:  # noqa: BLE001
+                failures.append(exc)
+                continue
+            message_ids.append(result.get("message_id") if isinstance(result, Mapping) else None)
+
+        total = len(chats)
+        if not message_ids:
+            exc = failures[0]
             retry_after_err = getattr(exc, "retry_after_s", None)
             safe_msg = redact_secrets(exc, token, auth_secret) or type(exc).__name__
             if isinstance(retry_after_err, (int, float)) and retry_after_err > 0:
@@ -523,20 +582,33 @@ class TelegramRuntime:
                     code="telegram_rate_limited",
                     message=f"Telegram giới hạn tốc độ, thử lại sau {int(retry_after_err)} giây. ({safe_msg})",
                     retry_after_s=int(retry_after_err),
-                ) from None
+                )
+            where = f" ở cả {total} chat" if total > 1 else ""
             raise TelegramTestError(
                 status_code=502,
                 code="telegram_send_failed",
-                message=f"Gửi thử Telegram thất bại: {safe_msg}",
-            ) from None
+                message=f"Gửi thử Telegram thất bại{where}: {safe_msg}",
+            )
 
-        message_id = result.get("message_id") if isinstance(result, Mapping) else None
+        if target_kind == TEST_TARGET_OPS_CHAT:
+            message = "Đã gửi tin nhắn kiểm thử tới nhóm vận hành Telegram."
+        elif not failures:
+            message = f"Đã gửi tin nhắn kiểm thử tới {total} chat Telegram bạn đã liên kết."
+        else:
+            first_error = redact_secrets(failures[0], token, auth_secret) or type(failures[0]).__name__
+            message = (
+                f"Đã gửi tới {len(message_ids)}/{total} chat bạn đã liên kết; "
+                f"{len(failures)} chat lỗi ({first_error})."
+            )
         return {
             "success": True,
-            "message": "Đã gửi tin nhắn kiểm thử tới chat Telegram đã cấu hình.",
-            "message_id": message_id,
+            "message": message,
+            "message_id": message_ids[0],
+            "target": target_kind,
+            "sent": len(message_ids),
+            "failed": len(failures),
+            "total": total,
         }
-
 
 def settings() -> Dict[str, Any]:
     """Trả snapshot dict mới nhất dùng chung cho hai runner Telegram."""

@@ -251,5 +251,139 @@ class TelegramRuntimeTest(unittest.TestCase):
         self.assertGreaterEqual(ctx.exception.retry_after_s, 1)
 
 
+class FakeLinkedChats:
+    """Thay TelegramAccessChecker: chỉ trả chat đã liên kết theo user."""
+
+    def __init__(self, chats_by_user=None, fail=False):
+        self.chats_by_user = chats_by_user or {}
+        self.fail = fail
+        self.calls = []
+
+    def list_user_chats(self, user_id):
+        self.calls.append(user_id)
+        if self.fail:
+            from src.adapters.telegram_access import AuthLookupError
+            raise AuthLookupError("Không kết nối được dịch vụ auth (URLError)")
+        return list(self.chats_by_user.get(user_id, []))
+
+
+class TelegramTestTargetTest(unittest.TestCase):
+    TOKEN = "123456:AB_cdef-123"
+    SECRET = "internal-s2s-secret"
+
+    def _runtime(self, env, access, client):
+        rt = TelegramRuntime(
+            FakeFactory(),
+            config_manager=FakeConfigManager(),
+            env=env,
+            client_factory=lambda _t: client,
+            test_cooldown_s=30.0,
+            clock=lambda: 10.0,
+        )
+        rt._get_access_checker = lambda: access
+        return rt
+
+    @staticmethod
+    def _client(sent, fail_for=()):
+        class StubClient:
+            def send_message(self, chat_id, text, reply_markup=None):
+                if chat_id in fail_for:
+                    raise RuntimeError(f"Forbidden: bot was kicked (chat {chat_id})")
+                sent.append(chat_id)
+                return {"message_id": 100 + len(sent)}
+
+        return StubClient()
+
+    def test_ops_chat_wins_over_linked_chats(self):
+        sent = []
+        access = FakeLinkedChats({"u1": ["555"]})
+        env = {"TELEGRAM_BOT_TOKEN": self.TOKEN, "TELEGRAM_CHAT_ID": "-1001", "TELEGRAM_AUTH_SECRET": self.SECRET}
+        rt = self._runtime(env, access, self._client(sent))
+        self.assertEqual(rt.status()["test_target"], "ops_chat")
+        res = rt.send_test_message(user_id="u1")
+        self.assertEqual(sent, ["-1001"])
+        self.assertEqual(res["target"], "ops_chat")
+        self.assertEqual(access.calls, [])
+
+    def test_without_ops_chat_sends_to_callers_linked_chats(self):
+        sent = []
+        access = FakeLinkedChats({"u1": ["555", "-100777"], "u2": ["999"]})
+        env = {"TELEGRAM_BOT_TOKEN": self.TOKEN, "TELEGRAM_AUTH_SECRET": self.SECRET}
+        rt = self._runtime(env, access, self._client(sent))
+        status = rt.status()
+        self.assertTrue(status["ready_to_send_test"])
+        self.assertEqual(status["test_target"], "linked_chats")
+
+        res = rt.send_test_message(user_id="u1")
+        self.assertEqual(sent, ["555", "-100777"])
+        self.assertEqual((res["target"], res["sent"], res["failed"], res["total"]), ("linked_chats", 2, 0, 2))
+        self.assertEqual(res["message_id"], 101)
+        self.assertIn("2 chat", res["message"])
+
+    def test_partial_failure_still_succeeds_and_reports_count(self):
+        sent = []
+        access = FakeLinkedChats({"u1": ["555", "-100777"]})
+        env = {"TELEGRAM_BOT_TOKEN": self.TOKEN, "TELEGRAM_AUTH_SECRET": self.SECRET}
+        rt = self._runtime(env, access, self._client(sent, fail_for=("555",)))
+        res = rt.send_test_message(user_id="u1")
+        self.assertEqual(sent, ["-100777"])
+        self.assertEqual((res["sent"], res["failed"]), (1, 1))
+        self.assertIn("1/2", res["message"])
+
+    def test_all_failed_is_502_and_redacted(self):
+        access = FakeLinkedChats({"u1": ["555", "666"]})
+        env = {"TELEGRAM_BOT_TOKEN": self.TOKEN, "TELEGRAM_AUTH_SECRET": self.SECRET}
+
+        class LeakyClient:
+            def send_message(_self, chat_id, text, reply_markup=None):
+                raise RuntimeError(f"POST https://api.telegram.org/bot{self.TOKEN}/sendMessage failed")
+
+        rt = self._runtime(env, access, LeakyClient())
+        with self.assertRaises(TelegramTestError) as ctx:
+            rt.send_test_message(user_id="u1")
+        self.assertEqual(ctx.exception.status_code, 502)
+        self.assertIn("2 chat", ctx.exception.message)
+        self.assertNotIn(self.TOKEN, ctx.exception.message)
+
+    def test_no_linked_chats_is_409_and_does_not_start_cooldown(self):
+        sent = []
+        access = FakeLinkedChats({"u1": []})
+        env = {"TELEGRAM_BOT_TOKEN": self.TOKEN, "TELEGRAM_AUTH_SECRET": self.SECRET}
+        rt = self._runtime(env, access, self._client(sent))
+        with self.assertRaises(TelegramTestError) as ctx:
+            rt.send_test_message(user_id="u1")
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(ctx.exception.code, "telegram_no_linked_chats")
+
+        # Sau khi liên kết xong, bấm lại ngay vẫn gửi được (lần trước không tính vào giới hạn tần suất).
+        access.chats_by_user["u1"] = ["555"]
+        self.assertTrue(rt.send_test_message(user_id="u1")["success"])
+        self.assertEqual(sent, ["555"])
+
+    def test_missing_identity_auth_down_and_nothing_configured(self):
+        sent = []
+        env = {"TELEGRAM_BOT_TOKEN": self.TOKEN, "TELEGRAM_AUTH_SECRET": self.SECRET}
+        rt = self._runtime(env, FakeLinkedChats({"u1": ["555"]}), self._client(sent))
+        with self.assertRaises(TelegramTestError) as ctx:
+            rt.send_test_message(user_id=None)
+        self.assertEqual(ctx.exception.status_code, 503)
+        self.assertEqual(ctx.exception.code, "telegram_test_identity_unavailable")
+
+        rt = self._runtime(env, FakeLinkedChats(fail=True), self._client(sent))
+        with self.assertRaises(TelegramTestError) as ctx:
+            rt.send_test_message(user_id="u1")
+        self.assertEqual(ctx.exception.status_code, 503)
+        self.assertEqual(ctx.exception.code, "telegram_auth_unavailable")
+
+        rt = self._runtime({"TELEGRAM_BOT_TOKEN": self.TOKEN}, FakeLinkedChats(), self._client(sent))
+        status = rt.status()
+        self.assertFalse(status["ready_to_send_test"])
+        self.assertIsNone(status["test_target"])
+        with self.assertRaises(TelegramTestError) as ctx:
+            rt.send_test_message(user_id="u1")
+        self.assertEqual(ctx.exception.status_code, 503)
+        self.assertEqual(sent, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -69,6 +69,29 @@ router.get('/users/:id', verifyInternalSecret, async (req, res) => {
 });
 
 /**
+ * @route GET /internal/telegram/users/:id/chats
+ * @desc Danh sách chatId mà tài khoản này đã liên kết (cho nút "Gửi thử" của quản trị viên).
+ * 404 khi không có tài khoản, 403 khi tài khoản đã bị khóa.
+ */
+router.get('/users/:id/chats', verifyInternalSecret, async (req, res) => {
+  const userId = req.params.id;
+  if (!OBJECT_ID_RE.test(userId)) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  try {
+    const chatIds = await telegramService.listUserChatIds(userId);
+    return res.status(200).json({ chatIds });
+  } catch (error) {
+    if (error && (error.status === 403 || error.status === 404)) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    logger.error('Internal Telegram user chats lookup failed', { message: error.message });
+    return res.status(500).json({ error: 'Failed to list user Telegram chats' });
+  }
+});
+
+/**
  * @route POST /internal/telegram/link/consume
  * @desc Xác thực và tiêu thụ mã một lần để gắn (telegramUserId, chatId) với tài khoản ứng dụng.
  */

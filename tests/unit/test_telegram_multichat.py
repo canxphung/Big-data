@@ -263,6 +263,10 @@ class TelegramMultiChatHttpClientTest(unittest.TestCase):
                 return FakeHttpResponse(200, {"chatId": "-100888", "errorCode": "bot_kicked", "updated": 1})
             if req.full_url.endswith("/internal/telegram/stats"):
                 return FakeHttpResponse(200, {"linkedChats": 3, "linkedUsers": 2, "activeAlertTargets": 3})
+            if req.full_url.endswith("/internal/telegram/users/u1/chats"):
+                return FakeHttpResponse(200, {"chatIds": ["42", "-1001", "42", "bad id"]})
+            if req.full_url.endswith("/internal/telegram/users/locked/chats"):
+                return FakeHttpResponse(403, {"error": "Account is inactive"})
             raise AssertionError(req.full_url)
 
         opener = FakeOpener(respond)
@@ -275,6 +279,9 @@ class TelegramMultiChatHttpClientTest(unittest.TestCase):
         self.assertEqual(client.migrate_chat("-123", "-100999")["migrated"], 1)
         self.assertEqual(client.report_chat_delivery_error("-100888", "bot_kicked", "removed")["updated"], 1)
         self.assertEqual(client.get_link_stats(), {"linked_chats": 3, "linked_users": 2, "active_alert_targets": 3})
+        self.assertEqual(client.list_user_chats("u1"), ["42", "-1001"])
+        self.assertEqual(client.list_user_chats("locked"), [])
+        self.assertEqual(client.list_user_chats("../stats"), [])
 
 
 class TelegramMultiChatBotTest(unittest.TestCase):
@@ -1063,7 +1070,10 @@ class TelegramMultiChatRuntimeTest(unittest.TestCase):
         status = rt.status()
         self.assertTrue(status["configured"])
         self.assertTrue(status["self_link_configured"])
-        self.assertFalse(status["ready_to_send_test"])
+        # Không có nhóm vận hành: gửi thử đi tới các chat mà chính người bấm đã liên kết.
+        self.assertTrue(status["ready_to_send_test"])
+        self.assertEqual(status["test_target"], "linked_chats")
+        self.assertFalse(status["chat_id_configured"])
         self.assertEqual(status["linked_chats_count"], 4)
         self.assertEqual(status["linked_users_count"], 2)
         self.assertEqual(status["bot_username"], "SWBot")
