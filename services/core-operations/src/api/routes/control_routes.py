@@ -325,10 +325,8 @@ async def update_auto_irrigation_config(config: AutoIrrigationConfig):
     result = decision_maker.update_configuration(update_data)
     
     if not result["success"]:
-        raise ValidationError(
-            message=result["message"],
-            field="config"
-        )
+        # detail là chuỗi để web hiện nguyên câu báo lỗi (utils/api.js chỉ đọc detail dạng chuỗi).
+        raise HTTPException(status_code=503 if result.get("error") == "storage" else 400, detail=result["message"])
         
     return result
 
@@ -353,11 +351,10 @@ async def control_auto_irrigation(
             field="action"
         )
         
-    if action.lower() == "enable":
-        result = decision_maker.enable_auto_irrigation(True)
-        return result
-    elif action.lower() == "disable":
-        result = decision_maker.enable_auto_irrigation(False)
+    if action.lower() in ("enable", "disable"):
+        result = decision_maker.enable_auto_irrigation(action.lower() == "enable")
+        if not result["success"]:
+            raise HTTPException(status_code=503, detail=result["message"])
         return result
     elif action.lower() == "trigger":
         result = manager.trigger_manual_decision()
