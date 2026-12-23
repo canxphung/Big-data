@@ -108,6 +108,13 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # nginx chỉ đọc cấu hình khi container web khởi động trên VM: kiểm ở đây để cấu hình hỏng chặn được deploy.
+      # Cùng image với Dockerfile; --add-host vì nginx -t phân giải tên upstream (api_gateway) ngay lúc đọc.
+      - name: nginx -t
+        run: |
+          image=$(sed -n 's/^FROM \(nginx:[^ ]*\).*/\1/p' Dockerfile)
+          docker run --rm --add-host api_gateway:127.0.0.1 \
+            -v "$PWD/nginx.conf:/etc/nginx/conf.d/default.conf:ro" "$image" nginx -t
 
   gateway:
     needs: changes

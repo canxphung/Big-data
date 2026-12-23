@@ -8,6 +8,7 @@ import SignUp from "../pages/SignUp/SignUp";
 import Unauthorized from "../pages/Authentication/Unauthorized";
 import NotFound from "../pages/Authentication/NotFound";
 import { AdminOnlyRoute, AuthLayout, ProtectedRoute } from "./RouteGuards";
+import RouteError from "./RouteError";
 import { AI_ENABLED } from "../utils/constants";
 
 const About = lazy(() => import("../pages/FAQ/About"));
@@ -30,6 +31,7 @@ const Styleguide = import.meta.env.DEV ? lazy(() => import("../pages/Styleguide/
 export const router = createBrowserRouter([
   {
     element: <AuthLayout />,
+    errorElement: <RouteError />,
     children: [
       // Public routes
       {
