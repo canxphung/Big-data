@@ -5,6 +5,17 @@ import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, Body, Path, Depends
 from pydantic import BaseModel, Field
+from redis import RedisError
+
+from src.adapters.bigdata.irrigation_history import (
+    MAX_HISTORY_DAYS,
+    MAX_HISTORY_LIMIT,
+    IrrigationHistoryReader,
+)
+from src.adapters.bigdata.pump_audit import PumpAuditStore
+from src.adapters.bigdata.pump_commands import MAX_DURATION_S
+from src.core.ports import DependencyUnavailable
+from src.infrastructure import get_service_factory
 
 from src.core.control import (
     IrrigationManager,
@@ -31,17 +42,21 @@ router = APIRouter()
 # Models for request bodies
 class ScheduleCreate(BaseModel):
     name: str = Field(..., description="Tên lịch tưới")
+    greenhouse_id: str = Field(..., pattern=r"^gh[0-9]{2}$", description="Nhà kính được tưới (ghNN)")
+    zone_id: str = Field(..., pattern=r"^z[0-9]+$", description="Zone được tưới (zN)")
     days: List[str] = Field(..., description="Các ngày trong tuần (monday, tuesday, ...)")
-    start_time: str = Field(..., description="Thời gian bắt đầu (HH:MM)")
-    duration: int = Field(..., description="Thời lượng tưới (giây)")
+    start_time: str = Field(..., description="Thời gian bắt đầu (HH:MM, giờ nhà kính)")
+    duration: int = Field(..., ge=1, le=MAX_DURATION_S, description="Thời lượng tưới (giây)")
     active: bool = Field(True, description="Trạng thái hoạt động")
     description: Optional[str] = Field(None, description="Mô tả")
 
 class ScheduleUpdate(BaseModel):
     name: Optional[str] = Field(None, description="Tên lịch tưới")
+    greenhouse_id: Optional[str] = Field(None, pattern=r"^gh[0-9]{2}$", description="Nhà kính (gửi cùng zone_id)")
+    zone_id: Optional[str] = Field(None, pattern=r"^z[0-9]+$", description="Zone (gửi cùng greenhouse_id)")
     days: Optional[List[str]] = Field(None, description="Các ngày trong tuần (monday, tuesday, ...)")
-    start_time: Optional[str] = Field(None, description="Thời gian bắt đầu (HH:MM)")
-    duration: Optional[int] = Field(None, description="Thời lượng tưới (giây)")
+    start_time: Optional[str] = Field(None, description="Thời gian bắt đầu (HH:MM, giờ nhà kính)")
+    duration: Optional[int] = Field(None, ge=1, le=MAX_DURATION_S, description="Thời lượng tưới (giây)")
     active: Optional[bool] = Field(None, description="Trạng thái hoạt động")
     description: Optional[str] = Field(None, description="Mô tả")
 
@@ -84,18 +99,35 @@ async def get_system_status(
     """
     return manager.get_system_status()
 
+def _history_reader() -> IrrigationHistoryReader:
+    factory = get_service_factory()
+    audit = PumpAuditStore(factory.create_redis_client().redis, register_scripts=False)
+    return IrrigationHistoryReader(audit, factory.create_time_series_repository)
+
+
 @router.get("/history", summary="Lấy lịch sử tưới")
-@handle_exceptions
-async def get_irrigation_history(
-    manager: IrrigationManager = Depends(get_irrigation_manager)
+def get_irrigation_history(
+    days: int = Query(7, ge=1, le=MAX_HISTORY_DAYS, description="Số ngày gần nhất"),
+    gh: Optional[str] = Query(None, pattern=r"^gh[0-9]{2}$", description="Lọc nhà kính"),
+    zone: Optional[str] = Query(None, pattern=r"^z[0-9]+$", description="Lọc zone (cần gh)"),
+    limit: int = Query(50, ge=1, le=MAX_HISTORY_LIMIT, description="Số lần tưới tối đa"),
 ):
     """
-    Lấy lịch sử tưới bao gồm:
-    - Các sự kiện tưới đã xảy ra
-    - Các quyết định tưới tự động
-    - Thống kê sử dụng nước
+    Các lần bơm thật do thiết bị xác nhận (mới nhất trước), mỗi lần kèm zone, nguồn (web, lịch, tự động,
+    tự tưới cục bộ…), thời lượng và số lít đo bằng cảm biến lưu lượng; thêm các quyết định tưới tự động.
     """
-    return manager.get_irrigation_history()
+    if zone and not gh:
+        raise HTTPException(status_code=400, detail="Cần chọn gh khi lọc zone")
+    try:
+        history = _history_reader().read(days=days, gh=gh, zone=zone, limit=limit)
+    except (DependencyUnavailable, RedisError) as exc:
+        raise HTTPException(status_code=503, detail=f"Nhật ký bơm không sẵn sàng: {exc}") from exc
+    try:
+        history["auto_decisions"] = IrrigationDecisionMaker().get_decision_history(limit=20)
+    except Exception as exc:  # noqa: BLE001 - quyết định tự động chỉ là phần phụ
+        logger.warning(f"Không đọc được lịch sử quyết định tưới tự động: {exc}")
+        history["auto_decisions"] = []
+    return history
 
 @router.post("/system/{action}", summary="Điều khiển hệ thống tưới")
 @handle_exceptions
@@ -180,7 +212,7 @@ async def get_pump_status(
 @handle_exceptions
 async def get_schedules():
     """
-    Lấy danh sách tất cả các lịch tưới đã được cấu hình.
+    Lấy danh sách tất cả các lịch tưới đã được cấu hình, mỗi lịch kèm zone được tưới.
     """
     scheduler = IrrigationScheduler()
     schedules = scheduler.get_schedules()
@@ -192,6 +224,7 @@ async def create_schedule(schedule: ScheduleCreate):
     """
     Tạo lịch tưới mới với các thông tin:
     - Tên lịch tưới
+    - Nhà kính và zone được tưới
     - Các ngày trong tuần
     - Thời gian bắt đầu (định dạng HH:MM)
     - Thời lượng tưới (giây)

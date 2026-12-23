@@ -3,6 +3,7 @@ Quản lý tổng hợp hệ thống tưới.
 """
 import logging
 import json
+import os
 import threading
 import time
 from typing import Dict, Any, List, Optional
@@ -187,12 +188,24 @@ class IrrigationManager:
             "auto_irrigation": {
                 "enabled": self.decision_maker.is_auto_irrigation_enabled(),
                 "active": self.is_running,
+                # Tưới tự động và /control/pump chỉ điều khiển zone chính
+                "zone": self.primary_zone(),
                 "config": self.decision_maker.get_configuration(),
                 "last_decision": self.decision_maker.get_last_decision()
             }
         }
         
         return status
+
+    def primary_zone(self) -> Dict[str, str]:
+        """Zone mà bộ điều khiển bơm cũ (tưới tự động, /control/pump) điều khiển."""
+        actuator = getattr(self.pump_controller, "actuator", None)
+        greenhouse_id = getattr(actuator, "greenhouse_id", None)
+        zone_id = getattr(actuator, "zone_id", None)
+        return {
+            "greenhouse_id": greenhouse_id if isinstance(greenhouse_id, str) else os.getenv("PRIMARY_GREENHOUSE_ID", "gh01"),
+            "zone_id": zone_id if isinstance(zone_id, str) else os.getenv("PRIMARY_ZONE_ID", "z1"),
+        }
     
     def manually_control_pump(self, action: str, duration: int = 300) -> Dict[str, Any]:
         """

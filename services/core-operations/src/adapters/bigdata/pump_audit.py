@@ -915,6 +915,58 @@ class PumpAuditStore:
         items = [_format_entry(row, runs_by_id.get(row.get("run_id") or "")) for _, _, row in page_rows]
         return items, next_cursor
 
+    def recent_runs(
+        self,
+        *,
+        since: datetime,
+        until: datetime,
+        gh: Optional[str] = None,
+        zone: Optional[str] = None,
+        limit: int = 50,
+        max_scan: int = 5000,
+        batch_size: int = 200,
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """Lần bơm bắt đầu trong [since, until], mới nhất trước, lọc theo nhà kính/zone.
+
+        Chỉ có chỉ mục toàn hệ thống `audit:run:idx` (điểm = mốc bắt đầu), nên quét từng lô từ mới tới cũ và
+        dừng khi đủ `limit`. Trả `(runs, truncated)`; `truncated` nghĩa là đã quét `max_scan` lần chạy mà chưa đủ
+        `limit`, có thể còn lần chạy cũ hơn chưa đọc.
+        """
+        if limit <= 0:
+            return [], False
+        max_ms, min_ms = _epoch_ms(until), _epoch_ms(since)
+        found: List[Dict[str, Any]] = []
+        scanned = 0
+        while len(found) < limit:
+            num = min(batch_size, max_scan - scanned)
+            if num <= 0:
+                more = self.redis.zrevrangebyscore(AUDIT_RUN_IDX, max_ms, min_ms, start=scanned, num=1)
+                return found, bool(more)
+            members = self.redis.zrevrangebyscore(AUDIT_RUN_IDX, max_ms, min_ms, start=scanned, num=num) or []
+            if not members:
+                break
+            scanned += len(members)
+            run_ids = [_text(member) for member in members]
+            pipe = self.redis.pipeline(transaction=False)
+            for run_id in run_ids:
+                pipe.hgetall(_run_key(run_id))
+            for run_id, raw in zip(run_ids, pipe.execute() or []):
+                decoded = _decode_hash(raw)
+                if not decoded:
+                    continue  # chỉ mục còn, hash đã bị dọn
+                if gh and decoded.get("greenhouse_id") != gh:
+                    continue
+                if zone and decoded.get("zone_id") != zone:
+                    continue
+                run = _format_run(decoded)
+                run["run_id"] = run["run_id"] or run_id
+                found.append(run)
+                if len(found) >= limit:
+                    break
+            if len(members) < num:
+                break
+        return found, False
+
     def export_csv(
         self,
         *,

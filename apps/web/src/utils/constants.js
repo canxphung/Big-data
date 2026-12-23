@@ -50,8 +50,6 @@ export const API_ENDPOINTS = {
       STATUS: `/core-operations/control/status`,
       HISTORY: `/core-operations/control/history`,
       SYSTEM_ACTION: (action) => `/core-operations/control/system/${action}`,
-      PUMP_ACTION: (action) => `/core-operations/control/pump/${action}`,
-      PUMP_STATUS: `/core-operations/control/pump/status`,
       SCHEDULES_BASE: `/core-operations/control/schedules`,
       SCHEDULE_BY_ID: (id) => `/core-operations/control/schedules/${id}`,
       AUTO_IRRIGATION_CONFIG: `/core-operations/control/auto`,
