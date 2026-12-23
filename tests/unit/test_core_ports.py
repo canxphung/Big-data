@@ -93,6 +93,8 @@ class FakeRedis:
     def __init__(self):
         self.values = {}
         self.redis = MagicMock()
+        self.redis.get.return_value = None
+        self.redis.scan_iter.return_value = []
         self.redis.lrange.return_value = []
         self.redis.set.side_effect = self._raw_set
         self.redis.eval.side_effect = self._release_raw

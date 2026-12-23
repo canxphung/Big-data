@@ -42,9 +42,9 @@ export function dryZones(houses, latest, sensors) {
   const rows = [];
   let skipped = 0;
   for (const { greenhouse_id: gh, zones } of houses) {
-    for (const { zone_id: zone, is_stale } of zones) {
+    for (const { zone_id: zone, is_stale, paused } of zones) {
       const soil = latest[gh + '/' + zone]?.readings?.soil_moisture;
-      if (is_stale || !usable(soil) || soil.source === 'replay' || !Number.isFinite(rule?.normal_min)) {
+      if (paused || is_stale || !usable(soil) || soil.source === 'replay' || !Number.isFinite(rule?.normal_min)) {
         skipped++;
       } else if (soil.value < rule.normal_min) {
         rows.push({ gh, zone, value: soil.value, urgent: Number.isFinite(rule.critical_below) && soil.value < rule.critical_below });

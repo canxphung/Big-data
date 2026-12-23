@@ -7,8 +7,9 @@ import { useSchedule } from "../../contexts/scheduleContextStore";
 import { CalendarDays, PlusCircle, RefreshCw, Pencil, Trash2 } from 'lucide-react';
 import NotificationToast from "../../components/NotificationToast";
 import { usePolling } from "../../hooks/usePolling";
-import { getCatalog } from "../../utils/bigdataService";
-import { MAX_SCHEDULE_MINUTES, splitZone, zoneLabel, zoneOptions, zoneValue } from "../../utils/irrigationHistory";
+import { getCatalog, getZones } from "../../utils/bigdataService";
+import { buildZoneOptions } from "../../utils/greenhouseService";
+import { MAX_SCHEDULE_MINUTES, splitZone, zoneLabel, zoneValue } from "../../utils/irrigationHistory";
 import IrrigationHistoryPanel from "./IrrigationHistoryPanel";
 
 const daysOfWeekMap = [
@@ -23,7 +24,11 @@ const ScheduleContent = () => {
     events, loading, error, addSchedule, deleteSchedule, updateSchedule, fetchSchedules
   } = useSchedule();
   const { data: catalog } = usePolling(getCatalog, 0);
-  const zones = useMemo(() => zoneOptions(catalog?.topology), [catalog]);
+  const { data: zonesResponse } = usePolling(getZones, 15000);
+  const zones = useMemo(
+    () => buildZoneOptions(zonesResponse?.greenhouses, catalog?.topology),
+    [zonesResponse, catalog]
+  );
   const timeZone = catalog?.topology?.timezone || "Asia/Ho_Chi_Minh";
   
   const [isEditing, setIsEditing] = useState(false);

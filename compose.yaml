@@ -110,6 +110,10 @@ services:
       API_PORT: "8000"
       SIM_FAULT_UI: ${SIM_FAULT_UI:-false}
       SIM_FAULT_COMMANDS: ${SIM_FAULT_COMMANDS:-true}
+      # Đồng bộ nhà kính/zone mới và tạm ngừng từ admin sang simulator qua MQTT retained sim/topology/config.
+      SIM_TOPOLOGY_SYNC: ${SIM_TOPOLOGY_SYNC:-true}
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
       # Zone có thiết bị không tự tưới (mode "core" ở GET …/pump). Cùng nguồn với simulator để nhãn trên web khớp
       # hành vi thiết bị.
       PUMP_CORE_ZONES: ${SIM_PRIMARY_ZONES:-gh01/z1}
@@ -399,6 +403,7 @@ services:
       # Kafka iot.sim.ground_truth. off: dữ liệu sạch. Lệnh MQTT sim/fault/inject chèn lỗi theo kịch bản demo.
       SIM_FAULTS: ${SIM_FAULTS:-on}
       SIM_FAULT_COMMANDS: ${SIM_FAULT_COMMANDS:-true}
+      SIM_TOPOLOGY_SYNC: ${SIM_TOPOLOGY_SYNC:-true}
       SIM_RUN_ID: ${SIM_RUN_ID:-}
     volumes:
       - simulator_data:/data

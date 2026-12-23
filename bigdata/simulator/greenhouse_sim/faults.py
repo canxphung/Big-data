@@ -37,6 +37,7 @@ FAULTS = POINT_FAULTS + EPISODE_FAULTS
 CONTROL_NODE = "sim/control"
 CONTROL_STATUS_TOPIC = "sim/status"
 COMMAND_TOPIC = "sim/fault/inject"
+TOPOLOGY_TOPIC = "sim/topology/config"
 GROUND_TRUTH_TOPIC = "sim/ground_truth"
 
 # Biến thiên tự nhiên ngắn hạn của từng loại cảm biến (đơn vị của cảm biến); spike = ±SPIKE_SIGMAS lần.
@@ -230,7 +231,7 @@ class FaultInjector:
         rates = (("stuck", self.config.stuck_per_day), ("dropout", self.config.dropout_per_day),
                  ("pump_fault", self.config.pump_fault_per_day), ("leak", self.config.leak_per_day))
         for node_key, node in sim.nodes.items():
-            if node_key == CONTROL_NODE:
+            if node_key == CONTROL_NODE or node_key in sim.paused_zones:
                 continue
             zone_node = node_key in sim.pumps
             for fault, per_day in rates:

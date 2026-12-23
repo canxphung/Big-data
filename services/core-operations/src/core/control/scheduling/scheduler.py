@@ -35,18 +35,22 @@ logger = logging.getLogger(__name__)
 SCHEDULE_TZ = ZoneInfo(SENSOR_CATALOG["topology"]["timezone"])
 
 
-def validate_zone(greenhouse_id: Any, zone_id: Any) -> Optional[str]:
-    """Lỗi (tiếng Việt) nếu zone không thuộc topology của catalog, None nếu hợp lệ."""
+def validate_zone(greenhouse_id: Any, zone_id: Any, registry: Any = None, redis: Any = None) -> Optional[str]:
+    """Lỗi (tiếng Việt) nếu zone không thuộc topology catalog, registry admin hoặc active_zones."""
     if not (isinstance(greenhouse_id, str) and GREENHOUSE_ID_RE.match(greenhouse_id)):
         return "greenhouse_id phải có dạng ghNN"
     if not (isinstance(zone_id, str) and ZONE_ID_RE.match(zone_id)):
         return "zone_id phải có dạng zN"
     topology = SENSOR_CATALOG["topology"]
-    if not 1 <= int(greenhouse_id[2:]) <= int(topology["greenhouses"]):
-        return f"Không có nhà kính {greenhouse_id} (hệ thống có gh01–gh{int(topology['greenhouses']):02d})"
-    if not 1 <= int(zone_id[1:]) <= int(topology["zones_per_greenhouse"]):
-        return f"Không có zone {zone_id} (mỗi nhà kính có z1–z{int(topology['zones_per_greenhouse'])})"
-    return None
+    if 1 <= int(greenhouse_id[2:]) <= int(topology["greenhouses"]) and \
+       1 <= int(zone_id[1:]) <= int(topology["zones_per_greenhouse"]):
+        return None
+    if registry is not None and registry.is_known_zone(greenhouse_id, zone_id, redis=redis):
+        return None
+    return (
+        f"Không có khu vực {greenhouse_id}/{zone_id} "
+        "(chưa có trong catalog mặc định hoặc danh sách nhà kính đã thêm)"
+    )
 
 
 def validate_duration(value: Any) -> Optional[str]:
@@ -75,7 +79,8 @@ class IrrigationScheduler:
         return cls._instance
     
     def __init__(self, document_store=None, redis_client=None, pump_controller=None, config=None,
-                 command_service_provider: Optional[Callable[[], Any]] = None):
+                 command_service_provider: Optional[Callable[[], Any]] = None,
+                 greenhouse_registry_provider: Optional[Callable[[], Any]] = None):
         """Khởi tạo IrrigationScheduler.
 
         Các dependency được inject; thiếu thì lấy từ ServiceFactory.
@@ -104,6 +109,7 @@ class IrrigationScheduler:
         # Bộ điều khiển bơm cũ (zone chính): chỉ còn dùng để tự tắt các lần bật qua /control/pump
         self.pump_controller = pump_controller or WaterPumpController()
         self._command_service_provider = command_service_provider
+        self._greenhouse_registry_provider = greenhouse_registry_provider
         self.default_greenhouse_id = os.getenv("PRIMARY_GREENHOUSE_ID", "gh01")
         self.default_zone_id = os.getenv("PRIMARY_ZONE_ID", "z1")
 
@@ -210,12 +216,23 @@ class IrrigationScheduler:
             "zone_id": schedule.get("zone_id") or self.default_zone_id,
         }
 
-    @staticmethod
-    def _validate_target(data: Dict[str, Any], require_zone: bool) -> Optional[str]:
+    def _greenhouse_registry(self):
+        if self._greenhouse_registry_provider is not None:
+            return self._greenhouse_registry_provider()
+        from src.adapters.bigdata.greenhouse_registry import GreenhouseRegistry
+        return GreenhouseRegistry(redis_client=self.redis_client)
+
+    def _validate_target(self, data: Dict[str, Any], require_zone: bool) -> Optional[str]:
         """Kiểm tra zone (khi có, hoặc bắt buộc) và thời lượng (khi có)."""
         has_zone = "greenhouse_id" in data or "zone_id" in data
         if require_zone or has_zone:
-            error = validate_zone(data.get("greenhouse_id"), data.get("zone_id"))
+            raw_redis = getattr(self.redis_client, "redis", None)
+            error = validate_zone(
+                data.get("greenhouse_id"),
+                data.get("zone_id"),
+                registry=self._greenhouse_registry(),
+                redis=raw_redis,
+            )
             if error:
                 return error
         if "duration" in data:
@@ -524,6 +541,11 @@ class IrrigationScheduler:
             if zone_key in started_zones:
                 action.update(skipped="zone_already_scheduled",
                               message=f"Zone {zone_key} đã có lịch khác bật trong phút này")
+                continue
+
+            if self._greenhouse_registry().is_paused_zone(target['greenhouse_id'], target['zone_id']):
+                action.update(skipped="zone_paused",
+                              message=f"Khu vực {zone_key} đang tạm ngừng hoạt động")
                 continue
 
             claim_key = f"{self.redis_key_prefix}run:{schedule_id}:{minute}"

@@ -23,10 +23,10 @@ from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.actuator_feedback import pump_state_key
 from src.adapters.bigdata.cassandra_daily_stats import MAX_DAYS
 from src.adapters.bigdata.cassandra_readings import MAX_PAGE_LIMIT
+from src.adapters.bigdata.greenhouse_registry import GreenhouseRegistry
 from src.adapters.bigdata.pipeline_metrics_reader import read_pipeline_metrics
 from src.adapters.bigdata.pump_commands import (DEFAULT_CORE_ZONES, GREENHOUSE_ID_RE, MAX_DURATION_S, ZONE_ID_RE,
                                                 PumpCommandConflict, PumpCommandError, control_mode, parse_zones)
-from src.adapters.bigdata.redis_latest_repository import latest_key
 from src.api.audit_auth import extract_verified_identity
 from src.core.ports import DependencyUnavailable
 from src.infrastructure import get_service_factory
@@ -41,6 +41,7 @@ SENSORS = {s["sensor_type"]: s for s in SENSOR_CATALOG["sensors"]}
 ZONE_SENSORS = [name for name, s in SENSORS.items() if s["scope"] == "zone"]
 # Zone coi là stale khi không cảm biến nào gửi trong ngưỡng nhỏ nhất của catalog (cảm biến nhanh nhất).
 ZONE_STALE_AFTER_S = min(SENSORS[name]["stale_after_s"] for name in ZONE_SENSORS)
+WATER_LEVEL_STALE_AFTER_S = SENSORS["water_level"]["stale_after_s"]
 LOCAL_TZ = SENSOR_CATALOG["topology"]["timezone"]
 
 
@@ -57,10 +58,6 @@ def _check_ids(gh: str, zone: Optional[str]) -> None:
         raise HTTPException(status_code=400, detail="zone phải có dạng zN")
 
 
-def _zone_order(zone_id: str):
-    return (0, int(zone_id[1:])) if zone_id[1:].isdigit() else (1, zone_id)
-
-
 @router.get("/catalog")
 def catalog():
     return SENSOR_CATALOG
@@ -68,30 +65,22 @@ def catalog():
 
 @router.get("/zones")
 def zones():
-    """Nhà kính và zone đã gửi dữ liệu (Redis `gh:{gh}:active_zones`), kèm lần cuối thấy và cờ stale."""
+    """Nhà kính và zone đã gửi dữ liệu (Redis `gh:{gh}:active_zones`) ghép với metadata admin."""
     try:
-        redis = get_service_factory().create_redis_client().redis
+        factory = get_service_factory()
+        redis = factory.create_redis_client().redis
+        registry = GreenhouseRegistry(redis_client=factory.create_redis_client())
         now = datetime.now(timezone.utc)
-        greenhouses = []
-        for key in sorted(redis.scan_iter(match="gh:*:active_zones")):
-            gh = key.split(":")[1]
-            zone_ids = sorted(redis.smembers(key), key=_zone_order)
-            pipe = redis.pipeline(transaction=False)
-            for zone_id in zone_ids:
-                for sensor in ZONE_SENSORS:
-                    pipe.hget(latest_key(gh, zone_id, sensor), "event_time")
-            stamps = pipe.execute()
-            zone_list = []
-            for i, zone_id in enumerate(zone_ids):
-                seen = [s for s in stamps[i * len(ZONE_SENSORS):(i + 1) * len(ZONE_SENSORS)] if s]
-                last_seen = max(seen) if seen else None  # định dạng cố định: so sánh chuỗi = so sánh thời gian
-                age = (now - datetime.fromisoformat(last_seen.replace("Z", "+00:00"))).total_seconds() if last_seen else None
-                zone_list.append({"zone_id": zone_id, "last_seen": last_seen,
-                                  "is_stale": age is None or age > ZONE_STALE_AFTER_S})
-            greenhouses.append({"greenhouse_id": gh, "zones": zone_list})
+        body = registry.build_merged_overview(
+            redis,
+            now=now,
+            zone_stale_after_s=ZONE_STALE_AFTER_S,
+            zone_sensors=ZONE_SENSORS,
+            water_level_stale_after_s=WATER_LEVEL_STALE_AFTER_S,
+        )
     except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-    return {"greenhouses": greenhouses, "stale_after_s": ZONE_STALE_AFTER_S, "server_time": _iso(now)}
+    return body
 
 
 @router.get("/zones/{gh}/{zone}/latest")

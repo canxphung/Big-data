@@ -16,6 +16,7 @@ const Reports = lazy(() => import("../pages/Reports/Reports"));
 const Schedule = lazy(() => import("../pages/Schedule/Schedule"));
 const User = lazy(() => import("../pages/Authentication/User"));
 const Admin = lazy(() => import("../pages/Authentication/Admin"));
+const Greenhouses = lazy(() => import("../pages/Greenhouses/Greenhouses"));
 const ConfigDevice = lazy(() => import("../pages/Configdevice/ConfigDevice"));
 const AuditLog = lazy(() => import("../pages/AuditLog/AuditLog"));
 const IrrigationAnalytics = lazy(() => import("../pages/IrrigationAnalytics/IrrigationAnalytics"));
@@ -126,6 +127,10 @@ export const router = createBrowserRouter([
                   {
                     path: "/admin",
                     element: <Admin />,
+                  },
+                  {
+                    path: "/greenhouses",
+                    element: <Greenhouses />,
                   },
                 ],
               },

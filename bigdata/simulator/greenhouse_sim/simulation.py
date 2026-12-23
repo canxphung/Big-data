@@ -7,11 +7,12 @@ import json
 import logging
 import math
 import random
+import re
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from .catalog import Catalog, SensorDef
 from .faults import COMMAND_TOPIC, CONTROL_NODE, CONTROL_STATUS_TOPIC, FaultConfig, FaultInjector
@@ -43,6 +44,11 @@ DEFAULT_MANUAL_OFF_HOLD_S = 900.0
 MAX_DURATION_S = 3600
 SEEN_COMMANDS_LIMIT = 1000
 DEFAULT_MAX_CATCH_UP_S = 60.0
+MAX_TOPOLOGY_GREENHOUSES = 50
+MAX_TOPOLOGY_ZONES_PER_GH = 50
+
+GREENHOUSE_ID_RE = re.compile(r"^gh[0-9]{2}$")
+ZONE_ID_RE = re.compile(r"^z[0-9]+$")
 
 COMMAND_REQUIRED = ("command_id", "greenhouse_id", "zone_id", "action",
                     "issued_at", "expires_at", "actor", "correlation_id")
@@ -129,7 +135,8 @@ class Simulation:
                  max_catch_up_s: Optional[float] = DEFAULT_MAX_CATCH_UP_S,
                  faults: Optional[FaultConfig] = None, dataset_id: Optional[str] = None,
                  publish_scale: float = 1.0, local_zone_commands: bool = True,
-                 manual_off_hold_s: float = DEFAULT_MANUAL_OFF_HOLD_S):
+                 manual_off_hold_s: float = DEFAULT_MANUAL_OFF_HOLD_S,
+                 topology_sync_enabled: bool = False):
         if start.tzinfo is None:
             raise ValueError("start phải có timezone")
         if not math.isfinite(publish_scale) or publish_scale <= 0:
@@ -147,6 +154,9 @@ class Simulation:
                                             tz_offset_hours, auto_refill)
         self.max_step_s = float(min(s.period_s for s in catalog.sensors.values())) / self.publish_scale
         self.primary_zones = set(primary_zones)
+        self.local_zone_commands = bool(local_zone_commands)
+        self.topology_sync_enabled = bool(topology_sync_enabled)
+        self.paused_zones: Set[str] = set()
         if not math.isfinite(manual_off_hold_s) or manual_off_hold_s < 0:
             raise ValueError("manual_off_hold_s phải là số hữu hạn ≥ 0")
         self.manual_off_hold = timedelta(seconds=manual_off_hold_s)
@@ -155,45 +165,59 @@ class Simulation:
         # True khi trạng thái lệnh (đã xử lý, timer) đổi so với lần lưu gần nhất; xem take_command_state_dirty.
         self.command_state_dirty = False
 
-        gh_key = catalog.greenhouse_scope_key
         self.nodes: Dict[str, Node] = {}
         self.devices: List[Device] = []
         self.pumps: Dict[str, Pump] = {}
-        for gh_id, gh in self.model.greenhouses.items():
-            node_key = f"{gh_id}/{gh_key}"
-            self.nodes[node_key] = Node(node_key, f"greenhouse/{gh_id}/{gh_key}/status", None)
-            for sensor in catalog.greenhouse_sensors():
-                self._add_device(f"{gh_id}-{sensor.sensor_type}", gh_id, None, node_key,
-                                 f"greenhouse/{gh_id}/{gh_key}/sensor/{sensor.sensor_type}", sensor)
-            for zone_id in gh.zones:
-                node_key = f"{gh_id}/{zone_id}"
-                # Zone chính chỉ chạy theo lệnh của core. Zone khác tự tưới theo độ ẩm và vẫn nhận lệnh tay: có lệnh thì
-                # làm theo, hết lệnh thì tự tưới tiếp (local_zone_commands=False: không nhận lệnh, như backfill).
-                remote = node_key in self.primary_zones
-                accepts = remote or local_zone_commands
-                base = f"greenhouse/{gh_id}/{zone_id}"
-                self.nodes[node_key] = Node(node_key, f"{base}/status", f"{base}/cmd/pump" if accepts else None)
-                self.pumps[node_key] = Pump(node_key, gh_id, zone_id, remote, f"{base}/actuator/pump/state",
-                                            f"{base}/actuator/pump/result", accepts_commands=accepts)
-                for sensor in catalog.zone_sensors():
-                    self._add_device(f"{gh_id}-{zone_id}-{sensor.sensor_type}", gh_id, zone_id, node_key,
-                                     f"{base}/sensor/{sensor.sensor_type}", sensor)
+        self._devices_by_key: Dict[Tuple[str, Optional[str], str], Device] = {}
+        for gh_id, gh in list(self.model.greenhouses.items()):
+            self._register_greenhouse_node(gh_id)
+            for zone_id in list(gh.zones):
+                self._register_zone_node(gh_id, zone_id)
 
         missing = self.primary_zones - set(self.pumps)
         if missing:
             logger.warning("SIM_PRIMARY_ZONES không có trong topology: %s", ", ".join(sorted(missing)))
 
-        # Chèn lỗi (faults.py, ADR-0008). Node điều khiển chỉ có khi bật lỗi: một kết nối MQTT gửi ground truth
-        # và (nếu cho phép) nhận lệnh chèn lỗi.
+        # Chèn lỗi (faults.py, ADR-0008). Node điều khiển có mặt khi bật lỗi hoặc bật đồng bộ topology: một kết nối
+        # MQTT gửi ground truth, nhận lệnh chèn lỗi và/hoặc nhận cấu hình retained `sim/topology/config`.
         self.fault_config = faults or FaultConfig(commands_enabled=False)
         if not self.fault_config.run_id:
             self.fault_config = replace(self.fault_config, run_id=self.boot_id)
         self.faults = FaultInjector(self.fault_config, seed)
-        if self.fault_config.active:
+        if self.fault_config.active or self.topology_sync_enabled:
             self.nodes[CONTROL_NODE] = Node(CONTROL_NODE, CONTROL_STATUS_TOPIC,
                                             COMMAND_TOPIC if self.fault_config.commands_enabled else None)
         self.stats["faults"] = self.faults.counts
-        self._devices_by_key = {(d.greenhouse_id, d.zone_id, d.sensor.sensor_type): d for d in self.devices}
+
+    def _register_greenhouse_node(self, gh_id: str) -> List[Node]:
+        gh_key = self.catalog.greenhouse_scope_key
+        node_key = f"{gh_id}/{gh_key}"
+        if node_key in self.nodes:
+            return []
+        node = Node(node_key, f"greenhouse/{gh_id}/{gh_key}/status", None)
+        self.nodes[node_key] = node
+        for sensor in self.catalog.greenhouse_sensors():
+            self._add_device(f"{gh_id}-{sensor.sensor_type}", gh_id, None, node_key,
+                             f"greenhouse/{gh_id}/{gh_key}/sensor/{sensor.sensor_type}", sensor)
+        return [node]
+
+    def _register_zone_node(self, gh_id: str, zone_id: str) -> List[Node]:
+        node_key = f"{gh_id}/{zone_id}"
+        if node_key in self.nodes:
+            return []
+        # Zone chính chỉ chạy theo lệnh của core. Zone khác tự tưới theo độ ẩm và vẫn nhận lệnh tay: có lệnh thì
+        # làm theo, hết lệnh thì tự tưới tiếp (local_zone_commands=False: không nhận lệnh, như backfill).
+        remote = node_key in self.primary_zones
+        accepts = remote or self.local_zone_commands
+        base = f"greenhouse/{gh_id}/{zone_id}"
+        node = Node(node_key, f"{base}/status", f"{base}/cmd/pump" if accepts else None)
+        self.nodes[node_key] = node
+        self.pumps[node_key] = Pump(node_key, gh_id, zone_id, remote, f"{base}/actuator/pump/state",
+                                    f"{base}/actuator/pump/result", accepts_commands=accepts)
+        for sensor in self.catalog.zone_sensors():
+            self._add_device(f"{gh_id}-{zone_id}-{sensor.sensor_type}", gh_id, zone_id, node_key,
+                             f"{base}/sensor/{sensor.sensor_type}", sensor)
+        return [node]
 
     def device_for(self, greenhouse_id: str, zone_id: Optional[str], sensor_type: str) -> "Device":
         return self._devices_by_key[(greenhouse_id, zone_id, sensor_type)]
@@ -202,13 +226,15 @@ class Simulation:
         # Lệch pha ngẫu nhiên trong một chu kỳ để 111 luồng không gửi dồn cùng một giây.
         publish_period_s = sensor.period_s / self.publish_scale
         phase = self.rng.uniform(0, publish_period_s)
-        self.devices.append(Device(
+        device = Device(
             device_id=device_id, greenhouse_id=gh_id, zone_id=zone_id, node=node, topic=topic, sensor=sensor,
             next_due=self.now + timedelta(seconds=phase), publish_period_s=publish_period_s,
             battery=self.rng.uniform(70, 100),
             battery_drain_per_hour=self.rng.uniform(0.02, 0.08),
             rssi_base=self.rng.randint(-80, -55),
-        ))
+        )
+        self.devices.append(device)
+        self._devices_by_key[(gh_id, zone_id, sensor.sensor_type)] = device
 
     # --- Vòng đời -------------------------------------------------------------------------
 
@@ -264,6 +290,101 @@ class Simulation:
         dirty, self.command_state_dirty = self.command_state_dirty, False
         return dirty
 
+    def apply_topology_config(self, raw: bytes) -> Tuple[List[Node], List[Outgoing]]:
+        """Áp snapshot retained `sim/topology/config`: thêm nhà kính/zone mới và cập nhật tập zone tạm ngừng.
+
+        Trả `(new_nodes, outgoing_messages)`. Snapshot sai định dạng hoặc vượt trần an toàn bị bỏ qua (chỉ log),
+        không làm dừng simulator.
+        """
+        if not raw:
+            return [], []
+        try:
+            doc = json.loads(raw)
+        except (ValueError, UnicodeDecodeError) as exc:
+            logger.warning("Bỏ cấu hình topology không đọc được: %s", exc)
+            return [], []
+        if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("greenhouses"), list):
+            logger.warning("Bỏ cấu hình topology sai schema: %r", str(doc)[:200])
+            return [], []
+
+        parsed: List[Tuple[str, List[Tuple[str, bool]]]] = []
+        for entry in doc["greenhouses"]:
+            if not isinstance(entry, dict):
+                logger.warning("Bỏ cấu hình topology: greenhouse entry không hợp lệ")
+                return [], []
+            gh_id = entry.get("greenhouse_id")
+            if not isinstance(gh_id, str) or not GREENHOUSE_ID_RE.match(gh_id) or int(gh_id[2:]) < 1:
+                logger.warning("Bỏ cấu hình topology: greenhouse_id không hợp lệ: %r", gh_id)
+                return [], []
+            raw_zones = entry.get("zones", [])
+            if not isinstance(raw_zones, list):
+                logger.warning("Bỏ cấu hình topology: zones không phải list cho %s", gh_id)
+                return [], []
+            zones: List[Tuple[str, bool]] = []
+            for z_entry in raw_zones:
+                if not isinstance(z_entry, dict):
+                    logger.warning("Bỏ cấu hình topology: zone entry không hợp lệ cho %s", gh_id)
+                    return [], []
+                zid = z_entry.get("zone_id")
+                if not isinstance(zid, str) or not ZONE_ID_RE.match(zid) or int(zid[1:]) < 1:
+                    logger.warning("Bỏ cấu hình topology: zone_id không hợp lệ: %r", zid)
+                    return [], []
+                paused = z_entry.get("paused", False)
+                if not isinstance(paused, bool):
+                    logger.warning("Bỏ cấu hình topology: paused không phải bool cho %s/%s", gh_id, zid)
+                    return [], []
+                zones.append((zid, paused))
+            parsed.append((gh_id, zones))
+
+        new_nodes: List[Node] = []
+        out: List[Outgoing] = []
+        desired_paused: Set[str] = set()
+        for gh_id, zones in parsed:
+            if gh_id not in self.model.greenhouses:
+                if len(self.model.greenhouses) >= MAX_TOPOLOGY_GREENHOUSES:
+                    logger.warning("Bỏ qua nhà kính %s: đạt giới hạn %d", gh_id, MAX_TOPOLOGY_GREENHOUSES)
+                    continue
+                self.model.add_greenhouse(gh_id, self.rng)
+                new_nodes.extend(self._register_greenhouse_node(gh_id))
+                logger.info("Simulator thêm nhà kính động: %s", gh_id)
+            gh_state = self.model.greenhouses[gh_id]
+            for zid, paused in zones:
+                node_key = f"{gh_id}/{zid}"
+                if zid not in gh_state.zones:
+                    if len(gh_state.zones) >= MAX_TOPOLOGY_ZONES_PER_GH:
+                        logger.warning("Bỏ qua zone %s: đạt giới hạn %d", node_key, MAX_TOPOLOGY_ZONES_PER_GH)
+                        continue
+                    self.model.add_zone(gh_id, zid, self.rng, self.now)
+                    created = self._register_zone_node(gh_id, zid)
+                    new_nodes.extend(created)
+                    pump = self.pumps[node_key]
+                    out.append(self._pump_state(pump, "off", retain=True))
+                    logger.info("Simulator thêm khu vực động: %s", node_key)
+                if paused:
+                    desired_paused.add(node_key)
+
+        newly_paused = desired_paused - self.paused_zones
+        newly_resumed = self.paused_zones - desired_paused
+        self.paused_zones = desired_paused
+
+        for node_key in sorted(newly_paused):
+            pump = self.pumps.get(node_key)
+            if pump is not None and (self._pump_on(pump) or pump.off_at is not None):
+                self._set_pump(pump, False)
+                pump.off_at = None
+                self.command_state_dirty = True
+                out.append(self._pump_state(pump, "off", retain=True))
+            logger.info("Simulator tạm ngừng khu vực: %s", node_key)
+
+        for node_key in sorted(newly_resumed):
+            for device in self.devices:
+                if device.node == node_key:
+                    phase = self.rng.uniform(0, device.publish_period_s)
+                    device.next_due = self.now + timedelta(seconds=phase)
+            logger.info("Simulator kích hoạt lại khu vực: %s", node_key)
+
+        return new_nodes, out
+
     def advance(self, now: datetime) -> List[Outgoing]:
         """Chạy mô hình tới ``now`` theo bước ≤ chu kỳ nhỏ nhất, trả các bản tin tới hạn.
 
@@ -282,6 +403,8 @@ class Simulation:
             out.extend(self.faults.tick(self, t, dt))
             out.extend(self._control_pumps(t))
             for device in self.devices:
+                if device.node in self.paused_zones:
+                    continue
                 if device.next_due > t:
                     continue
                 if emit_from is not None and t < emit_from:
@@ -387,6 +510,8 @@ class Simulation:
     def _control_pumps(self, t: datetime) -> List[Outgoing]:
         out = []
         for pump in self.pumps.values():
+            if pump.node in self.paused_zones:
+                continue
             if self.faults.pump_forced(pump.node):
                 continue  # pump_fault đang giữ bơm chạy (chạy khô), bộ điều khiển cục bộ tạm dừng
             on = self._pump_on(pump)

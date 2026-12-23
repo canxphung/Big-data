@@ -153,6 +153,9 @@ class FakeRedis:
         prefix, suffix = match.split("*")
         return [k for k in self.sets if k.startswith(prefix) and k.endswith(suffix)]
 
+    def get(self, key):
+        return None
+
     def smembers(self, key):
         return set(self.sets[key])
 
