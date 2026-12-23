@@ -3,6 +3,8 @@ Hệ thống quyết định tưới nước tự động dựa trên phân tíc
 """
 import logging
 import json
+import math
+import threading
 from typing import Dict, Any, List, Optional
 from datetime import datetime, timezone
 
@@ -15,8 +17,44 @@ from src.core.data import (
 )
 from src.core.environment import EnvironmentAnalyzer
 from src.adapters.cloud.actuators.water_pump import WaterPumpController
+from src.adapters.bigdata.pump_commands import MAX_DURATION_S
 
 logger = logging.getLogger(__name__)
+
+# Cấu hình do người dùng sửa (PUT /control/auto, POST /control/auto/enable|disable) lưu ở document store
+# `irrigation_decisions/config` và được nạp lại khi khởi động; trước đây chỉ ghi mà không đọc, nên mỗi lần
+# deploy/restart lại về mặc định (tắt, 20/30/50).
+CONFIG_PATH = "config"
+MOISTURE_KEYS = ("critical", "low", "optimal")
+DURATION_KEYS = ("light", "normal", "heavy")
+MOISTURE_LABELS = {"critical": "Nguy cấp", "low": "Thấp", "optimal": "Tối ưu"}
+DURATION_LABELS = {"light": "tưới nhẹ", "normal": "tưới vừa", "heavy": "tưới nhiều"}
+MIN_DECISION_INTERVAL_S = 60
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validate_auto_config(thresholds: Dict[str, Any], durations: Dict[str, Any], interval: Any) -> Optional[str]:
+    """Trả thông báo lỗi (tiếng Việt) nếu cấu hình tưới tự động không hợp lệ, None nếu hợp lệ."""
+    for key in MOISTURE_KEYS:
+        value = thresholds.get(key)
+        if not _is_number(value) or not 0 <= value <= 100:
+            return f"Ngưỡng {MOISTURE_LABELS[key]} phải là số từ 0 đến 100."
+    if not thresholds["critical"] < thresholds["low"] < thresholds["optimal"]:
+        return "Ngưỡng độ ẩm phải theo thứ tự Nguy cấp < Thấp < Tối ưu."
+    for key in DURATION_KEYS:
+        value = durations.get(key)
+        if not _is_int(value) or not 1 <= value <= MAX_DURATION_S:
+            return f"Thời lượng {DURATION_LABELS[key]} phải là số giây nguyên từ 1 đến {MAX_DURATION_S}."
+    if not _is_int(interval) or interval < MIN_DECISION_INTERVAL_S:
+        return f"Khoảng cách giữa hai lần quyết định phải là số giây nguyên, ít nhất {MIN_DECISION_INTERVAL_S}."
+    return None
 
 class IrrigationDecisionMaker:
     """
@@ -77,7 +115,10 @@ class IrrigationDecisionMaker:
             "normal": int(self.config.get('control.auto_irrigation.duration_normal', 180)),  # 3 phút
             "heavy": int(self.config.get('control.auto_irrigation.duration_heavy', 300))  # 5 phút
         }
-        
+
+        self._config_lock = threading.Lock()
+        self._load_stored_config()
+
         self._initialized = True
         logger.info("IrrigationDecisionMaker initialized")
     
@@ -90,38 +131,97 @@ class IrrigationDecisionMaker:
         """
         return self.enabled
     
+    def _merged(self, changes: Dict[str, Any]) -> Dict[str, Any]:
+        """Cấu hình hiện tại cộng các thay đổi (bỏ qua giá trị None và khóa lạ), chưa kiểm tra."""
+        thresholds = dict(self.moisture_thresholds)
+        incoming = changes.get("moisture_thresholds")
+        if isinstance(incoming, dict):
+            thresholds.update({key: value for key, value in incoming.items() if key in MOISTURE_KEYS})
+        elif incoming is not None:
+            thresholds = {}
+        durations = dict(self.watering_durations)
+        incoming = changes.get("watering_durations")
+        if isinstance(incoming, dict):
+            durations.update({key: value for key, value in incoming.items() if key in DURATION_KEYS})
+        elif incoming is not None:
+            durations = {}
+        enabled = changes.get("enabled")
+        interval = changes.get("min_decision_interval")
+        return {
+            "enabled": self.enabled if enabled is None else enabled,
+            "min_decision_interval": self.min_decision_interval if interval is None else interval,
+            "moisture_thresholds": thresholds,
+            "watering_durations": durations,
+        }
+
+    def _apply(self, merged: Dict[str, Any]) -> None:
+        self.enabled = bool(merged["enabled"])
+        self.min_decision_interval = int(merged["min_decision_interval"])
+        self.moisture_thresholds = {key: float(merged["moisture_thresholds"][key]) for key in MOISTURE_KEYS}
+        self.watering_durations = {key: int(merged["watering_durations"][key]) for key in DURATION_KEYS}
+
+    def _store(self, merged: Dict[str, Any]) -> None:
+        """Ghi cả document một lượt (giữ tên khóa cũ để đọc được dữ liệu đã lưu trước đây)."""
+        self.document_store.set(CONFIG_PATH, {
+            "auto_irrigation_enabled": bool(merged["enabled"]),
+            "min_decision_interval": int(merged["min_decision_interval"]),
+            "moisture_thresholds": {key: float(merged["moisture_thresholds"][key]) for key in MOISTURE_KEYS},
+            "watering_durations": {key: int(merged["watering_durations"][key]) for key in DURATION_KEYS},
+        })
+
+    def _load_stored_config(self) -> None:
+        """Nạp cấu hình đã lưu; phần không hợp lệ thì giữ mặc định và ghi log."""
+        try:
+            stored = self.document_store.get(CONFIG_PATH)
+        except Exception as exc:  # noqa: BLE001 - mất Redis lúc khởi động không được làm hỏng service
+            logger.warning("Không đọc được cấu hình tưới tự động đã lưu (%s); dùng mặc định", type(exc).__name__)
+            return
+        if not isinstance(stored, dict):
+            return
+        enabled = stored.get("auto_irrigation_enabled")
+        if isinstance(enabled, bool):
+            self.enabled = enabled
+        merged = self._merged({
+            "min_decision_interval": stored.get("min_decision_interval"),
+            "moisture_thresholds": stored.get("moisture_thresholds"),
+            "watering_durations": stored.get("watering_durations"),
+        })
+        error = validate_auto_config(
+            merged["moisture_thresholds"], merged["watering_durations"], merged["min_decision_interval"])
+        if error:
+            logger.warning("Bỏ ngưỡng/thời lượng tưới tự động đã lưu vì không hợp lệ: %s", error)
+            return
+        self._apply(merged)
+        logger.info("Loaded stored auto irrigation config (enabled=%s)", self.enabled)
+
     def enable_auto_irrigation(self, enabled: bool = True) -> Dict[str, Any]:
         """
-        Bật/tắt tưới tự động.
-        
-        Args:
-            enabled: Trạng thái bật/tắt
-            
+        Bật/tắt tưới tự động và lưu lại để còn hiệu lực sau khi khởi động lại.
+
         Returns:
-            Dict chứa kết quả
+            Dict chứa kết quả; lưu thất bại thì trạng thái không đổi và có error="storage".
         """
-        self.enabled = enabled
-        
-        # Lưu cấu hình
-        try:
-            self.document_store.set("config/auto_irrigation_enabled", enabled)
-            self.redis_client.hset("config", "auto_irrigation_enabled", enabled)
-            
-            logger.info(f"Auto irrigation {'enabled' if enabled else 'disabled'}")
-            
-            return {
-                "success": True,
-                "message": f"Auto irrigation {'enabled' if enabled else 'disabled'}",
-                "enabled": enabled
-            }
-        except Exception as e:
-            logger.error(f"Error setting auto irrigation state: {str(e)}")
-            return {
-                "success": False,
-                "message": f"Error: {str(e)}",
-                "enabled": self.enabled
-            }
-    
+        with self._config_lock:
+            merged = self._merged({"enabled": bool(enabled)})
+            try:
+                self._store(merged)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Error saving auto irrigation state: %s", type(exc).__name__)
+                return {
+                    "success": False,
+                    "error": "storage",
+                    "message": "Không lưu được trạng thái tưới tự động, thử lại sau.",
+                    "enabled": self.enabled,
+                }
+            self.enabled = bool(enabled)
+
+        logger.info(f"Auto irrigation {'enabled' if self.enabled else 'disabled'}")
+        return {
+            "success": True,
+            "message": f"Auto irrigation {'enabled' if self.enabled else 'disabled'}",
+            "enabled": self.enabled,
+        }
+
     def get_configuration(self) -> Dict[str, Any]:
         """
         Lấy cấu hình tưới tự động.
@@ -138,60 +238,38 @@ class IrrigationDecisionMaker:
     
     def update_configuration(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Cập nhật cấu hình tưới tự động.
-        
-        Args:
-            config: Cấu hình mới
-            
+        Cập nhật cấu hình tưới tự động: kiểm tra toàn bộ, lưu, rồi mới áp dụng.
+
         Returns:
-            Dict chứa kết quả
+            Dict chứa kết quả; thất bại thì cấu hình không đổi và error là "invalid" hoặc "storage".
         """
-        try:
-            # Cập nhật trạng thái bật/tắt
-            if 'enabled' in config:
-                self.enabled = bool(config['enabled'])
-                
-            # Cập nhật khoảng thời gian tối thiểu
-            if 'min_decision_interval' in config:
-                new_interval = int(config['min_decision_interval'])
-                if new_interval >= 60:  # Ít nhất 1 phút
-                    self.min_decision_interval = new_interval
-                    
-            # Cập nhật ngưỡng độ ẩm
-            if 'moisture_thresholds' in config and isinstance(config['moisture_thresholds'], dict):
-                for key, value in config['moisture_thresholds'].items():
-                    if key in self.moisture_thresholds and isinstance(value, (int, float)):
-                        self.moisture_thresholds[key] = float(value)
-                        
-            # Cập nhật thời lượng tưới
-            if 'watering_durations' in config and isinstance(config['watering_durations'], dict):
-                for key, value in config['watering_durations'].items():
-                    if key in self.watering_durations and isinstance(value, int):
-                        self.watering_durations[key] = int(value)
-                        
-            # Lưu cấu hình
-            self.document_store.set("config", {
-                "auto_irrigation_enabled": self.enabled,
-                "min_decision_interval": self.min_decision_interval,
-                "moisture_thresholds": self.moisture_thresholds,
-                "watering_durations": self.watering_durations
-            })
-            
-            logger.info("Updated auto irrigation configuration")
-            
-            return {
-                "success": True,
-                "message": "Configuration updated successfully",
-                "config": self.get_configuration()
-            }
-            
-        except Exception as e:
-            logger.error(f"Error updating configuration: {str(e)}")
-            return {
-                "success": False,
-                "message": f"Error: {str(e)}",
-                "config": self.get_configuration()
-            }
+        with self._config_lock:
+            merged = self._merged(config)
+            if not isinstance(merged["enabled"], bool):
+                error = "Trường enabled phải là true hoặc false."
+            else:
+                error = validate_auto_config(
+                    merged["moisture_thresholds"], merged["watering_durations"], merged["min_decision_interval"])
+            if error:
+                return {"success": False, "error": "invalid", "message": error, "config": self.get_configuration()}
+            try:
+                self._store(merged)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Error saving auto irrigation config: %s", type(exc).__name__)
+                return {
+                    "success": False,
+                    "error": "storage",
+                    "message": "Không lưu được cấu hình tưới tự động, thử lại sau.",
+                    "config": self.get_configuration(),
+                }
+            self._apply(merged)
+
+        logger.info("Updated auto irrigation configuration")
+        return {
+            "success": True,
+            "message": "Configuration updated successfully",
+            "config": self.get_configuration()
+        }
     
     def get_last_decision(self) -> Optional[Dict[str, Any]]:
         """

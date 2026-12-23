@@ -8,8 +8,9 @@ import Modal from "../../components/Modal";
 import { Card } from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import StatusBadge from "../../components/ui/StatusBadge";
-import { PermissionGate } from "../../contexts/AuthContext";
-import { useAuth, PERMISSIONS } from "../../contexts/authContextStore";
+import { useAuth } from "../../contexts/authContextStore";
+import { canWriteCore } from "../../utils/roles";
+import { MOISTURE_KEYS, MOISTURE_LABELS, parseMoistureThresholds, thresholdDraft } from "../../utils/autoIrrigation";
 import NotificationToast from "../../components/NotificationToast";
 import {
   DEFAULT_TELEGRAM_SETTINGS,
@@ -24,7 +25,9 @@ import {
 } from "../../utils/telegramSettings";
 
 const ConfigDevice = () => {
-  const { hasPermission, hasRole } = useAuth();
+  const { hasRole } = useAuth();
+  // Cùng danh sách vai trò mà gateway cho ghi vào core (admin, manager).
+  const canConfigureAuto = canWriteCore(hasRole);
   const canWriteTelegram = canManageTelegram(hasRole);
   const [isLoading, setIsLoading] = useState(true);
   const [notification, setNotification] = useState({ show: false, message: "", type: "success" });
@@ -35,8 +38,8 @@ const ConfigDevice = () => {
 
   // Ngưỡng độ ẩm đất cho tưới tự động (/control/auto)
   const [moistureThresholds, setMoistureThresholds] = useState({ critical: 20, low: 30, optimal: 50 });
-  const [originalMoistureThresholds, setOriginalMoistureThresholds] = useState({ critical: 20, low: 30, optimal: 50 }); // For modal reset
-  const [showMoistureModal, setShowMoistureModal] = useState(false);
+  const [moistureDraft, setMoistureDraft] = useState(null); // chuỗi đang nhập trong hộp thoại; null = đóng
+  const [moistureError, setMoistureError] = useState(null);
 
   // --- Telegram Notification Settings ---
   const [telegramSettings, setTelegramSettings] = useState(DEFAULT_TELEGRAM_SETTINGS);
@@ -99,7 +102,6 @@ const ConfigDevice = () => {
       const autoConfigRes = await deviceControlService.getAutoIrrigationConfig(); // GET /control/auto
       if (autoConfigRes.success && autoConfigRes.data?.moisture_thresholds) {
         setMoistureThresholds(autoConfigRes.data.moisture_thresholds);
-        setOriginalMoistureThresholds(autoConfigRes.data.moisture_thresholds);
       } else {
          failCount++;
          showToast(autoConfigRes.error || "Không thể tải cấu hình tưới tự động.", "error");
@@ -184,8 +186,8 @@ const ConfigDevice = () => {
 
   // --- TƯỚI TỰ ĐỘNG ---
   const handleToggleAutoIrrigation = async () => {
-    if (!hasPermission(PERMISSIONS.CONFIGURE_DEVICES)) {
-      showToast("Bạn không có quyền bật/tắt tưới tự động.", "error");
+    if (!canConfigureAuto) {
+      showToast("Chỉ quản trị viên hoặc quản lý mới bật/tắt được tưới tự động.", "error");
       return;
     }
     const next = !autoEnabled;
@@ -201,32 +203,36 @@ const ConfigDevice = () => {
   };
 
   // --- SAVE THRESHOLDS ---
+  const openMoistureModal = () => {
+    setMoistureError(null);
+    setMoistureDraft(thresholdDraft(moistureThresholds));
+  };
+
+  const closeMoistureModal = () => {
+    setMoistureDraft(null);
+    setMoistureError(null);
+  };
+
   const handleSaveMoistureThreshold = async () => {
-    if (!hasPermission(PERMISSIONS.CONFIGURE_DEVICES)) {
-      showToast("Bạn không có quyền cấu hình ngưỡng.", "error"); return;
+    if (!canConfigureAuto) {
+      showToast("Chỉ quản trị viên hoặc quản lý mới đổi được ngưỡng.", "error");
+      return;
     }
-    if (parseFloat(moistureThresholds.low) <= parseFloat(moistureThresholds.critical) || 
-        parseFloat(moistureThresholds.optimal) <= parseFloat(moistureThresholds.low)) {
-        showToast("Thứ tự ngưỡng độ ẩm không hợp lệ (Critical < Low < Optimal).", "error"); return;
+    const { value, error } = parseMoistureThresholds(moistureDraft);
+    if (error) {
+      setMoistureError(error);
+      return;
     }
     setIsLoading(true);
-    // PUT to /control/auto for the entire auto-irrigation config block
-    const currentAutoConfig = await deviceControlService.getAutoIrrigationConfig();
-    let payload = { moisture_thresholds: moistureThresholds };
-    if (currentAutoConfig.success && currentAutoConfig.data) {
-        payload = { ...currentAutoConfig.data, moisture_thresholds: moistureThresholds };
-    } else {
-        showToast("Không lấy được cấu hình tưới tự động hiện tại, chỉ cập nhật ngưỡng.", "warning");
-    }
-
-    const result = await deviceControlService.updateAutoIrrigationConfig(payload);
+    // Chỉ gửi ngưỡng: backend gộp vào cấu hình hiện có, không ghi đè trạng thái bật/tắt.
+    const result = await deviceControlService.updateAutoIrrigationConfig({ moisture_thresholds: value });
     setIsLoading(false);
     if (result.success) {
-      setOriginalMoistureThresholds(moistureThresholds);
+      setMoistureThresholds(result.data?.config?.moisture_thresholds || value);
       showToast("Lưu ngưỡng độ ẩm đất thành công!", "success");
-      setShowMoistureModal(false);
+      closeMoistureModal();
     } else {
-      showToast(`Lỗi lưu ngưỡng độ ẩm: ${result.error}. ${result.details?.message || ''}`, "error");
+      setMoistureError(result.error || "Không lưu được ngưỡng độ ẩm.");
     }
   };
   
@@ -295,15 +301,15 @@ const ConfigDevice = () => {
                 <strong className="text-ink">{moistureThresholds.low}%</strong>, Tối ưu{" "}
                 <strong className="text-ink">{moistureThresholds.optimal}%</strong>
               </p>
-              <PermissionGate permission={PERMISSIONS.CONFIGURE_DEVICES}>
-                <Button variant="secondary" size="sm" onClick={() => setShowMoistureModal(true)} disabled={isLoading}>
+              {canConfigureAuto && (
+                <Button variant="secondary" size="sm" onClick={openMoistureModal} disabled={isLoading}>
                   <Settings className="h-3.5 w-3.5" aria-hidden="true" />
                   Thay đổi ngưỡng
                 </Button>
-              </PermissionGate>
+              )}
             </div>
 
-            <PermissionGate permission={PERMISSIONS.CONFIGURE_DEVICES}>
+            {canConfigureAuto ? (
               <div className="flex items-center justify-between mt-4 pt-4 border-t border-border">
                 <label htmlFor="autoIrrigationToggle" className="text-sm font-medium text-ink">Bật tưới tự động</label>
                 <button
@@ -320,7 +326,12 @@ const ConfigDevice = () => {
                                   ${autoEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
                 </button>
               </div>
-            </PermissionGate>
+            ) : (
+              <p className="mt-4 flex items-center gap-2 border-t border-border pt-4 text-sm text-ink-muted">
+                <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                Chỉ quản trị viên hoặc quản lý mới đổi được ngưỡng và bật/tắt tưới tự động.
+              </p>
+            )}
           </Card>
 
           {/* Telegram Two-Way Notification Section */}
@@ -608,27 +619,42 @@ const ConfigDevice = () => {
       </div>
 
         <Modal
-          isOpen={showMoistureModal}
-          onClose={() => { setShowMoistureModal(false); setMoistureThresholds(originalMoistureThresholds); }}
+          isOpen={moistureDraft !== null}
+          onClose={closeMoistureModal}
           title="Thiết lập ngưỡng độ ẩm đất (tưới tự động)"
         >
-          <form onSubmit={(e) => { e.preventDefault(); handleSaveMoistureThreshold(); }} className="space-y-4">
-            {['critical', 'low', 'optimal'].map(key => (
+          <form onSubmit={(e) => { e.preventDefault(); handleSaveMoistureThreshold(); }} className="space-y-4" noValidate>
+            <p className="text-sm text-ink-muted">Giá trị từ 0 đến 100%, theo thứ tự Nguy cấp &lt; Thấp &lt; Tối ưu.</p>
+            {MOISTURE_KEYS.map(key => (
               <div key={key}>
                 <label htmlFor={`moisture_${key}`} className="block text-sm font-medium text-ink mb-1">
-                  Ngưỡng {key === 'critical' ? 'Nguy cấp' : key === 'low' ? 'Thấp' : 'Tối ưu'} (%):
+                  Ngưỡng {MOISTURE_LABELS[key]} (%):
                 </label>
                 <input
                   id={`moisture_${key}`}
                   type="number"
-                  value={moistureThresholds[key]}
-                  onChange={(e) => setMoistureThresholds(prev => ({...prev, [key]: parseFloat(e.target.value)}))}
-                  className="w-full border border-border-control rounded-lg p-2"
+                  inputMode="decimal"
+                  min={0}
+                  max={100}
+                  step="any"
+                  value={moistureDraft?.[key] ?? ""}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setMoistureDraft(prev => ({ ...prev, [key]: next }));
+                    setMoistureError(null);
+                  }}
+                  aria-invalid={Boolean(moistureError)}
+                  className="w-full border border-border-control rounded-lg p-2 tabular-nums"
                 />
               </div>
             ))}
+            {moistureError && (
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
+                {moistureError}
+              </div>
+            )}
             <div className="flex justify-end gap-3 pt-3">
-              <button type="button" onClick={() => {setShowMoistureModal(false); setMoistureThresholds(originalMoistureThresholds);}} className="px-4 py-2 bg-gray-200 text-ink rounded-md hover:bg-gray-300">Hủy</button>
+              <button type="button" onClick={closeMoistureModal} className="px-4 py-2 bg-gray-200 text-ink rounded-md hover:bg-gray-300">Hủy</button>
               <button type="submit" disabled={isLoading} className="px-4 py-2 bg-brand-700 text-white font-semibold rounded-lg hover:bg-brand-800 disabled:opacity-50">{isLoading ? "Đang lưu..." : "Lưu ngưỡng"}</button>
             </div>
           </form>

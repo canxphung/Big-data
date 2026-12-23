@@ -34,3 +34,12 @@ export const ROLE_PERMISSION_KEYS = {
   user: USER_PERMISSION_KEYS,
   customer: ["VIEW_DASHBOARD", "VIEW_REPORTS", "EDIT_PROFILE"],
 };
+
+// Vai trò mà gateway cho ghi vào core (CORE_WRITE_ROLES, mặc định admin,manager): bật/tắt bơm, sửa lịch, cấu hình tưới
+// tự động. Giao diện ẩn/hiện nút ghi theo đúng danh sách này; đừng dựa vào quyền chi tiết (ví dụ device:configure) mà
+// không vai trò mặc định nào có, vì nút sẽ bị ẩn với mọi người.
+export const CORE_WRITE_ROLES = ['admin', 'manager'];
+
+export function canWriteCore(hasRole) {
+  return typeof hasRole === 'function' && CORE_WRITE_ROLES.some((role) => Boolean(hasRole(role)));
+}

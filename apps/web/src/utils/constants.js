@@ -209,7 +209,6 @@ export const PERMISSIONS = {
 
   // Device Management
   MANAGE_DEVICES: "device:control", // Used for pump/light on/off in ConfigDevice
-  CONFIGURE_DEVICES: "device:configure", // Used for speed/intensity/thresholds in ConfigDevice
   READ_DEVICES: "device:read",
 
   // Irrigation Specific (aligning with API service, from DeviceStatusMonitor or new irrigation services)
