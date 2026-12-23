@@ -1,14 +1,19 @@
 // src/pages/Zones/PumpControl.jsx
 // Trạng thái bơm do thiết bị xác nhận, actor đang giữ quyền (ADR-0003) và lệnh thủ công. Lệnh trả 202
-// (đã vào hàng đợi); trạng thái thật theo dõi qua /commands/{id} tới khi có kết quả từ thiết bị.
+// (đã vào hàng đợi); trạng thái thật theo dõi qua /commands/{id} tới khi có kết quả từ thiết bị. Lần tưới gần nhất
+// (hoặc đang tưới) lấy từ /control/history, số lít đo bằng cảm biến lưu lượng.
 import React, { useCallback, useEffect, useState } from 'react';
-import { Power, PowerOff, Lock } from 'lucide-react';
+import { Power, PowerOff, Lock, Droplets } from 'lucide-react';
 import { pumpModeText, waterAdvice } from '../../utils/irrigation';
 import Button from '../../components/ui/Button';
 import { Select } from '../../components/ui/Field';
 import StatusBadge from '../../components/ui/StatusBadge';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getCommand, getZonePump, sendPumpCommand } from '../../utils/bigdataService';
+import schedulingService from '../../utils/schedulingService';
+import { sourceLabel } from '../../utils/auditLogFormat';
+import { formatDateTime } from '../../utils/irrigationAnalyticsFormat';
+import { durationText, waterText } from '../../utils/irrigationHistory';
 import { timeFormatter } from './zoneFormat';
 
 const DURATIONS = [1, 5, 10, 30]; // phút
@@ -19,6 +24,28 @@ const RESULT_TEXT = {
 };
 const COMMAND_POLL_MS = 1000;
 const COMMAND_POLL_LIMIT = 90; // ~90 s: dài hơn hạn lệnh 60 s + thời gian quét no_result
+const HISTORY_REFRESH_MS = 15000;
+
+const LastRun = ({ run, error, timeZone }) => {
+  if (error && !run) return <p className="mt-3 text-xs text-ink-subtle">Không tải được lần tưới gần nhất: {errorMessage(error)}</p>;
+  if (!run) return <p className="mt-3 text-xs text-ink-subtle">Chưa có lần tưới nào trong 7 ngày qua.</p>;
+  const water = waterText(run);
+  const running = run.status === 'running' || run.status === 'running_uncertain';
+  return (
+    <div className="mt-3 flex items-start gap-2 rounded-lg border border-border bg-surface-subtle px-3 py-2 text-xs text-ink-muted">
+      <Droplets size={14} className="mt-0.5 shrink-0 text-brand-700" aria-hidden="true" />
+      <div>
+        <div className="font-semibold text-ink">
+          {running ? 'Đang tưới' : 'Lần tưới gần nhất'}: {formatDateTime(run.timestamp, timeZone)}
+        </div>
+        <div className="tabular-nums">
+          {running ? 'đã chạy ' : ''}{durationText(run)} · <b className="text-ink">{water.text}</b> · {sourceLabel(run.source)}
+        </div>
+        {water.note && <div className="text-ink-subtle">{water.note}</div>}
+      </div>
+    </div>
+  );
+};
 
 const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts }) => {
   const [minutes, setMinutes] = useState(5);
@@ -29,6 +56,11 @@ const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts
 
   const fetchPump = useCallback((signal) => getZonePump(gh, zone, signal), [gh, zone]);
   const { data: pump, error: pumpError, refresh } = usePolling(fetchPump, 5000, [gh, zone]);
+  const fetchLastRun = useCallback(
+    (signal) => schedulingService.getIrrigationHistory({ gh, zone, days: 7, limit: 1, signal }),
+    [gh, zone]
+  );
+  const { data: history, error: historyError, refresh: refreshHistory } = usePolling(fetchLastRun, HISTORY_REFRESH_MS, [gh, zone]);
 
   useEffect(() => { setCommand(null); setSendError(null); }, [gh, zone]);
 
@@ -45,6 +77,7 @@ const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts
           setCommand((c) => (c && c.id === status.command_id
             ? { ...c, status: status.status, reason: status.reason, timedOut: status.status === 'pending' } : c));
           refresh();
+          refreshHistory();
         }
       } catch (err) {
         if (!cancelled && tries >= COMMAND_POLL_LIMIT) {
@@ -54,7 +87,7 @@ const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts
       }
     }, COMMAND_POLL_MS);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [command, refresh]);
+  }, [command, refresh, refreshHistory]);
 
   const send = async (action) => {
     setSending(true);
@@ -106,6 +139,7 @@ const PumpControl = ({ gh, zone, canControl, timeZone, readings, sensors, alerts
         </div>
       </div>
       {modeText && <p className="mt-2 text-xs text-ink-muted">{modeText}</p>}
+      <LastRun run={history?.events?.[0]} error={historyError} timeZone={timeZone} />
 
       <div className="mt-4 border-l-2 border-brand-600 bg-brand-50 px-3 py-2 text-sm leading-6 text-brand-800">
         <h4 className="font-semibold">Gợi ý theo cảm biến</h4>

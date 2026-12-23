@@ -251,7 +251,8 @@ class InjectionTest(unittest.TestCase):
         redis = FakeRedis()
         scheduler = IrrigationScheduler(document_store=store, redis_client=redis,
                                         pump_controller=MagicMock(), config=FakeConfig())
-        result = scheduler.add_schedule({'name': 'morning', 'days': ['monday'], 'start_time': '06:30', 'duration': 120})
+        result = scheduler.add_schedule({'name': 'morning', 'greenhouse_id': 'gh02', 'zone_id': 'z3',
+                                         'days': ['monday'], 'start_time': '06:30', 'duration': 120})
         self.assertTrue(result['success'])
         saved = store.data['schedules']
         self.assertEqual(list(saved.values())[0]['name'], 'morning')
@@ -266,29 +267,31 @@ class InjectionTest(unittest.TestCase):
 
     def test_scheduler_workers_share_a_per_minute_claim(self):
         store, redis = MemoryDocumentStore(), FakeRedis()
-        now = datetime.now()
-        schedule = {'name': 'shared', 'days': [now.strftime('%A').lower()],
-                    'start_time': now.strftime('%H:%M'), 'duration': 60}
+        now = datetime(2026, 12, 20, 6, 30, 15, tzinfo=timezone(timedelta(hours=7)))  # Chủ nhật, giờ nhà kính
+        schedule = {'name': 'shared', 'greenhouse_id': 'gh01', 'zone_id': 'z2', 'days': ['sunday'],
+                    'start_time': '06:30', 'duration': 60}
         workers = []
-        pump = MagicMock()
-        pump.get_status.return_value = {'is_on': False}
-        pump.turn_on.return_value = {'success': True, 'message': 'accepted'}
+        commands = MagicMock()
+        commands.send.return_value = {'command_id': 'cmd-1', 'status': 'pending'}
         for _ in range(2):
             IrrigationScheduler._instance = None
             worker = IrrigationScheduler(document_store=store, redis_client=redis,
-                                         pump_controller=pump, config=FakeConfig())
+                                         pump_controller=MagicMock(), config=FakeConfig(),
+                                         command_service_provider=lambda: commands)
             workers.append(worker)
         workers[0].add_schedule(schedule)
         for worker in workers:
             worker.load_schedules()
 
-        first = workers[0].check_schedules()
-        second = workers[1].check_schedules()
-        repeated = workers[0].check_schedules()
+        first = workers[0].check_schedules(now)
+        second = workers[1].check_schedules(now)
+        repeated = workers[0].check_schedules(now)
         self.assertEqual(len(first['actions_taken']), 1)
+        self.assertTrue(first['actions_taken'][0]['success'])
         self.assertEqual(second['actions_taken'][0]['skipped'], 'already_claimed')
         self.assertEqual(repeated['actions_taken'][0]['skipped'], 'already_claimed')
-        pump.turn_on.assert_called_once()
+        commands.send.assert_called_once()
+        self.assertEqual(commands.send.call_args.args[:4], ('gh01', 'z2', 'on', 60))
 
     def test_scheduler_fails_closed_when_redis_lock_is_unavailable(self):
         redis = FakeRedis()

@@ -1,10 +1,15 @@
 // pages/Schedule/Schedule.jsx
-import React, { useState, useEffect } from "react";
+// Lịch tưới theo zone: mỗi lịch bật bơm của một zone vào giờ đã đặt (giờ nhà kính), và lịch sử các lần bơm thật.
+import React, { useState, useEffect, useMemo } from "react";
 import PageHeader from "../../components/PageHeader";
 import { ScheduleProvider } from "../../contexts/ScheduleContext";
 import { useSchedule } from "../../contexts/scheduleContextStore";
-import { CalendarDays, Clock, PlusCircle, RefreshCw, Pencil, Trash2 } from 'lucide-react';
+import { CalendarDays, PlusCircle, RefreshCw, Pencil, Trash2 } from 'lucide-react';
 import NotificationToast from "../../components/NotificationToast";
+import { usePolling } from "../../hooks/usePolling";
+import { getCatalog } from "../../utils/bigdataService";
+import { MAX_SCHEDULE_MINUTES, splitZone, zoneLabel, zoneOptions, zoneValue } from "../../utils/irrigationHistory";
+import IrrigationHistoryPanel from "./IrrigationHistoryPanel";
 
 const daysOfWeekMap = [
   { value: "monday", label: "T2" }, { value: "tuesday", label: "T3" },
@@ -15,13 +20,17 @@ const daysOfWeekMap = [
 
 const ScheduleContent = () => {
   const {
-    events, history, loading, error, addSchedule, deleteSchedule, updateSchedule, fetchSchedules
+    events, loading, error, addSchedule, deleteSchedule, updateSchedule, fetchSchedules
   } = useSchedule();
+  const { data: catalog } = usePolling(getCatalog, 0);
+  const zones = useMemo(() => zoneOptions(catalog?.topology), [catalog]);
+  const timeZone = catalog?.topology?.timezone || "Asia/Ho_Chi_Minh";
   
   const [isEditing, setIsEditing] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const initialFormData = {
     title: "",
+    zone: "",
     days_of_week: [],
     start_time: "",
     duration_minutes: "5",
@@ -45,11 +54,12 @@ const ScheduleContent = () => {
   const validateForm = () => {
     const errors = {};
     if (!formData.title.trim()) errors.title = "Tên sự kiện không được để trống.";
+    if (!formData.zone) errors.zone = "Vui lòng chọn khu vực được tưới.";
     if (formData.days_of_week.length === 0) errors.days_of_week = "Vui lòng chọn ít nhất một ngày.";
     if (!formData.start_time) errors.start_time = "Thời gian bắt đầu không được để trống.";
     const durationNum = parseInt(formData.duration_minutes);
     if (isNaN(durationNum) || durationNum <= 0) errors.duration_minutes = "Thời lượng phải là số dương.";
-    else if (durationNum > 120) errors.duration_minutes = "Thời lượng không nên quá 2 tiếng (120 phút).";
+    else if (durationNum > MAX_SCHEDULE_MINUTES) errors.duration_minutes = `Mỗi lần tưới tối đa ${MAX_SCHEDULE_MINUTES} phút.`;
     setFormErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -76,6 +86,7 @@ const ScheduleContent = () => {
 
     const payload = {
       ...formData,
+      ...splitZone(formData.zone),
       duration_seconds: parseInt(formData.duration_minutes) * 60,
     };
 
@@ -100,6 +111,7 @@ const ScheduleContent = () => {
     setEditingId(eventToEdit.id);
     setFormData({
       title: eventToEdit.name,
+      zone: zoneValue(eventToEdit.greenhouse_id, eventToEdit.zone_id),
       days_of_week: eventToEdit.days || [],
       start_time: eventToEdit.start_time || "",
       duration_minutes: eventToEdit.duration_seconds ? (eventToEdit.duration_seconds / 60).toString() : "5",
@@ -124,7 +136,7 @@ const ScheduleContent = () => {
     setFormErrors({});
   };
 
-  if (loading && events.length === 0 && history.length === 0) {
+  if (loading && events.length === 0) {
     return (
       <div className="flex items-center justify-center py-16" role="status" aria-live="polite">
         <div className="h-10 w-10 animate-spin rounded-full border-2 border-border border-t-brand-700" />
@@ -146,7 +158,7 @@ const ScheduleContent = () => {
           <PageHeader
             title="Lịch tưới cây"
             icon={CalendarDays}
-            description="Quản lý và theo dõi lịch trình tưới tự động của bạn."
+            description={`Mỗi lịch bật bơm của một khu vực vào giờ đã đặt (giờ nhà kính, ${timeZone}).`}
           />
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -162,6 +174,16 @@ const ScheduleContent = () => {
                   <input type="text" name="title" id="title" value={formData.title} onChange={handleFormInputChange}
                     className="w-full p-2.5 border border-border-control rounded-lg" placeholder="VD: Tưới rau buổi sáng" />
                   {formErrors.title && <p className="text-status-critical-text text-xs mt-1">{formErrors.title}</p>}
+                </div>
+
+                <div>
+                  <label htmlFor="zone" className="block font-medium text-ink mb-1">Khu vực tưới <span className="text-status-critical">*</span></label>
+                  <select name="zone" id="zone" value={formData.zone} onChange={handleFormInputChange}
+                    className="w-full p-2.5 border border-border-control rounded-lg bg-surface">
+                    <option value="">Chọn nhà kính / zone</option>
+                    {zones.map((z) => <option key={z.value} value={z.value}>{z.label}</option>)}
+                  </select>
+                  {formErrors.zone && <p className="text-status-critical-text text-xs mt-1">{formErrors.zone}</p>}
                 </div>
 
                 <fieldset>
@@ -188,7 +210,7 @@ const ScheduleContent = () => {
                     </div>
                     <div>
                         <label htmlFor="duration_minutes" className="block font-medium text-ink mb-1">Thời lượng (phút) <span className="text-status-critical">*</span></label>
-                        <input type="number" name="duration_minutes" id="duration_minutes" min="1" max="120" value={formData.duration_minutes} onChange={handleFormInputChange}
+                        <input type="number" name="duration_minutes" id="duration_minutes" min="1" max={MAX_SCHEDULE_MINUTES} value={formData.duration_minutes} onChange={handleFormInputChange}
                             className="w-full p-2.5 border border-border-control rounded-lg" placeholder="VD: 10" />
                         {formErrors.duration_minutes && <p className="text-status-critical-text text-xs mt-1">{formErrors.duration_minutes}</p>}
                     </div>
@@ -241,6 +263,7 @@ const ScheduleContent = () => {
                         <thead className="bg-surface-subtle sticky top-0">
                         <tr>
                             <th className="p-3 font-semibold text-ink-muted">Tên lịch</th>
+                            <th className="p-3 font-semibold text-ink-muted">Khu vực</th>
                             <th className="p-3 font-semibold text-ink-muted">Ngày tưới</th>
                             <th className="p-3 font-semibold text-ink-muted">Giờ</th>
                             <th className="p-3 font-semibold text-ink-muted">Thời lượng</th>
@@ -252,11 +275,17 @@ const ScheduleContent = () => {
                         {events.map((event) => (
                             <tr key={event.id} className="hover:bg-brand-50/50 transition-colors">
                             <td className="p-3 font-medium text-ink">{event.name}</td>
+                            <td className="p-3 text-ink whitespace-nowrap">{zoneLabel(event.greenhouse_id, event.zone_id)}</td>
                             <td className="p-3 text-ink-muted">
                                 {event.days.map(d => daysOfWeekMap.find(m => m.value === d)?.label || d).join(', ')}
                             </td>
                             <td className="p-3 text-ink-muted whitespace-nowrap">{event.start_time}</td>
-                            <td className="p-3 text-ink-muted whitespace-nowrap">{event.duration_seconds / 60} phút</td>
+                            <td className="p-3 text-ink-muted whitespace-nowrap">
+                                {event.duration_seconds / 60} phút
+                                {event.duration_seconds > MAX_SCHEDULE_MINUTES * 60 && (
+                                    <span className="block text-xs text-status-warning-text">chỉ chạy {MAX_SCHEDULE_MINUTES} phút, hãy sửa lại</span>
+                                )}
+                            </td>
                             <td className="p-3">
                                 <span className={`inline-block whitespace-nowrap px-2 py-0.5 text-xs rounded-full font-semibold ${event.active ? 'bg-status-ok-bg text-status-ok-text' : 'bg-status-critical-bg text-status-critical-text'}`}>
                                 {event.active ? 'Hoạt động' : 'Tạm dừng'}
@@ -274,49 +303,7 @@ const ScheduleContent = () => {
                 )}
                 </div>
                 
-                {/* History */}
-                <div className="bg-surface shadow-sm border border-border rounded-2xl p-5 sm:p-6">
-                <h2 className="text-lg sm:text-xl font-semibold text-ink mb-4 flex items-center gap-2">
-                    <Clock size={20} className="text-status-ok shrink-0" aria-hidden="true"/>
-                    <span>Lịch sử tưới</span>
-                </h2>
-                 {loading && history.length === 0 && <p className="text-ink-subtle text-sm">Đang tải lịch sử...</p>}
-                 {!loading && history.length === 0 && <p className="text-ink-subtle text-sm italic">Chưa có dữ liệu lịch sử tưới.</p>}
-                 {history.length > 0 && (
-                    <div className="max-h-[300px] overflow-auto">
-                    <table className="w-full text-left text-sm">
-                        <thead className="bg-gray-50 sticky top-0">
-                        <tr>
-                            <th className="p-3 font-semibold text-gray-600">Sự kiện</th>
-                            <th className="p-3 font-semibold text-gray-600">Ngày</th>
-                            <th className="p-3 font-semibold text-gray-600">Thời gian</th>
-                            <th className="p-3 font-semibold text-gray-600">Thời lượng</th>
-                            <th className="p-3 font-semibold text-gray-600">Độ ẩm đất</th>
-                            <th className="p-3 font-semibold text-gray-600">Trạng thái</th>
-                        </tr>
-                        </thead>
-                         <tbody className="divide-y divide-gray-100">
-                        {history.map((h, index) => (
-                            <tr key={h.id || index} className="hover:bg-green-50/50 transition-colors">
-                                <td className="p-3 font-medium text-gray-800">{h.title || `ID: ${h.id?.slice(-5)}`}</td>
-                                <td className="p-3 text-gray-600">{h.date}</td>
-                                <td className="p-3 text-gray-600">{h.time}</td>
-                                <td className="p-3 text-gray-600">{h.duration_minutes ? `${h.duration_minutes} phút` : 'N/A'}</td>
-                                <td className="p-3 text-gray-600">{h.moisture !== "N/A" ? `${h.moisture}%` : 'N/A'}</td>
-                                <td className="p-3">
-                                    <span className={`px-2 py-0.5 text-xs rounded-full font-semibold capitalize ${
-                                        h.status === 'completed' || h.status === 'applied' ? 'bg-green-100 text-green-700' :
-                                        h.status === 'failed' ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-700'}`}>
-                                    {h.status || 'Không rõ'}
-                                    </span>
-                                </td>
-                            </tr>
-                        ))}
-                        </tbody>
-                    </table>
-                    </div>
-                 )}
-                </div>
+                <IrrigationHistoryPanel zones={zones} timeZone={timeZone} />
             </div>
           </div>
       </div>

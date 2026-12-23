@@ -1,21 +1,64 @@
 """
 Hệ thống lập lịch tưới tự động.
+
+Mỗi lịch tưới một zone (`greenhouse_id`/`zone_id`). Đến giờ, lịch gửi lệnh bật bơm của đúng zone đó qua
+PumpCommandService với actor `schedule` (ADR-0003: lệnh tay đang giữ quyền thì lịch bị từ chối). Lịch tạo trước khi
+có trường zone tưới zone chính `PRIMARY_GREENHOUSE_ID`/`PRIMARY_ZONE_ID` (mặc định gh01/z1), như trước đây.
+`start_time` và `days` theo giờ nhà kính (`topology.timezone` của catalog).
 """
 import logging
 import json
-from typing import Dict, Any, List, Optional
+import os
+from typing import Callable, Dict, Any, List, Optional
 from datetime import datetime, timedelta, timezone
 import threading
 import time
 import uuid
+from zoneinfo import ZoneInfo
 
 # Tránh circular import
 # from src.infrastructure import ServiceFactory
 
+from config.sensor_catalog import SENSOR_CATALOG
+from src.adapters.bigdata.pump_commands import (
+    GREENHOUSE_ID_RE,
+    IDEMPOTENCY_KEY_RE,
+    MAX_DURATION_S,
+    ZONE_ID_RE,
+    PumpCommandConflict,
+)
 from src.adapters.cloud.actuators.water_pump import WaterPumpController
 
 
 logger = logging.getLogger(__name__)
+
+SCHEDULE_TZ = ZoneInfo(SENSOR_CATALOG["topology"]["timezone"])
+
+
+def validate_zone(greenhouse_id: Any, zone_id: Any) -> Optional[str]:
+    """Lỗi (tiếng Việt) nếu zone không thuộc topology của catalog, None nếu hợp lệ."""
+    if not (isinstance(greenhouse_id, str) and GREENHOUSE_ID_RE.match(greenhouse_id)):
+        return "greenhouse_id phải có dạng ghNN"
+    if not (isinstance(zone_id, str) and ZONE_ID_RE.match(zone_id)):
+        return "zone_id phải có dạng zN"
+    topology = SENSOR_CATALOG["topology"]
+    if not 1 <= int(greenhouse_id[2:]) <= int(topology["greenhouses"]):
+        return f"Không có nhà kính {greenhouse_id} (hệ thống có gh01–gh{int(topology['greenhouses']):02d})"
+    if not 1 <= int(zone_id[1:]) <= int(topology["zones_per_greenhouse"]):
+        return f"Không có zone {zone_id} (mỗi nhà kính có z1–z{int(topology['zones_per_greenhouse'])})"
+    return None
+
+
+def validate_duration(value: Any) -> Optional[str]:
+    if isinstance(value, bool):
+        return "Thời lượng phải là số nguyên giây"
+    try:
+        duration = int(value)
+    except (TypeError, ValueError):
+        return "Thời lượng phải là số nguyên giây"
+    if not 1 <= duration <= MAX_DURATION_S:
+        return f"Thời lượng phải trong khoảng 1–{MAX_DURATION_S} giây ({MAX_DURATION_S // 60} phút)"
+    return None
 
 class IrrigationScheduler:
     """
@@ -31,11 +74,13 @@ class IrrigationScheduler:
             cls._instance._initialized = False
         return cls._instance
     
-    def __init__(self, document_store=None, redis_client=None, pump_controller=None, config=None):
+    def __init__(self, document_store=None, redis_client=None, pump_controller=None, config=None,
+                 command_service_provider: Optional[Callable[[], Any]] = None):
         """Khởi tạo IrrigationScheduler.
 
         Các dependency được inject; thiếu thì lấy từ ServiceFactory.
         ``document_store`` là nguồn sự thật của lịch (bền); Redis chỉ là bản sao đọc nhanh.
+        ``command_service_provider`` trả PumpCommandService (gọi lúc đến giờ tưới, không gọi khi khởi tạo).
         """
         if self._initialized:
             return
@@ -56,9 +101,12 @@ class IrrigationScheduler:
         self.worker_lock_ttl_s = int(self.config.get('control.scheduler.worker_lock_ttl', 120))
         self.schedule_claim_ttl_s = int(self.config.get('control.scheduler.claim_ttl', 172800))
         
-        # Lấy WaterPumpController
+        # Bộ điều khiển bơm cũ (zone chính): chỉ còn dùng để tự tắt các lần bật qua /control/pump
         self.pump_controller = pump_controller or WaterPumpController()
-        
+        self._command_service_provider = command_service_provider
+        self.default_greenhouse_id = os.getenv("PRIMARY_GREENHOUSE_ID", "gh01")
+        self.default_zone_id = os.getenv("PRIMARY_ZONE_ID", "z1")
+
         # Biến theo dõi trạng thái
         self.schedules = []
         self.background_thread = None
@@ -153,8 +201,26 @@ class IrrigationScheduler:
         Returns:
             List các lịch tưới
         """
-        # Trả về bản sao của danh sách để tránh sửa đổi trực tiếp
-        return self.schedules.copy()
+        # Bản sao từng lịch, kèm zone thực sự tưới (lịch cũ chưa có zone → zone chính)
+        return [{**schedule, **self._zone_of(schedule)} for schedule in self.schedules]
+
+    def _zone_of(self, schedule: Dict[str, Any]) -> Dict[str, str]:
+        return {
+            "greenhouse_id": schedule.get("greenhouse_id") or self.default_greenhouse_id,
+            "zone_id": schedule.get("zone_id") or self.default_zone_id,
+        }
+
+    @staticmethod
+    def _validate_target(data: Dict[str, Any], require_zone: bool) -> Optional[str]:
+        """Kiểm tra zone (khi có, hoặc bắt buộc) và thời lượng (khi có)."""
+        has_zone = "greenhouse_id" in data or "zone_id" in data
+        if require_zone or has_zone:
+            error = validate_zone(data.get("greenhouse_id"), data.get("zone_id"))
+            if error:
+                return error
+        if "duration" in data:
+            return validate_duration(data["duration"])
+        return None
     
     def add_schedule(self, schedule: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -203,20 +269,12 @@ class IrrigationScheduler:
                         "message": f"Invalid day: {day}. Valid days: {valid_days}"
                     }
                     
-            # Kiểm tra thời lượng
-            try:
-                duration = int(schedule['duration'])
-                if duration <= 0:
-                    return {
-                        "success": False,
-                        "message": "Duration must be a positive integer"
-                    }
-            except ValueError:
-                return {
-                    "success": False,
-                    "message": "Duration must be a valid integer"
-                }
-                
+            # Kiểm tra zone và thời lượng
+            error = self._validate_target(schedule, require_zone=True)
+            if error:
+                return {"success": False, "message": error}
+            schedule['duration'] = int(schedule['duration'])
+
             # Tạo ID mới nếu chưa có
             if 'id' not in schedule:
                 schedule['id'] = f"schedule_{int(time.time())}_{len(self.schedules)}"
@@ -300,21 +358,13 @@ class IrrigationScheduler:
                             "message": f"Invalid day: {day}. Valid days: {valid_days}"
                         }
                         
-            # Kiểm tra thời lượng nếu có
+            # Kiểm tra zone (đổi zone phải gửi đủ cả hai trường) và thời lượng nếu có
+            error = self._validate_target(updated_data, require_zone=False)
+            if error:
+                return {"success": False, "message": error}
             if 'duration' in updated_data:
-                try:
-                    duration = int(updated_data['duration'])
-                    if duration <= 0:
-                        return {
-                            "success": False,
-                            "message": "Duration must be a positive integer"
-                        }
-                except ValueError:
-                    return {
-                        "success": False,
-                        "message": "Duration must be a valid integer"
-                    }
-                    
+                updated_data = {**updated_data, 'duration': int(updated_data['duration'])}
+
             # Cập nhật dữ liệu
             current_schedule = self.schedules[schedule_index]
             current_schedule.update(updated_data)
@@ -394,9 +444,12 @@ class IrrigationScheduler:
             1, key, token,
         )
 
-    def check_schedules(self) -> Dict[str, Any]:
-        """Một worker giữ lease cho cả lượt; mỗi lịch chỉ được claim một lần trong phút đến hạn."""
-        now = datetime.now()
+    def check_schedules(self, now: Optional[datetime] = None) -> Dict[str, Any]:
+        """Một worker giữ lease cho cả lượt; mỗi lịch chỉ được claim một lần trong phút đến hạn.
+
+        Giờ và thứ của lịch tính theo múi giờ nhà kính (catalog), không theo múi giờ của container (UTC).
+        """
+        now = (now or datetime.now(timezone.utc)).astimezone(SCHEDULE_TZ)
         result = {"checked_at": now.isoformat(), "matched_schedules": [], "actions_taken": []}
         token = None
         try:
@@ -417,95 +470,90 @@ class IrrigationScheduler:
                 except Exception as exc:
                     logger.error(f"Cannot release irrigation scheduler lease: {exc}")
 
+    def _command_service(self):
+        if self._command_service_provider is not None:
+            return self._command_service_provider()
+        from src.infrastructure import get_service_factory
+        return get_service_factory().create_pump_command_service()
+
     def _check_schedules_locked(self, now: datetime, result: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Kiểm tra và thực hiện các lịch tưới nếu đến thời gian.
-        
-        Returns:
-            Dict chứa kết quả kiểm tra
+        """Gửi lệnh bật bơm cho từng lịch đến hạn, mỗi zone tối đa một lịch trong một phút.
+
+        Các zone khác nhau tưới cùng giờ được. Lệnh bị từ chối (zone đang do lệnh tay giữ quyền, Kafka lỗi)
+        thì trả lại claim để lượt kiểm tra sau trong cùng phút có thể thử lại.
         """
         current_time = now.strftime("%H:%M")
         current_day = now.strftime("%A").lower()
+        minute = now.strftime('%Y%m%dT%H%M')
 
-        # Đảm bảo pump controller đã thực hiện các tác vụ theo lịch
-        pump_check = self.pump_controller.check_scheduled_actions()
-        
-        # Kiểm tra nếu máy bơm đang chạy, không kích hoạt lịch tưới mới
-        pump_status = self.pump_controller.get_status()
-        if pump_status["is_on"]:
-            result["pump_already_running"] = True
-            return result
-            
-        # Kiểm tra từng lịch tưới
+        # Lần bật qua /control/pump (bộ điều khiển cũ) vẫn cần được tắt đúng hạn; lỗi ở đây không chặn lịch tưới.
+        try:
+            self.pump_controller.check_scheduled_actions()
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Legacy pump controller check failed: {exc}")
+
+        started_zones = set()
         for schedule in self.schedules:
-            # Bỏ qua các lịch không hoạt động
             if not schedule.get('active', True):
                 continue
-                
-            # Kiểm tra ngày trong tuần
             if current_day not in [day.lower() for day in schedule.get('days', [])]:
                 continue
-                
-            # Kiểm tra thời gian (so sánh giờ:phút)
             if schedule.get('start_time') != current_time:
                 continue
-                
-            # Tìm thấy lịch trình phù hợp
+
             result["matched_schedules"].append(schedule)
-            
-            # Bật máy bơm với thời lượng được chỉ định
-            duration = int(schedule.get('duration', 300))  # mặc định 5 phút
-            claim_key = (f"{self.redis_key_prefix}run:{schedule.get('id')}:"
-                         f"{now.strftime('%Y%m%dT%H%M')}")
-            claim_token = self._claim(claim_key, self.schedule_claim_ttl_s)
-            if claim_token is None:
-                result["actions_taken"].append({
-                    "schedule_id": schedule.get('id'),
-                    "action": "turn_on_pump",
-                    "success": False,
-                    "skipped": "already_claimed",
-                })
+            schedule_id = schedule.get('id')
+            target = self._zone_of(schedule)
+            zone_key = f"{target['greenhouse_id']}/{target['zone_id']}"
+            try:
+                requested = int(schedule.get('duration', 300))
+            except (TypeError, ValueError):
+                requested = 300
+            # Lịch cũ có thể dài hơn giới hạn của lệnh bơm (giao diện cũ cho tới 120 phút).
+            duration = max(1, min(requested, MAX_DURATION_S))
+            action = {
+                "schedule_id": schedule_id,
+                "schedule_name": schedule.get('name'),
+                **target,
+                "action": "turn_on_pump",
+                "duration": duration,
+                "success": False,
+            }
+            result["actions_taken"].append(action)
+
+            if zone_key in started_zones:
+                action.update(skipped="zone_already_scheduled",
+                              message=f"Zone {zone_key} đã có lịch khác bật trong phút này")
                 continue
 
-            try:
-                pump_result = self.pump_controller.turn_on(
-                    duration=duration,
-                    source="schedule",
-                    details={
-                        "schedule_id": schedule.get('id'),
-                        "schedule_name": schedule.get('name')
-                    }
-                )
-                
-                if not pump_result["success"]:
-                    self._release_claim(claim_key, claim_token)
+            claim_key = f"{self.redis_key_prefix}run:{schedule_id}:{minute}"
+            claim_token = self._claim(claim_key, self.schedule_claim_ttl_s)
+            if claim_token is None:
+                action.update(skipped="already_claimed", message="Lịch đã được xử lý trong phút này")
+                continue
 
-                result["actions_taken"].append({
-                    "schedule_id": schedule.get('id'),
-                    "schedule_name": schedule.get('name'),
-                    "action": "turn_on_pump",
-                    "duration": duration,
-                    "success": pump_result["success"],
-                    "message": pump_result["message"]
-                })
-                
-                # Nếu đã kích hoạt một lịch, dừng kiểm tra
-                # (không bật máy bơm nhiều lần)
-                if pump_result["success"]:
-                    break
-                    
-            except Exception as e:
-                logger.error(f"Error executing schedule {schedule.get('id')}: {str(e)}")
-                result["actions_taken"].append({
-                    "schedule_id": schedule.get('id'),
-                    "schedule_name": schedule.get('name'),
-                    "action": "turn_on_pump",
-                    "success": False,
-                    "error": str(e)
-                })
-                
+            idempotency_key = f"schedule:{schedule_id}:{minute}"
+            if not IDEMPOTENCY_KEY_RE.match(idempotency_key):
+                idempotency_key = None
+            try:
+                sent = self._command_service().send(
+                    target['greenhouse_id'], target['zone_id'], "on", duration,
+                    actor="schedule", idempotency_key=idempotency_key, audit_source="schedule",
+                )
+            except PumpCommandConflict as exc:
+                self._release_claim(claim_key, claim_token)
+                action.update(skipped="control_held", message=str(exc))
+            except Exception as exc:  # noqa: BLE001 - Kafka/Redis không sẵn sàng hoặc lệnh không hợp lệ
+                self._release_claim(claim_key, claim_token)
+                logger.error(f"Error executing schedule {schedule_id} for {zone_key}: {exc}")
+                action.update(error=str(exc), message=f"Không gửi được lệnh bơm cho {zone_key}: {exc}")
+            else:
+                started_zones.add(zone_key)
+                action.update(success=True, command_id=sent.get("command_id"),
+                              message=f"Đã gửi lệnh bật bơm {zone_key} trong {duration} giây")
+
         return result
-    
+
     def start_background_checking(self) -> bool:
         """
         Bắt đầu kiểm tra lịch tưới ngầm.
@@ -530,7 +578,7 @@ class IrrigationScheduler:
                     if result["actions_taken"]:
                         logger.info(f"Schedule check triggered {len(result['actions_taken'])} actions")
                         for action in result["actions_taken"]:
-                            logger.info(f"  - {action['schedule_name']}: {action['message']}")
+                            logger.info(f"  - {action.get('schedule_name')}: {action.get('message')}")
                 except Exception as e:
                     logger.error(f"Error in background schedule checking: {str(e)}")
                     

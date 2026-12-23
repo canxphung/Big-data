@@ -60,11 +60,6 @@ class DeviceControlService {
           ...coreStatus.auto_irrigation,
           // effectiveness/suggestions may come from AI Service or specific analytics calls rather than base status
         },
-        light: {
-          is_on: false,
-          status: 'unavailable',
-          message: 'Light control API not available'
-        },
         systemHealth: this.assessSystemHealth(coreStatus), // Still useful to have client-side summary
         alerts: this.generateSystemAlerts(coreStatus),     // Client-side interpretation for UI
       };
@@ -80,133 +75,6 @@ class DeviceControlService {
         cachedData: this.deviceCache.get(cacheKey)
       };
     }
-  }
-
-  // --- PUMP CONTROL ---
-  async controlPump(action, options = {}) { // action: 'on' or 'off'
-    const { duration, reason = 'manual_control' } = options;
-    const endpointAction = action === 'on' ? 'on' : 'off'; // Map to 'on' or 'off' for endpoint
-
-    try {
-      // Safety checks should ideally be done by backend based on its current state and config.
-      // Frontend can show warnings based on safetyLimits if needed.
-      // If API fails due to safety, it should return a specific error.
-      let queryParams = "";
-      if (action === 'on' && duration) {
-        queryParams = `?duration=${duration}`;
-      }
-      
-      console.log(`Controlling pump: ${action}, duration: ${duration}s, via Core Ops: ${API_ENDPOINTS.CORE_OPERATIONS.CONTROL.PUMP_ACTION(endpointAction)}${queryParams}`);
-      const response = await api.post(`${API_ENDPOINTS.CORE_OPERATIONS.CONTROL.PUMP_ACTION(endpointAction)}${queryParams}`);
-      // API doc for ON: { success, message, start_time, scheduled_stop_time, duration }
-      // API doc for OFF: { success, message, run_duration, water_used, stop_time }
-      // API doc for failure: { success: false, message, details: { can_start, reason, time_remaining } }
-      
-      this.recordOperation('pump', action, { success: response.data.success, response: response.data, reason });
-      
-      if (response.data.success) {
-        setTimeout(() => this.getIrrigationStatus(), 1000); // Refresh status
-        return { success: true, data: response.data };
-      } else {
-        // Backend returned success:false (e.g. safety constraint)
-        return { 
-            success: false, 
-            error: response.data.message || "Điều khiển bơm không thành công",
-            details: response.data.details 
-        };
-      }
-
-    } catch (error) {
-      console.error(`Error controlling pump (${action}) (service):`, error.message, error.originalError);
-      this.recordOperation('pump', action, { success: false, error: error.message, reason });
-      return { 
-        success: false, 
-        error: error.message || ERROR_MESSAGES.SERVER_ERROR,
-        // recovery: this.generateRecoveryOptions('pump', action, error)
-      };
-    }
-  }
-  
-  async getPumpStatus() {
-    try {
-      console.log("Fetching pump status from Core Ops:", API_ENDPOINTS.CORE_OPERATIONS.CONTROL.PUMP_STATUS);
-      const response = await api.get(API_ENDPOINTS.CORE_OPERATIONS.CONTROL.PUMP_STATUS);
-      // API Doc: returns detailed pump status object
-      this._updateCacheAndNotify('pump_status_detail', response.data, 'pump');
-      return { success: true, data: response.data };
-    } catch (error) {
-      console.error("Error fetching pump status (service):", error.message, error.originalError);
-      return { success: false, error: error.message || ERROR_MESSAGES.SERVER_ERROR, cachedData: this.deviceCache.get('pump_status_detail') };
-    }
-  }
-
-  // --- LIGHT CONTROL (ASSUMED ENDPOINTS - NEED VERIFICATION) ---
-  async controlLight(action, options = {}) { // action: 'on' or 'off'
-    const { intensity, reason = 'manual_control' } = options;
-    // !! Placeholder: Update with actual light control endpoints from API_ENDPOINTS.CORE_OPERATIONS.
-    const LIGHT_ON_ENDPOINT = API_ENDPOINTS.CORE_OPERATIONS.TURN_ON_LIGHT_WITH_VALUE; // e.g., "/control/light/on"
-    const LIGHT_OFF_ENDPOINT = API_ENDPOINTS.CORE_OPERATIONS.CONTROL.LIGHT_ACTION?.('off'); // e.g., "/control/light/off"
-                                                                                          // We need a new const for light action path.
-
-    if (!LIGHT_ON_ENDPOINT || !LIGHT_OFF_ENDPOINT) {
-        const msg = "API endpoints cho điều khiển đèn chưa được định nghĩa trong constants.js";
-        console.error(msg);
-        return { success: false, error: msg };
-    }
-
-    try {
-      let response;
-      let apiPath = "";
-      if (action === 'on') {
-        apiPath = LIGHT_ON_ENDPOINT;
-        const payload = intensity ? { value: intensity / 100 } : { value: 1 }; // Assuming API takes 0-1 for value
-        // The API doc does not specify POST /control/light/on or body format
-        // This assumes it's POST and takes a body like pump value.
-        console.log(`Turning light ON, intensity: ${intensity}%, via Core Ops: ${apiPath}`);
-        response = await api.post(apiPath, payload); // Send intensity in body
-      } else {
-        apiPath = LIGHT_OFF_ENDPOINT;
-        // Assume turnOffLight sends value 0 or a specific OFF command
-        console.log(`Turning light OFF via Core Ops: ${apiPath}`);
-        response = await api.post(apiPath, { value: 0 }); // Assuming off is value 0
-      }
-      this.recordOperation('light', action, { success: response.data.success, response: response.data, reason });
-      if (response.data.success !== false) { // Check for not explicitly false, as some APIs might not return 'success' on 200 OK
-        setTimeout(() => this.getIrrigationStatus(), 1000); // Or a specific getLightStatus
-        return { success: true, data: response.data };
-      } else {
-        return { success: false, error: response.data.message || "Điều khiển đèn thất bại"};
-      }
-    } catch (error) {
-      console.error(`Error controlling light (${action}) (service):`, error.message, error.originalError);
-      this.recordOperation('light', action, { success: false, error: error.message, reason });
-      return { success: false, error: error.message || ERROR_MESSAGES.SERVER_ERROR };
-    }
-  }
-  async getLightStatus() { // Placeholder if there is a specific status for light
-    const LIGHT_STATUS_ENDPOINT = API_ENDPOINTS.CORE_OPERATIONS.CONTROL.LIGHT_STATUS; // Needs to be defined
-    if (!LIGHT_STATUS_ENDPOINT) {
-      console.warn("Light status endpoint not defined. Falling back to sensor snapshot for light data.");
-      // As a fallback, you can pull light data from general sensor snapshot
-      try {
-        const snapshot = await api.get(API_ENDPOINTS.CORE_OPERATIONS.SENSORS.SNAPSHOT);
-        if (snapshot.data && snapshot.data.sensors && snapshot.data.sensors.light) {
-          const lightSensor = snapshot.data.sensors.light;
-          const lightData = {
-              is_on: lightSensor.value > 0, // Basic assumption
-              intensity_percent: Math.round(lightSensor.value / (snapshot.data.analysis?.light?.result?.expected_range?.[1] || 10000) * 100), // Crude percent
-              value: lightSensor.value,
-              unit: lightSensor.unit,
-              status: lightSensor.status
-          };
-          this._updateCacheAndNotify('light_status_detail', lightData, 'light');
-          return { success: true, data: lightData };
-        }
-      } catch { /* fallback failed */ }
-      return {success: false, error: "Không thể lấy trạng thái đèn."}
-    }
-    // ... implementation using LIGHT_STATUS_ENDPOINT ...
-    return { success: false, error: "Chức năng lấy trạng thái đèn chưa được cài đặt."};
   }
 
   // --- DEVICE CONFIGURATION ---
@@ -270,38 +138,19 @@ class DeviceControlService {
       }
   }
 
-  async setDeviceMode(deviceType, mode) { // mode: 'auto' or 'manual'
-    // For Pump: 'auto' means auto_irrigation.enabled = true
-    // For Light: Need specific API or config path.
-    let apiResult;
-    if (deviceType === 'pump') {
-      const action = mode === 'auto' ? 'enable' : 'disable';
-      // Using Core Ops POST /control/auto/{action} endpoint
-      const endpoint = API_ENDPOINTS.CORE_OPERATIONS.CONTROL.AUTO_IRRIGATION_ACTION(action);
-      if (!endpoint) return { success: false, error: "Endpoint điều khiển chế độ bơm không xác định." };
-      console.log(`Setting pump mode to ${mode} via ${endpoint}`);
-      apiResult = await api.post(endpoint); // This endpoint may not exist as per doc; alt: PUT /control/auto with {"enabled": true/false}
-      // Assuming `PUT /control/auto` with `{"enabled": (mode === 'auto')}` is the way
-      // const autoConfig = await this.getAutoIrrigationConfig();
-      // if(autoConfig.success){
-      //   apiResult = await this.updateAutoIrrigationConfig({ ...autoConfig.data, enabled: (mode === 'auto') });
-      // } else {
-      //   return {success: false, error: "Không thể lấy cấu hình tưới tự động hiện tại."}
-      // }
-
-    } else if (deviceType === 'light') {
-      // !! Placeholder: Need API to set light mode
-      // Example: await this.updateSystemConfiguration(`sensors.light.auto_mode.enabled`, mode === 'auto');
-      return { success: false, error: `Chức năng đặt chế độ cho ${deviceType} chưa được hỗ trợ.`};
-    } else {
-      return { success: false, error: `Loại thiết bị không xác định: ${deviceType}`};
-    }
-    // Check apiResult (assuming it follows standard {success, data/message})
-    if (apiResult.data?.success !== false && !apiResult.error) {
-         setTimeout(() => this.getIrrigationStatus(), 500); // Refresh overall status
-         return { success: true, message: `Chế độ ${deviceType} đã được đặt thành ${mode}.` };
-    } else {
-         return { success: false, error: apiResult.error || apiResult.data?.message || `Không thể đặt chế độ ${deviceType}.` };
+  // Bật/tắt tưới tự động (chỉ zone chính, xem /control/status auto_irrigation.zone)
+  async setAutoIrrigation(enabled) {
+    const endpoint = API_ENDPOINTS.CORE_OPERATIONS.CONTROL.AUTO_IRRIGATION_ACTION(enabled ? 'enable' : 'disable');
+    try {
+      const response = await api.post(endpoint);
+      if (response.data?.success === false) {
+        return { success: false, error: response.data?.message || "Không thể đổi chế độ tưới tự động." };
+      }
+      setTimeout(() => this.getIrrigationStatus(), 500);
+      return { success: true, data: response.data };
+    } catch (error) {
+      console.error("Error toggling auto irrigation (service):", error.message, error.originalError);
+      return { success: false, error: error.message || ERROR_MESSAGES.SERVER_ERROR };
     }
   }
 
