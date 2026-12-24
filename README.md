@@ -80,7 +80,9 @@ Mọi job batch chạy tay phải đi qua `make` để dùng chung khóa với `
 | Replay dữ liệu thật | `make intel-lab-data` · `make replay-intel-lab` · `make replay-intel-lab-stop` | Phát bộ dữ liệu Intel Berkeley Lab qua MQTT |
 | Kiểm thử | `make test-all` · `make test-contracts` · `make test-bigdata` · `make test-spark` · `make smoke` · `make fault-downlink` | `test-all` chạy mọi suite offline; `smoke` và `fault-downlink` dùng Compose project/volume cô lập |
 
-*Giới hạn hiện tại:* `iot.sensor.deadletter` và `iot.irrigation.events` chưa có producer; model dự báo độ ẩm đất `B3` mới dừng ở train/đánh giá, chưa phục vụ API dự báo (xem đề xuất [forecast-dlq-irrigation-events](docs/agents/proposals/forecast-dlq-irrigation-events.md)).
+**Dự báo độ ẩm đất sau 30 phút.** Mở trang chi tiết một khu mô phỏng và chọn **Xem dự báo** khi có đủ 35 phút lịch sử. Web dùng mô hình Spark MLlib GBT đóng gói sẵn và API số đo hiện có. Không cần bật AI Service. Xem [thử nghiệm tương tác](docs/reports/du-bao-do-am.html) và [cách huấn luyện lại](bigdata/spark/README.md#b3-trên-web).
+
+*Giới hạn hiện tại.* `iot.sensor.deadletter` và `iot.irrigation.events` chưa có producer. Chưa có API dự báo riêng hay tác vụ ghi dự báo định kỳ vào Cassandra (xem [đề xuất](docs/agents/proposals/forecast-dlq-irrigation-events.md)).
 
 ## Chạy thủ công ngoài Docker (Dev)
 
