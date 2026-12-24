@@ -18,6 +18,7 @@ import PipelinePanel from './PipelinePanel';
 import PumpControl from './PumpControl';
 import FaultDialog from './FaultDialog';
 import SensorTile from './SensorTile';
+import SoilForecast from './SoilForecast';
 import ZoneComparisonChart from './ZoneComparisonChart';
 import { timeFormatter } from './zoneFormat';
 
@@ -164,6 +165,9 @@ const ZoneDetail = () => {
               />
             ))}
           </div>
+
+          <SoilForecast key={`${gh}/${zone}`} gh={gh} zone={zone} catalog={catalog}
+            latest={!error && !stale && connStatus !== 'paused' && connStatus !== 'waiting' ? latest : null} />
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="min-w-0 lg:col-span-2">

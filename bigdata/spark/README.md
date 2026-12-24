@@ -21,7 +21,7 @@
   qua B0, gold khi chạy B2 `--backfill`), đối chiếu với manifest của bên sinh.
 - **B3** (chạy tay hoặc hằng tuần): dự báo độ ẩm đất 30 phút tới của từng zone từ bin 5 phút
   (`gold/features_5m`), so persistence, LinearRegression, RandomForest, GBT; model và báo cáo vào
-  `models/soil_moisture/{version}`. Chưa có serving.
+  `models/soil_moisture/{version}`. [Bản web](#b3-trên-web) chạy GBT trong trình duyệt cho khu mô phỏng.
 
 Execution plan và lý do: [ADR-0004](../../docs/adr/0004-spark-stateful-execution-plan.md); B1 và metrics:
 [ADR-0005](../../docs/adr/0005-daily-stats-and-pipeline-metrics.md); HDFS và Q1:
@@ -153,6 +153,50 @@ Trên `bf-30d` (giả lập, train 19 ngày, test 6 ngày), RMSE trên test:
 
 MAE giảm từ 0,406 xuống 0,168. Phần lớn chênh lệch RMSE nằm ở khoảng 2 % thời gian quanh lúc tưới. Lúc không tưới,
 MAE của cây bằng khoảng một nửa persistence, nhưng RMSE cao hơn (ADR-0012). Job chạy 240 s, RAM đỉnh 1.670 MiB.
+
+### B3 trên web
+
+Mở một khu mô phỏng ở `/zones/gh01/z2`, chọn **Xem dự báo**. Web tải [mô hình GBT](../../apps/web/src/models/soilMoisture.json)
+khi mở dự báo, lấy số đo Q2 từ `/bigdata/readings` và tính trong trình duyệt. Mỗi lượt đọc 35 phút độ ẩm đất và lưu lượng,
+cùng 5 phút gần nhất của sáu cảm biến môi trường. Mốc phát là cuối khoảng 5 phút đã khép theo giờ máy chủ, chờ thêm
+30 giây để ghi dữ liệu. Ví dụ, với mốc 09:25, giá trị dự báo là độ ẩm trung bình từ 09:50 đến trước 09:55.
+Khi đang mở, dự báo tự cập nhật theo mốc mới. Đóng khung hoặc đổi khu sẽ hủy yêu cầu cũ.
+
+Mỗi khoảng 5 phút cần ít nhất 80% số mẫu theo chu kỳ của catalog. Mẫu trùng mã được đếm một lần.
+Web ẩn dự báo khi số đo độ ẩm hoặc lưu lượng đã cũ, khu tạm ngừng, lịch sử bị thiếu hoặc có dữ liệu phát lại.
+Kết quả chỉ để tham khảo. Lệnh bơm và gợi ý tưới theo quy tắc hoạt động độc lập.
+
+**Phân biệt hai lần thử nghiệm.** Kết quả `bf-30d` phía trên và trong báo cáo thuộc lần đánh giá 30 ngày.
+Bản web `20261014-2c16cf0ac0` là lần chạy riêng với `greenhouse_sim` và cùng quy trình B3, 1 nhà kính,
+4 khu, seed 42, không chèn lỗi. Lần này dùng lịch sử 35 phút cho biến thời gian từ lần tưới gần nhất để giới hạn
+dung lượng đọc. Từ 6.733.440 số đo trong 14 ngày, chia 9/2/3 ngày theo thứ tự thời gian, sau khi loại mẫu sát
+ranh giới còn 10.316/2.252/3.404 mẫu. GBT gồm 50 cây sâu tối đa 4, được chọn trước cho web và phải vượt
+phương án giữ nguyên trên tập thẩm định. RMSE trên tập kiểm thử tính theo điểm phần trăm độ ẩm.
+
+| Phạm vi kiểm thử | Số mẫu | Giữ nguyên | GBT |
+| --- | ---: | ---: | ---: |
+| Toàn bộ | 3.404 | 1,915 | 0,591 |
+| Quanh lúc tưới | 46 | 16,303 | 4,960 |
+| Ngoài các khoảng trên | 3.358 | 0,274 | 0,132 |
+
+Mở [biểu đồ kiểm thử ngoại tuyến](../../docs/reports/du-bao-do-am.html) trong trình duyệt, chọn khu và ngày rồi kéo thanh thời gian.
+Dữ liệu kiểm thử này nằm riêng trong tài liệu. Mô hình phân phối cho web chỉ chứa tham số và thông tin đánh giá.
+Mô hình chưa được kiểm chứng trên dữ liệu đất thực địa.
+
+**Tạo lại mô hình từ thư mục gốc.** Dùng Python 3.10, Java, PySpark 3.5.7, NumPy 1.26, PyArrow và Node.js.
+Chọn thư mục đầu ra mới. Script tạo dữ liệu mô phỏng cục bộ, ghi các cột Silver mà B3 cần dùng và gọi `train()`.
+Có thể thêm `--reuse-silver` để huấn luyện lại với bộ mô phỏng đã tạo xong.
+
+```bash
+SPARK_LOCAL_IP=127.0.0.1 PYSPARK_SUBMIT_ARGS='--master local[3] --driver-memory 2g pyspark-shell' \
+  python3 bigdata/spark/batch/train_web_forecast.py artifacts/forecast-web-rebuild
+cat artifacts/forecast-web-rebuild/models/soil_moisture/*/report.json
+```
+
+Kiểm tra chỉ số, phiên bản và dự báo mẫu trước khi thay `apps/web/src/models/soilMoisture.json` bằng
+`artifacts/forecast-web-rebuild/soilMoisture.json`. Khi thay mô hình, đối chiếu lại mẫu chuẩn của Spark
+trong `apps/web/tests/soilForecast.test.mjs`, chạy `npm test` và `npm run build` trong `apps/web`.
+Lịch huấn luyện trên HDFS chưa tự động thay mô hình của bản web.
 
 ## Xử lý mỗi micro-batch (5 s)
 
