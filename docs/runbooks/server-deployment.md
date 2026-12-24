@@ -123,6 +123,7 @@ trước đó `make batch-status` ghi `insufficient_data`, đây là trạng th�
 | JWT secret bắt buộc, ≥ 32 ký tự, không phải chuỗi mẫu; gateway/auth từ chối khởi động nếu sai | compose `${JWT_SECRET:?}`, `ValidateJWTSecret`, `validateJwtSecret` |
 | Rate limit theo IP client thật: 100 request/15 phút; đăng nhập sai 10 lần/15 phút; đăng ký 10 lần/giờ | auth `rate-limit.middleware.js`; IP lấy qua Caddy → nginx (realip) → gateway |
 | HTTPS, HSTS, `X-Frame-Options`, `nosniff` | `infra/caddy/Caddyfile` |
+| Grafana (khi `MONITORING=1`) chỉ qua Caddy ở `/grafana/`, cần đăng nhập; Prometheus và exporter không ra ngoài | `infra/caddy/Caddyfile`, `infra/compose/server.yaml`, [monitoring.md](monitoring.md) |
 | Database, Kafka, Cassandra, HDFS, MQTT chỉ trong mạng Docker | `compose.yaml` (`ports` chỉ bind `127.0.0.1`, overlay server bỏ cả các cổng đó với web/gateway/core) |
 
 MQTT (Mosquitto) đang cho phép kết nối ẩn danh và không có TLS. An toàn khi chỉ simulator trong mạng Docker dùng;
@@ -135,11 +136,11 @@ MQTT (Mosquitto) đang cho phép kết nối ẩn danh và không có TLS. An to
 - Dừng: `make down` (dọn cả Caddy). Không dùng `docker compose down -v`.
 - Log Docker mỗi container giới hạn 3 file × 10 MB (`x-logging` trong `compose.yaml`); core còn file log riêng
   trong volume `data_processor_logs` (5 × 10 MB). Xem log: `make logs MODE=bigdata PIPELINE=1 SERVER=1`.
-- Theo dõi đĩa: `docker system df -v`.
+- Theo dõi đĩa: `docker system df -v`, hoặc dashboard Grafana khi bật `MONITORING=1` ([monitoring.md](monitoring.md)).
 - Chứng chỉ nằm trong volume `caddy_data`; giữ lại để không bị Let's Encrypt giới hạn khi tạo lại container.
 - Backup MongoDB/Redis bằng tay: xem [local-development.md](local-development.md#dữ-liệu-và-rollback).
-- **Chưa có:** backup định kỳ (MongoDB, Redis, Cassandra, HDFS), giám sát/cảnh báo ngoài `/health`, tự quay lại
-  bản cũ khi deploy hỏng.
+- **Chưa có:** backup định kỳ (MongoDB, Redis, Cassandra, HDFS), cảnh báo tự động (giám sát có dashboard nhưng chưa
+  có alert), tự quay lại bản cũ khi deploy hỏng.
 
 ## Tự cập nhật từ GitHub
 
@@ -168,6 +169,7 @@ identity Infisical role **Viewer** (mục [Lưu env trên Infisical](#lưu-env-t
 ```bash
 deploy/setup-github-deploy.sh -i ~/.ssh/<khóa-VM>.pem azureuser@<IP-public-của-VM>        # tham số make mặc định
 deploy/setup-github-deploy.sh -i ~/.ssh/<khóa-VM>.pem azureuser@<IP> CLOUD=lake PIPELINE=1  # hoặc tự chọn
+deploy/setup-github-deploy.sh -i ~/.ssh/<khóa-VM>.pem azureuser@<IP> CLOUD=1 PIPELINE=1 SERVER=1 MONITORING=1  # thêm Grafana
 ```
 
 `-i` là file `.pem` Azure cho tải lúc tạo VM (bỏ trống nếu VM nhận khóa mặc định `~/.ssh/id_*`); quyền quá mở thì

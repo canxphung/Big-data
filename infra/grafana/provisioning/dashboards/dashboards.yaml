@@ -1,0 +1,13 @@
+# Nạp mọi file JSON trong infra/grafana/dashboards (mount vào /etc/grafana/dashboards).
+# Sửa trên giao diện không lưu được: sửa xong thì Export JSON, chép đè file trong repo.
+apiVersion: 1
+
+providers:
+  - name: giam-sat-he-thong
+    folder: Giám sát hệ thống
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

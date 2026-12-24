@@ -706,6 +706,125 @@ services:
     networks: [iot_network]
     restart: unless-stopped
 
+  # --- Giám sát (profile `monitoring`, `make up MONITORING=1`; docs/runbooks/monitoring.md) ---
+  # Prometheus thu số liệu từ api_gateway, mqtt_bridge (chỉ có khi PIPELINE=1), cAdvisor (từng container) và
+  # node_exporter (máy chủ); Grafana vẽ dashboard từ infra/grafana. Không service nào khác phải đổi.
+
+  prometheus:
+    logging: *default-logging
+    profiles: [monitoring]
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Xóa dữ liệu cũ hơn 15 ngày hoặc khi vượt 2 GB, điều nào tới trước.
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PUBLISH_PORT:-9090}:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:9090/-/ready]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 512m
+    networks: [iot_network]
+    restart: unless-stopped
+
+  grafana:
+    logging: *default-logging
+    profiles: [monitoring]
+    image: grafana/grafana:13.4.1
+    # Thiếu mật khẩu thì Grafana tạo admin/admin, trên server là cửa mở. Không dùng `:?` được: Compose nội suy cả
+    # service của profile không bật, nên mọi `make up` sẽ đòi biến này. Tự kiểm rồi mới chạy /run.sh (entrypoint gốc).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$GF_SECURITY_ADMIN_PASSWORD" ]; then
+          echo "GRAFANA_ADMIN_PASSWORD chưa đặt trong .env - chạy make bootstrap" >&2
+          exit 1
+        fi
+        exec /run.sh
+    ports:
+      - "127.0.0.1:${GRAFANA_PUBLISH_PORT:-3001}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Chỉ có hiệu lực khi volume grafana_data được tạo lần đầu; đổi sau đó: docs/runbooks/monitoring.md.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      # Luôn nằm dưới /grafana/ để local và server (Caddy chuyển /grafana/*) giống nhau; server.yaml đổi ROOT_URL.
+      GF_SERVER_ROOT_URL: http://localhost:${GRAFANA_PUBLISH_PORT:-3001}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:3000/grafana/api/health]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    mem_limit: 384m
+    networks: [iot_network]
+    restart: unless-stopped
+
+  # CPU/RAM/mạng của từng container. Đọc cgroup và Docker socket của máy chủ (chỉ đọc), không mở cổng ra host.
+  cadvisor:
+    logging: *default-logging
+    profiles: [monitoring]
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --enable_metrics=cpu,memory,network
+      # Chỉ giữ hai nhãn compose làm nhãn Prometheus (dashboard nhóm theo tên service), không chép mọi label/env.
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    mem_limit: 256m
+    networks: [iot_network]
+    restart: unless-stopped
+
+  # CPU, RAM, đĩa, load của máy chủ. Mạng của nó là mạng container, nên không lấy số mạng máy chủ từ đây.
+  node_exporter:
+    logging: *default-logging
+    profiles: [monitoring]
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:9100/metrics]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 128m
+    networks: [iot_network]
+    restart: unless-stopped
+
 networks:
   iot_network:
     driver: bridge
@@ -724,3 +843,5 @@ volumes:
   cassandra_data:
   hdfs_namenode:
   hdfs_datanode:
+  prometheus_data:
+  grafana_data:

@@ -8,6 +8,8 @@ AI ?= 0
 export VITE_AI_ENABLED := $(if $(filter 1,$(AI)),true,false)
 PIPELINE ?= 0
 SERVER ?= 0
+# MONITORING=1: thêm Prometheus + Grafana + cAdvisor + node_exporter (profile monitoring, docs/runbooks/monitoring.md).
+MONITORING ?= 0
 DEV_SMALL ?= 0
 # CLOUD: phần nào dùng dịch vụ cloud thay container local (docs/runbooks/cloud-deployment.md). 0 = không, 1 = tất cả, hoặc
 # liệt kê, ví dụ CLOUD=lake hay CLOUD=lake,redis. Địa chỉ và thông tin đăng nhập nằm trong .env.
@@ -23,7 +25,7 @@ $(error AI=1 chưa chạy được với CLOUD=redis: AI Service chỉ nối đ�
 endif
 # Lệnh chạy job một lần (batch, verify) cũng phải mang overlay cloud: compose.yaml chỉ biết container local.
 CLOUD_FILES = $(foreach part,$(CLOUD_ON),-f infra/compose/cloud-$(part).yaml)
-COMPOSE = docker compose -f compose.yaml $(CLOUD_FILES) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline)
+COMPOSE = docker compose -f compose.yaml $(CLOUD_FILES) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline) $(if $(filter 1,$(MONITORING)),--profile monitoring)
 
 .PHONY: cloud-check help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop agc-data replay-agc replay-agc-stop env-push env-pull env-check
 
@@ -50,6 +52,7 @@ help:
 	@echo "  make build           - Build selected images"
 	@echo "  make up              - Build and start healthy services (MODE=bigdata, AI=0, PIPELINE=0, SERVER=0)"
 	@echo "                         SERVER=1: chỉ Caddy mở 80/443 với HTTPS cho DOMAIN (xem docs/runbooks/server-deployment.md)"
+	@echo "                         MONITORING=1: Prometheus + Grafana ở localhost:3001/grafana/, hoặc https://DOMAIN/grafana/ khi SERVER=1"
 	@echo "                         CLOUD=1 hoặc CLOUD=lake,kafka,cassandra,redis,mongo: dùng dịch vụ cloud (docs/runbooks/cloud-deployment.md)"
 	@echo "  make cloud-check CLOUD=... - Thử từng dịch vụ cloud trước khi make up (phần cassandra có tạo keyspace/bảng nếu chưa có)"
 	@echo "  make smoke           - Build/test an isolated stack, including Redis recovery"

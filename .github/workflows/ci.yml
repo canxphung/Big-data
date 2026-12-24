@@ -45,14 +45,20 @@ jobs:
             auth:
               - 'services/auth/**'
               - '.github/workflows/ci.yml'
-            # tests/unit còn kiểm overlay cloud (test_cloud_mode), .env.example (test_env_examples), script vận hành
-            # và deploy/vm-deploy.sh (test_vm_deploy): đổi các file đó cũng phải chạy lại.
+            # tests/unit còn kiểm overlay cloud (test_cloud_mode), .env.example (test_env_examples), script vận hành,
+            # deploy/vm-deploy.sh (test_vm_deploy) và cấu hình giám sát khớp metric thật (test_monitoring): đổi các file
+            # đó cũng phải chạy lại.
             python:
               - 'services/core-operations/**'
               - 'tests/unit/**'
               - 'packages/contracts/**'
               - 'compose.yaml'
               - 'infra/compose/**'
+              - 'infra/caddy/**'
+              - 'infra/prometheus/**'
+              - 'infra/grafana/**'
+              - 'services/api-gateway/internal/middleware/metrics.go'
+              - 'bigdata/ingestion/mqtt_bridge/**'
               - 'Makefile'
               - '.env.example'
               - 'scripts/**'

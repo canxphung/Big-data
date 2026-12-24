@@ -113,4 +113,10 @@ elif [ "$PG_VALUE" = "postgres" ]; then
   echo "WARNING: POSTGRES_PASSWORD is the default 'postgres'. Fine locally; use a strong value on a server."
 fi
 
+# Grafana (chỉ MONITORING=1): sinh khi trống. Grafana chỉ đọc mật khẩu này lúc volume grafana_data được tạo lần đầu.
+if [ -z "$(env_value .env GRAFANA_ADMIN_PASSWORD)" ]; then
+  set_env_value .env GRAFANA_ADMIN_PASSWORD "$(random_hex 24)"
+  echo "Set GRAFANA_ADMIN_PASSWORD in .env (generated, not printed; user admin)"
+fi
+
 echo "=== Bootstrap completed successfully ==="
