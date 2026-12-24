@@ -9,6 +9,7 @@ from typing import Callable, Dict, Iterable, Optional
 
 import paho.mqtt.client as mqtt
 
+from .faults import CONTROL_NODE
 from .simulation import Node, Outgoing
 
 logger = logging.getLogger(__name__)
@@ -31,14 +32,47 @@ class MqttPublisher:
         self.published = 0
         self.dropped = 0
 
-    def start(self, nodes: Iterable[Node], on_command: Callable[[str, bytes, Callable[[], None]], None]) -> None:
+    def start(
+        self,
+        nodes: Iterable[Node],
+        on_command: Callable[[str, bytes, Callable[[], None]], None],
+        *,
+        topology_topic: Optional[str] = None,
+        on_topology: Optional[Callable[[bytes, Callable[[], None]], None]] = None,
+    ) -> None:
+        self._open_nodes(nodes, on_command, topology_topic=topology_topic, on_topology=on_topology)
+        logger.info("Opened %d MQTT connections to %s:%s", len(self.clients), self.host, self.port)
+
+    def ensure_nodes(
+        self,
+        nodes: Iterable[Node],
+        on_command: Callable[[str, bytes, Callable[[], None]], None],
+    ) -> None:
+        """Mở kết nối MQTT cho các node vừa được thêm động (bỏ qua node đã kết nối)."""
+        fresh = [node for node in nodes if node.key not in self.clients]
+        if not fresh:
+            return
+        self._open_nodes(fresh, on_command)
+        logger.info("Opened %d dynamic MQTT connections", len(fresh))
+
+    def _open_nodes(
+        self,
+        nodes: Iterable[Node],
+        on_command: Callable[[str, bytes, Callable[[], None]], None],
+        *,
+        topology_topic: Optional[str] = None,
+        on_topology: Optional[Callable[[bytes, Callable[[], None]], None]] = None,
+    ) -> None:
         for node in nodes:
+            if node.key in self.clients:
+                continue
+            extra_topic = topology_topic if node.key == CONTROL_NODE and topology_topic and on_topology else None
             client_id = f"{self.client_prefix}-{node.key.replace('/', '-')}"
             # Session bền: lệnh QoS 1 gửi lúc simulator khởi động lại vẫn được broker giữ. Node nhận lệnh
             # dùng manual ACK: chỉ PUBACK sau khi lệnh đã được xử lý và lưu bền (runner), nên lệnh không mất
             # khi simulator chết giữa chừng; broker gửi lại và chống trùng giữ cho lệnh không chạy hai lần.
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, clean_session=False,
-                                 manual_ack=bool(node.command_topic))
+                                 manual_ack=bool(node.command_topic or extra_topic))
             client.will_set(node.status_topic, "offline", qos=1, retain=True)
             if self.username:
                 client.username_pw_set(self.username, self.password)
@@ -46,19 +80,24 @@ class MqttPublisher:
                 client.tls_set()
             client.max_queued_messages_set(self.max_queued_messages)
             client.reconnect_delay_set(min_delay=1, max_delay=30)
-            client.on_connect = self._make_on_connect(node)
+            client.on_connect = self._make_on_connect(node, extra_topic)
             client.on_disconnect = self._make_on_disconnect(node)
-            if node.command_topic:
-                client.on_message = lambda c, _u, msg, key=node.key: on_command(
-                    key, msg.payload, lambda mid=msg.mid, qos=msg.qos, c=c: c.ack(mid, qos))
+            if node.command_topic or extra_topic:
+                def on_message(c, _u, msg, key=node.key, topo_topic=extra_topic):
+                    ack = lambda mid=msg.mid, qos=msg.qos, c=c: c.ack(mid, qos)
+                    if topo_topic and msg.topic == topo_topic and on_topology is not None:
+                        on_topology(msg.payload, ack)
+                    else:
+                        on_command(key, msg.payload, ack)
+                client.on_message = on_message
             client.connect_async(self.host, self.port, keepalive=30)
             client.loop_start()
-            self.clients[node.key] = client
-            self.nodes[node.key] = node
-        logger.info("Opened %d MQTT connections to %s:%s", len(self.clients), self.host, self.port)
+            with self._lock:
+                self.clients[node.key] = client
+                self.nodes[node.key] = node
 
     @staticmethod
-    def _make_on_connect(node: Node):
+    def _make_on_connect(node: Node, extra_topic: Optional[str] = None):
         def on_connect(client, _userdata, _flags, reason_code, _properties):
             if reason_code.is_failure:
                 logger.error("MQTT connect failed for %s: %s", node.key, reason_code)
@@ -67,6 +106,9 @@ class MqttPublisher:
             if node.command_topic:
                 client.subscribe(node.command_topic, qos=1)
                 logger.info("%s subscribed to %s", node.key, node.command_topic)
+            if extra_topic:
+                client.subscribe(extra_topic, qos=1)
+                logger.info("%s subscribed to %s", node.key, extra_topic)
         return on_connect
 
     @staticmethod
@@ -77,7 +119,13 @@ class MqttPublisher:
         return on_disconnect
 
     def publish(self, out: Outgoing) -> None:
-        info = self.clients[out.node].publish(out.topic, out.payload, qos=out.qos, retain=out.retain)
+        client = self.clients.get(out.node)
+        if client is None:
+            with self._lock:
+                self.dropped += 1
+            logger.error("MQTT client missing for node %s; dropped=%d", out.node, self.dropped)
+            return
+        info = client.publish(out.topic, out.payload, qos=out.qos, retain=out.retain)
         with self._lock:
             # NO_CONN với QoS ≥ 1 nghĩa là đã xếp hàng chờ nối lại; QUEUE_SIZE là bị từ chối.
             if info.rc in (mqtt.MQTT_ERR_SUCCESS, mqtt.MQTT_ERR_NO_CONN):

@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, StaleBanner } from '../../components/ui/StateBl
 import { useAuth } from '../../contexts/authContextStore';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getActiveAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
+import { resolveConnectionStatus } from '../../utils/greenhouseService';
 import AlertsPanel from './AlertsPanel';
 import DailyStatsPanel from './DailyStatsPanel';
 import HistoryChart from './HistoryChart';
@@ -50,6 +51,11 @@ const ZoneDetail = () => {
     [catalog]
   );
   const greenhouses = useMemo(() => zonesResponse?.greenhouses || [], [zonesResponse]);
+  const zoneMeta = useMemo(() => {
+    const house = greenhouses.find((g) => g.greenhouse_id === gh);
+    return house?.zones?.find((z) => z.zone_id === zone) || null;
+  }, [greenhouses, gh, zone]);
+  const connStatus = zoneMeta ? resolveConnectionStatus(zoneMeta) : null;
   const zoneAlerts = useMemo(
     () => (activeAlerts || []).filter((a) => !a.zone_id || a.zone_id === zone),
     [activeAlerts, zone]
@@ -72,15 +78,19 @@ const ZoneDetail = () => {
         </Link>
         <span aria-hidden="true">/</span>
         <Link to="/bigdata" className="font-semibold text-accent-700 hover:underline">
-          12 Zone
+          Khu vực
         </Link>
         <span aria-hidden="true">/</span>
         <span className="font-semibold text-ink">{gh} / {zone}</span>
       </div>
 
       <PageHeader
-        title={`Chi tiết zone ${gh} / ${zone}`}
-        description="Số đo tức thời từ Redis (Spark Q5), điều khiển bơm và lịch sử cảm biến."
+        title={`Chi tiết zone ${gh} / ${zone}${zoneMeta?.name ? ` · ${zoneMeta.name}` : ''}`}
+        description={
+          zoneMeta?.crop_type
+            ? `Loại cây trồng: ${zoneMeta.crop_type}. Số đo tức thời từ Redis (Spark Q5), điều khiển bơm và lịch sử cảm biến.`
+            : 'Số đo tức thời từ Redis (Spark Q5), điều khiển bơm và lịch sử cảm biến.'
+        }
         meta={(
           <>
             {error ? <WifiOff size={15} aria-hidden="true" /> : <Wifi size={15} aria-hidden="true" />}
@@ -107,7 +117,7 @@ const ZoneDetail = () => {
                   <optgroup key={g.greenhouse_id} label={g.greenhouse_id}>
                     {g.zones.map((z) => (
                       <option key={z.zone_id} value={`${g.greenhouse_id}/${z.zone_id}`}>
-                        {g.greenhouse_id} / {z.zone_id}
+                        {g.greenhouse_id} / {z.zone_id}{z.name ? ` — ${z.name}` : ''}{z.paused ? ' (tạm ngừng)' : ''}
                       </option>
                     ))}
                   </optgroup>
@@ -124,7 +134,13 @@ const ZoneDetail = () => {
       />
 
       {error && <ErrorState message={errorMessage(error)} onRetry={refresh} />}
-      {stale && (
+      {connStatus === 'paused' && (
+        <StaleBanner message="Khu vực này đang tạm ngừng hoạt động. Dữ liệu cảm biến và lịch tưới tự động tạm dừng cho tới khi admin mở lại." />
+      )}
+      {connStatus === 'waiting' && (
+        <StaleBanner message="Khu vực đã được khai báo và đang chờ kết nối dữ liệu cảm biến đầu tiên từ thiết bị hoặc simulator." />
+      )}
+      {connStatus !== 'paused' && connStatus !== 'waiting' && stale && (
         <StaleBanner message="Zone chưa có số đo mới. Các giá trị bên dưới là bản lưu gần nhất." />
       )}
 

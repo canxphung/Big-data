@@ -1,5 +1,5 @@
 // src/pages/Home/Home.jsx
-// Trang Tổng quan toàn hệ thống (D6): tóm tắt sức khỏe 12 zone, pipeline, cảnh báo mở; bấm từng zone đi tới /zones/:gh/:zone.
+// Trang Tổng quan toàn hệ thống (D6): tóm tắt sức khỏe các khu vực nhà kính, pipeline, cảnh báo mở; bấm từng zone đi tới /zones/:gh/:zone.
 import React, { useCallback, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Activity, AlertTriangle, BellRing, CheckCircle, Clock, Gauge, LayoutGrid, RefreshCw, ShieldAlert, Wifi, WifiOff } from 'lucide-react';
@@ -15,6 +15,7 @@ import { EmptyState, ErrorState, StaleBanner } from '../../components/ui/StateBl
 import StatusBadge from '../../components/ui/StatusBadge';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getActiveAlerts, getCatalog, getPipelineMetrics, getZoneLatest, getZones } from '../../utils/bigdataService';
+import { formatGreenhouseHeading, resolveConnectionStatus } from '../../utils/greenhouseService';
 import ZoneCard from '../Zones/ZoneCard';
 import { formatAlertMessage, formatRuleLabel, statusStyle, timeFormatter } from '../Zones/zoneFormat';
 
@@ -92,13 +93,18 @@ const Home = () => {
     let totalZones = 0;
     let onlineZones = 0;
     let staleZones = 0;
+    let waitingZones = 0;
+    let pausedZones = 0;
     const alertCounts = {};
 
     for (const g of greenhouses) {
       for (const z of g.zones) {
         totalZones += 1;
-        if (z.is_stale) staleZones += 1;
-        else onlineZones += 1;
+        const conn = resolveConnectionStatus(z);
+        if (conn === 'online') onlineZones += 1;
+        else if (conn === 'waiting') waitingZones += 1;
+        else if (conn === 'paused') pausedZones += 1;
+        else staleZones += 1;
       }
     }
     for (const a of alerts) {
@@ -108,7 +114,7 @@ const Home = () => {
       if (a.severity === 'critical') alertCounts[key].critical += 1;
     }
 
-    return { totalZones, onlineZones, staleZones, alertCounts };
+    return { totalZones, onlineZones, staleZones, waitingZones, pausedZones, alertCounts };
   }, [greenhouses, alerts]);
 
   const criticalAlerts = alerts.filter((a) => a.severity === 'critical').length;
@@ -165,7 +171,11 @@ const Home = () => {
     <div className="space-y-6" data-dashboard>
       <PageHeader
         title="Tổng quan hệ thống"
-        description="Theo dõi nhanh toàn bộ 12 zone nhà kính, mực nước bồn chứa và cảnh báo đang mở."
+        description={
+          data
+            ? `Theo dõi nhanh toàn bộ ${summary.totalZones} khu vực nhà kính, mực nước bồn chứa và cảnh báo đang mở.`
+            : 'Theo dõi nhanh toàn bộ khu vực nhà kính, mực nước bồn chứa và cảnh báo đang mở.'
+        }
         meta={(
           <>
             {error ? <WifiOff size={15} aria-hidden="true" /> : <Wifi size={15} aria-hidden="true" />}
@@ -211,7 +221,13 @@ const Home = () => {
         <StatCard
           label="Zone trực tuyến"
           value={data ? `${summary.onlineZones}/${summary.totalZones}` : '—'}
-          sub={summary.staleZones > 0 ? `${summary.staleZones} zone mất tín hiệu` : 'Đủ tín hiệu'}
+          sub={
+            [
+              summary.staleZones > 0 ? `${summary.staleZones} mất tín hiệu` : null,
+              summary.waitingZones > 0 ? `${summary.waitingZones} chờ kết nối` : null,
+              summary.pausedZones > 0 ? `${summary.pausedZones} tạm ngừng` : null,
+            ].filter(Boolean).join(' · ') || 'Đủ tín hiệu'
+          }
           icon={Activity}
           toneClass={summary.onlineZones === summary.totalZones && summary.totalZones > 0 ? 'text-status-ok-text' : 'text-status-warning-text'}
         />
@@ -256,7 +272,7 @@ const Home = () => {
             <section key={g.greenhouse_id} className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
-                  <span>Nhà kính {g.greenhouse_id}</span>
+                  <span>{formatGreenhouseHeading(g)}</span>
                   {summary.alertCounts[g.greenhouse_id] && (
                     <StatusBadge
                       status={summary.alertCounts[g.greenhouse_id].critical ? 'critical' : 'warning'}

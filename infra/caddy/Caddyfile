@@ -1,4 +1,5 @@
-# Reverse proxy biên cho server: HTTPS tự động (Let's Encrypt) cho {$DOMAIN}, chuyển tiếp tới web.
+# Reverse proxy biên cho server: HTTPS tự động (Let's Encrypt) cho {$DOMAIN}, chuyển tiếp tới web
+# (và Grafana ở /grafana/ khi MONITORING=1, docs/runbooks/monitoring.md).
 # DOMAIN phải trỏ DNS về IP server và cổng 80/443 phải mở để xin chứng chỉ.
 # DOMAIN=localhost: Caddy dùng CA nội bộ (chứng chỉ tự ký) để thử trên máy.
 #
@@ -16,5 +17,13 @@
 		-Server
 	}
 
-	reverse_proxy web:80
+	# Grafana (make up MONITORING=1), có màn đăng nhập riêng. Không bật giám sát thì đường này trả 502.
+	redir /grafana /grafana/ 308
+	handle /grafana/* {
+		reverse_proxy grafana:3000
+	}
+
+	handle {
+		reverse_proxy web:80
+	}
 }

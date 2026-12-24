@@ -19,6 +19,7 @@ import {
   TrendingUp,
   User,
   Users,
+  Warehouse,
   Waves,
   X,
 } from "lucide-react";
@@ -41,7 +42,7 @@ const NAV_GROUPS = [
     label: "Giám sát",
     items: [
       { name: "Tổng quan", path: "/", icon: LayoutDashboard, permission: PERMISSIONS.VIEW_DASHBOARD },
-      { name: "12 Zone", path: "/bigdata", icon: LayoutGrid, permission: PERMISSIONS.VIEW_DASHBOARD },
+      { name: "Khu vực", path: "/bigdata", icon: LayoutGrid, permission: PERMISSIONS.VIEW_DASHBOARD },
       { name: "Cảnh báo", path: "/alerts", icon: BellRing, permission: PERMISSIONS.VIEW_DASHBOARD },
     ],
   },
@@ -70,6 +71,7 @@ const NAV_GROUPS = [
   {
     label: "Hệ thống",
     items: [
+      { name: "Nhà kính", path: "/greenhouses", icon: Warehouse, adminOnly: true },
       { name: "Người dùng", path: "/admin", icon: Users, adminOnly: true },
       { name: "Hồ sơ", path: "/profile", icon: User, permission: PERMISSIONS.EDIT_PROFILE },
     ],
@@ -78,7 +80,7 @@ const NAV_GROUPS = [
 
 const ROUTE_TITLES = {
   "/": "Tổng quan hệ thống",
-  "/bigdata": "Giám sát 12 zone",
+  "/bigdata": "Giám sát khu vực",
   "/alerts": "Cảnh báo hệ thống",
   "/schedule": "Lịch tưới tự động",
   "/audit-log": "Nhật ký điều khiển",
@@ -89,6 +91,7 @@ const ROUTE_TITLES = {
   "/ai-recommendations": "Khuyến nghị tưới AI",
   "/advanced-analytics": "Phân tích nâng cao",
   "/admin": "Quản lý người dùng",
+  "/greenhouses": "Quản lý nhà kính",
   "/profile": "Hồ sơ cá nhân",
   "/about": "Giới thiệu hệ thống",
 };

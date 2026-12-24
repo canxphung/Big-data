@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowUpRight, Droplet } from 'lucide-react';
 import { Select } from '../../components/ui/Field';
 import { dryZones, tankOf, usable } from '../../utils/irrigation';
+import { resolveConnectionStatus } from '../../utils/greenhouseService';
 import { formatValue } from './zoneFormat';
 import TankLevel from './TankLevel';
 
@@ -13,6 +14,7 @@ export default function FieldOverview({ greenhouses, latest, sensors, onSelect, 
   const sensor = sensors[type];
   const options = Object.values(sensors).filter(s => s.scope === 'zone');
   const cell = (gh, z) => {
+    if (resolveConnectionStatus(z) === 'paused') return null;
     const point = latest[gh + '/' + z.zone_id]?.readings?.[type];
     return !offline && !z.is_stale && usable(point) ? point.value : null;
   };
@@ -41,15 +43,22 @@ export default function FieldOverview({ greenhouses, latest, sensors, onSelect, 
             </div>
             <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
               {g.zones.map(z => {
+                const conn = resolveConnectionStatus(z);
                 const value = cell(g.greenhouse_id, z);
                 const index = hi === lo ? 2 : Math.round((value - lo) / (hi - lo) * (ramp.length - 1));
+                const emptyLabel = conn === 'paused' ? 'Tạm ngừng' : conn === 'waiting' ? 'Chờ kết nối' : 'Thiếu số đo mới';
                 return (
                   <button type="button" key={z.zone_id} onClick={() => onSelect(g.greenhouse_id, z.zone_id)}
-                    aria-label={g.greenhouse_id + ' / ' + z.zone_id + ' · ' + (value === null ? 'Thiếu số đo mới' : formatValue(type, value) + ' ' + sensor.unit)}
+                    aria-label={g.greenhouse_id + ' / ' + z.zone_id + (z.name ? ' (' + z.name + ')' : '') + ' · ' + (value === null ? emptyLabel : formatValue(type, value) + ' ' + sensor.unit)}
                     style={value !== null ? { backgroundColor: ramp[index], color: index >= 4 ? 'white' : '#0f172a' } : undefined}
                     className="flex min-h-16 flex-col items-start justify-center rounded-md bg-surface-muted px-3 text-left text-ink-subtle hover:ring-2 hover:ring-brand-700">
-                    <span className="flex w-full justify-between text-xs font-semibold">{z.zone_id}<ArrowUpRight size={14} /></span>
-                    <span className="text-lg font-bold tabular-nums">{formatValue(type, value)}</span>
+                    <span className="flex w-full justify-between text-xs font-semibold">
+                      <span className="truncate">{z.zone_id}{z.name ? ` · ${z.name}` : ''}</span>
+                      <ArrowUpRight size={14} className="shrink-0" />
+                    </span>
+                    <span className="text-lg font-bold tabular-nums">
+                      {value !== null ? formatValue(type, value) : (conn === 'paused' || conn === 'waiting' ? emptyLabel : '—')}
+                    </span>
                   </button>
                 );
               })}

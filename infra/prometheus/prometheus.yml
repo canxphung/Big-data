@@ -1,0 +1,29 @@
+# Prometheus của profile monitoring (`make up MONITORING=1`; docs/runbooks/monitoring.md).
+# Host là tên service trong compose.yaml (cùng mạng iot_network). Target của service không chạy sẽ báo down (up = 0).
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # api_gateway_requests_total, api_gateway_request_duration_seconds, api_gateway_requests_in_flight, Go runtime.
+  - job_name: api_gateway
+    static_configs:
+      - targets: ["api_gateway:8000"]
+
+  # bridge_* (bigdata/ingestion/README.md, mục Metrics và health). Chỉ có khi PIPELINE=1.
+  - job_name: mqtt_bridge
+    static_configs:
+      - targets: ["mqtt_bridge:9108"]
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  - job_name: node
+    static_configs:
+      - targets: ["node_exporter:9100"]

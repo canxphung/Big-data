@@ -86,6 +86,7 @@ def main() -> None:
         faults=FaultConfig.from_env(os.environ, run_id=""),
         publish_scale=publish_scale,
         manual_off_hold_s=_env_float("SIM_MANUAL_OFF_HOLD_S", DEFAULT_MANUAL_OFF_HOLD_S),
+        topology_sync_enabled=False if args.dry_run else _env_bool("SIM_TOPOLOGY_SYNC", True),
     )
     rate = sum(1 / d.publish_period_s for d in sim.devices)
     log.info("catalog %s, %d greenhouse × %d zone ×%.3g tần suất → %d luồng, ≈%.1f msg/s, boot_id=%s, primary=%s, UTC%+g (%s)",
@@ -101,6 +102,7 @@ def main() -> None:
     else:
         log.info("chèn lỗi ngẫu nhiên tắt (SIM_FAULTS)")
     log.info("lệnh chèn lỗi qua MQTT sim/fault/inject: %s", "bật" if fc.commands_enabled else "tắt")
+    log.info("đồng bộ topology động qua MQTT sim/topology/config: %s", "bật" if sim.topology_sync_enabled else "tắt")
 
     store = None
     state_file = os.getenv("SIM_STATE_FILE", "").strip()

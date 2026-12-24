@@ -17,9 +17,11 @@ from redis.exceptions import WatchError
 class RedisDocumentStore:
     KEY = "core:document_store:v1"
 
-    def __init__(self, base_path: str = ""):
-        from src.infrastructure.database.connections import get_redis_client
-        self.redis_client = get_redis_client()
+    def __init__(self, base_path: str = "", redis_client: Any = None):
+        if redis_client is None:
+            from src.infrastructure.database.connections import get_redis_client
+            redis_client = get_redis_client()
+        self.redis_client = redis_client
         self.base_path = base_path or ""
 
     def _parts(self, path):

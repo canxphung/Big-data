@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 from typing import Callable, Iterable, Optional
 
+from .faults import TOPOLOGY_TOPIC
 from .simulation import Node, Outgoing, Simulation
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,13 @@ class StdoutPublisher:
         self.published = 0
         self.dropped = 0
 
-    def start(self, nodes: Iterable[Node], on_command: Callable[[str, bytes, Callable[[], None]], None]) -> None:
+    def start(self, nodes: Iterable[Node], on_command: Callable[[str, bytes, Callable[[], None]], None],
+              *, topology_topic: Optional[str] = None,
+              on_topology: Optional[Callable[[bytes, Callable[[], None]], None]] = None) -> None:
+        pass
+
+    def ensure_nodes(self, nodes: Iterable[Node],
+                     on_command: Callable[[str, bytes, Callable[[], None]], None]) -> None:
         pass
 
     def publish(self, out: Outgoing) -> None:
@@ -48,7 +55,17 @@ def run_realtime(sim: Simulation, publisher, stop: threading.Event, duration_s: 
     Lưu lỗi thì exception lan ra: không phản hồi, không ACK điều chưa lưu được.
     """
     commands: "queue.Queue[tuple]" = queue.Queue()
-    publisher.start(sim.nodes.values(), lambda node, payload, ack: commands.put((node, payload, ack)))
+    topology_updates: "queue.Queue[tuple]" = queue.Queue()
+    on_command = lambda node, payload, ack: commands.put((node, payload, ack))
+    if sim.topology_sync_enabled:
+        publisher.start(
+            sim.nodes.values(),
+            on_command,
+            topology_topic=TOPOLOGY_TOPIC,
+            on_topology=lambda payload, ack: topology_updates.put((payload, ack)),
+        )
+    else:
+        publisher.start(sim.nodes.values(), on_command)
 
     def persist() -> None:
         if store is not None and sim.take_command_state_dirty():
@@ -62,6 +79,18 @@ def run_realtime(sim: Simulation, publisher, stop: threading.Event, duration_s: 
         next_stats = started + STATS_INTERVAL_S
         while not stop.is_set():
             now = utc_now()
+            while True:  # cấu hình topology retained từ admin (`sim/topology/config`)
+                try:
+                    payload, ack = topology_updates.get_nowait()
+                except queue.Empty:
+                    break
+                new_nodes, outs = sim.apply_topology_config(payload)
+                if new_nodes and hasattr(publisher, "ensure_nodes"):
+                    publisher.ensure_nodes(new_nodes, on_command)
+                persist()
+                for out in outs:
+                    publisher.publish(out)
+                ack()
             while True:  # lệnh đến từ luồng MQTT; xử lý trên luồng chính cùng mô hình
                 try:
                     node, payload, ack = commands.get_nowait()

@@ -86,6 +86,13 @@ export const API_ENDPOINTS = {
       DAILY_STATS: `/core-operations/bigdata/daily-stats`,
       PIPELINE_METRICS: `/core-operations/bigdata/pipeline/metrics`,
     },
+    GREENHOUSES: {
+      BASE: `/core-operations/greenhouses`,
+      BY_ID: (gh) => `/core-operations/greenhouses/${gh}`,
+      ZONES: (gh) => `/core-operations/greenhouses/${gh}/zones`,
+      ZONE_BY_ID: (gh, zone) => `/core-operations/greenhouses/${gh}/zones/${zone}`,
+      SYNC_SIMULATOR: `/core-operations/greenhouses/sync-simulator`,
+    },
     SIMULATOR_FAULTS: "/core-operations/simulator/faults",
     // Health & Version
     HEALTH: `/core-operations/health`,

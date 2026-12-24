@@ -107,6 +107,11 @@ class ServiceFactory:
             logger.info(f"Using RedisDocumentStore for '{base_path}'")
         return self.services[service_key]
 
+    def create_greenhouse_registry(self):
+        """Kho đăng ký nhà kính/khu vực trên RedisDocumentStore (dùng chung redis_client của factory)."""
+        from src.adapters.bigdata.greenhouse_registry import GreenhouseRegistry
+        return GreenhouseRegistry(redis_client=self.create_redis_client())
+
     def _device_client(self):
         """Một client phục vụ cả SensorSource lẫn ActuatorGateway."""
         if 'device_client' not in self.services:

@@ -105,6 +105,30 @@ class GreenhouseModel:
         self.auto_refill = auto_refill
 
     @classmethod
+    def _make_zone_state(cls, gh_id: str, zone_id: str, sun: float, cloud: float,
+                         rng: random.Random) -> ZoneState:
+        light_factor = rng.uniform(0.85, 1.0)
+        offset = rng.uniform(-1.0, 1.0)
+        ratio = sun * cloud * light_factor
+        # Khởi tạo gần cân bằng của thời điểm bắt đầu để không có quá độ giả.
+        temperature = T_NIGHT + (T_DAY - T_NIGHT) * ratio + offset
+        return ZoneState(
+            greenhouse_id=gh_id,
+            zone_id=zone_id,
+            light_factor=light_factor,
+            temperature_offset=offset,
+            temperature=temperature,
+            humidity=_clamp(85 - 2.5 * (temperature - T_NIGHT), 20, 98),
+            soil_moisture=rng.uniform(40, 65),
+            soil_temperature=SOIL_TEMPERATURE_MEAN
+            + SOIL_TEMPERATURE_AMPLITUDE * (temperature - SOIL_TEMPERATURE_MEAN),
+            co2=CO2_NIGHT - CO2_LIGHT_DROP * ratio,
+            soil_ph=_clamp(rng.gauss(PH_MEAN, 0.1), 5.8, 6.8),
+            soil_ec=rng.uniform(1.2, 2.2),
+            light=LIGHT_MAX_LUX * ratio,
+        )
+
+    @classmethod
     def create(cls, greenhouse_count: int, zones_per_greenhouse: int, rng: random.Random,
                start: datetime, tz_offset_hours: float = 7.0, auto_refill: bool = True) -> "GreenhouseModel":
         sun = sun_factor(start + timedelta(hours=tz_offset_hours))
@@ -112,30 +136,33 @@ class GreenhouseModel:
         for g in range(1, greenhouse_count + 1):
             gh_id = f"gh{g:02d}"
             cloud = rng.uniform(0.6, CLOUD_MAX)
-            zones = {}
-            for z in range(1, zones_per_greenhouse + 1):
-                light_factor = rng.uniform(0.85, 1.0)
-                offset = rng.uniform(-1.0, 1.0)
-                ratio = sun * cloud * light_factor
-                # Khởi tạo gần cân bằng của thời điểm bắt đầu để không có quá độ giả.
-                temperature = T_NIGHT + (T_DAY - T_NIGHT) * ratio + offset
-                zones[f"z{z}"] = ZoneState(
-                    greenhouse_id=gh_id,
-                    zone_id=f"z{z}",
-                    light_factor=light_factor,
-                    temperature_offset=offset,
-                    temperature=temperature,
-                    humidity=_clamp(85 - 2.5 * (temperature - T_NIGHT), 20, 98),
-                    soil_moisture=rng.uniform(40, 65),
-                    soil_temperature=SOIL_TEMPERATURE_MEAN
-                    + SOIL_TEMPERATURE_AMPLITUDE * (temperature - SOIL_TEMPERATURE_MEAN),
-                    co2=CO2_NIGHT - CO2_LIGHT_DROP * ratio,
-                    soil_ph=_clamp(rng.gauss(PH_MEAN, 0.1), 5.8, 6.8),
-                    soil_ec=rng.uniform(1.2, 2.2),
-                    light=LIGHT_MAX_LUX * ratio,
-                )
+            zones = {
+                f"z{z}": cls._make_zone_state(gh_id, f"z{z}", sun, cloud, rng)
+                for z in range(1, zones_per_greenhouse + 1)
+            }
             greenhouses.append(GreenhouseState(gh_id, zones, cloud))
         return cls(greenhouses, rng, tz_offset_hours, auto_refill)
+
+    def add_greenhouse(self, greenhouse_id: str, rng: random.Random) -> GreenhouseState:
+        """Thêm nhà kính mới (bồn nước đầy, cloud ngẫu nhiên). Đã có thì trả bản hiện tại."""
+        existing = self.greenhouses.get(greenhouse_id)
+        if existing is not None:
+            return existing
+        cloud = rng.uniform(0.6, CLOUD_MAX)
+        state = GreenhouseState(greenhouse_id, {}, cloud)
+        self.greenhouses[greenhouse_id] = state
+        return state
+
+    def add_zone(self, greenhouse_id: str, zone_id: str, rng: random.Random, now: datetime) -> ZoneState:
+        """Thêm zone mới vào nhà kính theo cân bằng vi khí hậu của `now` (tự tạo nhà kính nếu thiếu)."""
+        gh = self.add_greenhouse(greenhouse_id, rng)
+        existing = gh.zones.get(zone_id)
+        if existing is not None:
+            return existing
+        sun = sun_factor(now + self.tz_offset)
+        zone = self._make_zone_state(greenhouse_id, zone_id, sun, gh.cloud, rng)
+        gh.zones[zone_id] = zone
+        return zone
 
     def zone(self, greenhouse_id: str, zone_id: str) -> ZoneState:
         return self.greenhouses[greenhouse_id].zones[zone_id]

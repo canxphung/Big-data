@@ -37,6 +37,14 @@ services:
     ports: !reset []
   data_processor:
     ports: !reset []
+  # Giám sát (MONITORING=1): Grafana chỉ vào được qua Caddy ở https://DOMAIN/grafana/, Prometheus không ra ngoài.
+  grafana:
+    ports: !reset []
+    environment:
+      GF_SERVER_ROOT_URL: https://${DOMAIN}/grafana/
+      GF_SECURITY_COOKIE_SECURE: "true"
+  prometheus:
+    ports: !reset []
 
 volumes:
   caddy_data:

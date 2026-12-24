@@ -1,10 +1,10 @@
 // src/pages/Zones/ZonesDashboard.jsx
-// Trang /bigdata — giám sát 12 zone từ pipeline Big Data: lưới zone (Redis, Spark Q5) cập nhật mỗi 5 giây, chi tiết zone
-// đang chọn (10 cảm biến, bơm, lịch sử thô/aggregate, so sánh zone), bảng cảnh báo (Spark Q4) cập nhật mỗi 15 giây.
-// Danh sách zone lấy từ API, không ghi cứng.
+// Trang /bigdata — giám sát các khu vực nhà kính từ pipeline Big Data: lưới zone (Redis, Spark Q5) cập nhật mỗi 5 giây,
+// chi tiết zone đang chọn (10 cảm biến, bơm, lịch sử thô/aggregate, so sánh zone), bảng cảnh báo (Spark Q4).
+// Danh sách nhà kính & khu vực lấy động từ API (ghép active_zones + registry admin), không ghi cứng.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { ArrowRight, RefreshCw, Warehouse } from 'lucide-react';
 import PresentationButton from '../../components/PresentationButton';
 import FieldOverview from './FieldOverview';
 import TankLevel from './TankLevel';
@@ -17,6 +17,7 @@ import StatusBadge from '../../components/ui/StatusBadge';
 import { useAuth } from '../../contexts/authContextStore';
 import { usePolling } from '../../hooks/usePolling';
 import { errorMessage, getActiveAlerts, getCatalog, getZoneLatest, getZones } from '../../utils/bigdataService';
+import { formatGreenhouseHeading, resolveConnectionStatus } from '../../utils/greenhouseService';
 import ZoneCard from './ZoneCard';
 import SensorTile from './SensorTile';
 import DailyStatsPanel from './DailyStatsPanel';
@@ -53,8 +54,9 @@ async function fetchActiveAlerts(greenhouseIds, signal) {
 }
 
 const ZonesDashboard = () => {
-  const { hasRole } = useAuth();
+  const { hasRole, isAdmin } = useAuth();
   const canControl = hasRole('admin') || hasRole('manager');
+  const adminUser = isAdmin();
   const { data: catalog } = usePolling(getCatalog, 0);
   const { data, error, loading, lastUpdated, refresh } = usePolling(fetchOverview, REFRESH_MS);
   const [selected, setSelected] = useState(null); // { gh, zone }
@@ -94,11 +96,15 @@ const ZonesDashboard = () => {
   }, [greenhouses, selected]);
 
   const summary = useMemo(() => {
-    let total = 0; let online = 0; let warning = 0; let critical = 0;
+    let total = 0; let online = 0; let waiting = 0; let paused = 0; let warning = 0; let critical = 0;
     for (const g of greenhouses) {
       for (const z of g.zones) {
         total += 1;
-        if (!z.is_stale) online += 1;
+        const conn = resolveConnectionStatus(z);
+        if (conn === 'online') online += 1;
+        else if (conn === 'waiting') waiting += 1;
+        else if (conn === 'paused') paused += 1;
+        if (conn === 'paused') continue;
         for (const reading of Object.values(data.latest[`${g.greenhouse_id}/${z.zone_id}`]?.readings || {})) {
           if (!reading || reading.is_stale || reading.scope === 'greenhouse') continue;
           if (reading.status === 'warning') warning += 1;
@@ -106,8 +112,14 @@ const ZonesDashboard = () => {
         }
       }
     }
-    return { total, online, warning, critical };
+    return { total, online, waiting, paused, warning, critical };
   }, [greenhouses, data]);
+
+  const selectedZoneMeta = useMemo(() => {
+    if (!selected) return null;
+    const gh = greenhouses.find((g) => g.greenhouse_id === selected.gh);
+    return gh?.zones.find((z) => z.zone_id === selected.zone) || null;
+  }, [greenhouses, selected]);
 
   const selectedLatest = selected ? data?.latest[`${selected.gh}/${selected.zone}`] : null;
   const formatTime = timeFormatter(timeZone);
@@ -121,6 +133,15 @@ const ZonesDashboard = () => {
         meta={`Cập nhật mỗi ${REFRESH_MS / 1000} giây${lastUpdated ? ` · lần cuối ${formatTime(lastUpdated)}` : ''}`}
         actions={(
           <>
+          {adminUser && (
+            <Link
+              to="/greenhouses"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border-control bg-surface px-3.5 py-2 text-sm font-semibold text-ink hover:bg-surface-muted"
+            >
+              <Warehouse size={15} aria-hidden="true" />
+              <span>Quản lý nhà kính</span>
+            </Link>
+          )}
           <PresentationButton />
           <Button type="button" variant="secondary" onClick={refresh}>
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
@@ -145,6 +166,10 @@ const ZonesDashboard = () => {
           <StatCard
             label="Zone trực tuyến"
             value={`${summary.online}/${summary.total}`}
+            sub={[
+              summary.waiting > 0 ? `${summary.waiting} chờ kết nối` : null,
+              summary.paused > 0 ? `${summary.paused} tạm ngừng` : null,
+            ].filter(Boolean).join(' · ') || undefined}
             toneClass={summary.online === summary.total ? 'text-status-ok-text' : 'text-status-warning-text'}
           />
           <StatCard
@@ -191,7 +216,7 @@ const ZonesDashboard = () => {
             <section key={g.greenhouse_id}>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
-                  <span>Nhà kính {g.greenhouse_id}</span>
+                  <span>{formatGreenhouseHeading(g)}</span>
                   {alertCounts[g.greenhouse_id] && (
                     <StatusBadge
                       status={alertCounts[g.greenhouse_id].critical ? 'critical' : 'warning'}
@@ -219,6 +244,7 @@ const ZonesDashboard = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold text-ink">
               Xem nhanh {selected.gh} / {selected.zone}
+              {selectedZoneMeta?.name ? ` · ${selectedZoneMeta.name}` : ''}
               <span className="mt-0.5 block text-xs font-normal text-ink-subtle sm:ml-2 sm:mt-0 sm:inline">
                 Bấm vào một cảm biến để xem lịch sử
               </span>

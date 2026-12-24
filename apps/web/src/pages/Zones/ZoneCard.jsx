@@ -1,8 +1,9 @@
 // src/pages/Zones/ZoneCard.jsx
-// Thẻ tóm tắt một zone: online/stale, trạng thái nặng nhất và 4 chỉ số chính.
+// Thẻ tóm tắt một zone: online/waiting/stale/paused, tên/cây trồng, trạng thái nặng nhất và 4 chỉ số chính.
 import React from 'react';
-import { BellRing, Wifi, WifiOff } from 'lucide-react';
+import { BellRing, Clock, PauseCircle, Sprout, Wifi, WifiOff } from 'lucide-react';
 import StatusBadge from '../../components/ui/StatusBadge';
+import { connectionStatusMeta, resolveConnectionStatus } from '../../utils/greenhouseService';
 import { formatValue, statusStyle, worstStatus } from './zoneFormat';
 
 const KEY_SENSORS = [
@@ -16,7 +17,16 @@ const ZoneCard = ({ zone, latest, alerts, selected = false, onSelect }) => {
   const readings = latest?.readings || {};
   const worst = worstStatus(readings);
   const style = statusStyle(worst);
-  const online = !zone.is_stale;
+  const connStatus = resolveConnectionStatus(zone);
+  const connMeta = connectionStatusMeta(connStatus);
+  const online = connStatus === 'online';
+  const StatusIcon = connStatus === 'online'
+    ? Wifi
+    : connStatus === 'stale'
+      ? WifiOff
+      : connStatus === 'paused'
+        ? PauseCircle
+        : Clock;
 
   return (
     <button
@@ -25,23 +35,34 @@ const ZoneCard = ({ zone, latest, alerts, selected = false, onSelect }) => {
       aria-pressed={typeof selected === 'boolean' ? selected : undefined}
       className={`w-full rounded-xl border bg-surface p-4 text-left transition-shadow hover:shadow-sm ${
         selected ? 'border-brand-700 ring-2 ring-brand-700' : 'border-border'
-      }`}
+      } ${connStatus === 'paused' ? 'opacity-75' : ''}`}
     >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className={`h-2.5 w-2.5 rounded-full ${online ? style.dot : 'bg-border-strong'}`} aria-hidden="true" />
-          <span className="font-bold text-ink">Zone {zone.zone_id}</span>
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${online ? style.dot : connMeta.dotClass}`} aria-hidden="true" />
+            <span className="font-bold text-ink">Zone {zone.zone_id}</span>
+          </div>
+          {zone.name && (
+            <p className="mt-0.5 truncate pl-4 text-xs font-medium text-ink-muted">{zone.name}</p>
+          )}
+          {zone.crop_type && (
+            <p className="mt-1 inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+              <Sprout size={11} className="text-brand-700" aria-hidden="true" />
+              <span className="truncate">{zone.crop_type}</span>
+            </p>
+          )}
         </div>
-        <span className={`inline-flex items-center gap-1 text-xs font-semibold ${online ? 'text-status-ok-text' : 'text-ink-subtle'}`}>
-          {online ? <Wifi size={14} aria-hidden="true" /> : <WifiOff size={14} aria-hidden="true" />}
-          <span>{online ? 'Trực tuyến' : 'Mất tín hiệu'}</span>
+        <span className={`inline-flex shrink-0 items-center gap-1 text-xs font-semibold ${connMeta.textClass}`}>
+          <StatusIcon size={14} aria-hidden="true" />
+          <span>{connMeta.label}</span>
         </span>
       </div>
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
         {KEY_SENSORS.map(([sensor, label]) => {
           const reading = readings[sensor];
-          const isFresh = Boolean(reading && !reading.is_stale);
+          const isFresh = Boolean(reading && !reading.is_stale && connStatus !== 'paused');
           return (
             <div key={sensor} className="min-w-0">
               <dt className="truncate text-xs text-ink-subtle">{label}</dt>
@@ -55,7 +76,10 @@ const ZoneCard = ({ zone, latest, alerts, selected = false, onSelect }) => {
       </dl>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-        <StatusBadge status={online ? worst : 'unknown'} label={online ? undefined : 'Dữ liệu cũ'} />
+        <StatusBadge
+          status={online ? worst : connMeta.badgeStatus}
+          label={online ? undefined : connStatus === 'stale' ? 'Dữ liệu cũ' : connMeta.label}
+        />
         {alerts && (
           <span
             title={`${alerts.total} cảnh báo đang mở`}
