@@ -19,6 +19,7 @@ from src.adapters.bigdata.redis_latest_repository import latest_key
 from src.infrastructure.database.redis_document_store import RedisDocumentStore
 
 REGISTRY_PATH = "greenhouse_registry"
+GREENHOUSES_PATH = "greenhouses"
 REGISTRY_SCHEMA_VERSION = 1
 
 MAX_GREENHOUSES = 50
@@ -42,6 +43,44 @@ class RegistryNotFound(LookupError):
 
 class RegistryConflict(Exception):
     """Trùng mã nhà kính hoặc khu vực đã tồn tại (API trả 409)."""
+
+
+class RegistryStale(Exception):
+    """Người khác đã lưu bản ghi sau khi form được mở: `expected_revision` cũ (API trả 409)."""
+
+
+def _as_tree(value: Any) -> Dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _revision(record: Optional[Dict[str, Any]]) -> int:
+    """Bản ghi chưa có (nhà kính/zone chỉ có trong catalog) hoặc ghi trước khi có `revision` là phiên bản 0."""
+    try:
+        return int((record or {}).get("revision") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _check_revision(label: str, record: Optional[Dict[str, Any]], expected: Optional[int]) -> int:
+    current = _revision(record)
+    if expected is not None and expected != current:
+        raise RegistryStale(
+            f"{label} vừa được người khác lưu (phiên bản {current}, form đang mở là phiên bản {expected}). "
+            "Tải lại để xem thay đổi rồi sửa lại."
+        )
+    return current
+
+
+def _implicit_greenhouse(gh_id: str, now_iso: str) -> Dict[str, Any]:
+    """Bản ghi tạo ngầm khi lần đầu ghi vào nhà kính chỉ có trong catalog/telemetry: phiên bản 0 như chưa sửa."""
+    return {
+        "greenhouse_id": gh_id,
+        "name": f"Nhà kính {gh_id}",
+        "description": "",
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "zones": {},
+    }
 
 
 def _iso(moment: datetime) -> str:
@@ -212,6 +251,20 @@ class GreenhouseRegistry:
         meta = ((tree.get(gh) or {}).get("zones") or {}).get(zone)
         return isinstance(meta, dict) and meta.get("status") == STATUS_PAUSED
 
+    # --- Ghi: mỗi thao tác đọc–kiểm tra–ghi trong một giao dịch của RedisDocumentStore ---------------------------
+    #
+    # Hai admin (hai request, hai worker hay hai replica) ghi cùng lúc không làm mất dữ liệu của nhau:
+    # - kiểm tra trùng mã, giới hạn số lượng và chọn mã tự động dựa trên dữ liệu đúng lúc ghi;
+    # - sửa nhà kính chỉ ghi trường của nhà kính, sửa zone chỉ ghi zone đó, nên không xóa zone người khác vừa tạo;
+    # - `revision` của nhà kính/zone tăng mỗi lần sửa. Form gửi kèm `expected_revision` (số đã thấy khi mở form):
+    #   nếu người khác đã lưu trước thì báo RegistryStale (409) thay vì ghi đè.
+
+    def _outside_topology(self, redis: Any) -> Tuple[Dict[str, Tuple[str, ...]], Dict[str, Set[str]]]:
+        """Nhà kính/zone đã biết ngoài registry: catalog và zone Spark đã thấy gửi dữ liệu (đọc trước giao dịch)."""
+        raw_redis = redis if redis is not None else self._raw_redis()
+        active = _active_zones_from_redis(raw_redis) if raw_redis is not None else {}
+        return catalog_baseline_topology(), active
+
     def create_greenhouse(
         self,
         *,
@@ -220,27 +273,33 @@ class GreenhouseRegistry:
         description: str = "",
         redis: Any = None,
     ) -> Dict[str, Any]:
-        raw_redis = redis if redis is not None else self._raw_redis()
-        existing_ids = self._known_greenhouse_ids(raw_redis)
-        if len(existing_ids) >= MAX_GREENHOUSES:
-            raise RegistryConflict(f"Hệ thống giới hạn tối đa {MAX_GREENHOUSES} nhà kính")
-        gh_id = normalize_greenhouse_id(greenhouse_id) if greenhouse_id else suggest_next_greenhouse_id(existing_ids)
-        if gh_id in existing_ids:
-            raise RegistryConflict(f"Nhà kính {gh_id} đã tồn tại")
-
-        clean_name = _clean_text(name, MAX_NAME_LEN, "Tên nhà kính") or f"Nhà kính {gh_id}"
+        wanted = normalize_greenhouse_id(greenhouse_id) if greenhouse_id else None
+        clean_name = _clean_text(name, MAX_NAME_LEN, "Tên nhà kính")
         clean_desc = _clean_text(description, MAX_NOTES_LEN, "Mô tả")
+        baseline, active = self._outside_topology(redis)
         now_iso = _iso(self._clock())
-        record = {
-            "greenhouse_id": gh_id,
-            "name": clean_name,
-            "description": clean_desc,
-            "created_at": now_iso,
-            "updated_at": now_iso,
-            "zones": {},
-        }
-        self.store.set(f"greenhouses/{gh_id}", record)
-        return record
+
+        def apply(tree):
+            tree = _as_tree(tree)
+            existing_ids = set(tree) | set(baseline) | set(active)
+            if len(existing_ids) >= MAX_GREENHOUSES:
+                raise RegistryConflict(f"Hệ thống giới hạn tối đa {MAX_GREENHOUSES} nhà kính")
+            gh_id = wanted or suggest_next_greenhouse_id(existing_ids)
+            if gh_id in existing_ids:
+                raise RegistryConflict(f"Nhà kính {gh_id} đã tồn tại")
+            record = {
+                "greenhouse_id": gh_id,
+                "name": clean_name or f"Nhà kính {gh_id}",
+                "description": clean_desc,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+                "revision": 1,
+                "zones": {},
+            }
+            tree[gh_id] = record
+            return record, tree
+
+        return self.store.transact(GREENHOUSES_PATH, apply)
 
     def update_greenhouse(
         self,
@@ -248,32 +307,34 @@ class GreenhouseRegistry:
         *,
         name: Optional[str] = None,
         description: Optional[str] = None,
+        expected_revision: Optional[int] = None,
         redis: Any = None,
     ) -> Dict[str, Any]:
         gh_id = normalize_greenhouse_id(greenhouse_id)
-        raw_redis = redis if redis is not None else self._raw_redis()
-        existing_ids = self._known_greenhouse_ids(raw_redis)
-        if gh_id not in existing_ids:
-            raise RegistryNotFound(f"Không tìm thấy nhà kính {gh_id}")
-
-        current = self.raw_tree()["greenhouses"].get(gh_id)
+        clean_name = _clean_text(name, MAX_NAME_LEN, "Tên nhà kính", required=True) if name is not None else None
+        clean_desc = _clean_text(description, MAX_NOTES_LEN, "Mô tả") if description is not None else None
+        baseline, active = self._outside_topology(redis)
         now_iso = _iso(self._clock())
-        record = dict(current) if isinstance(current, dict) else {
-            "greenhouse_id": gh_id,
-            "name": f"Nhà kính {gh_id}",
-            "description": "",
-            "created_at": now_iso,
-            "zones": {},
-        }
-        if name is not None:
-            record["name"] = _clean_text(name, MAX_NAME_LEN, "Tên nhà kính", required=True)
-        if description is not None:
-            record["description"] = _clean_text(description, MAX_NOTES_LEN, "Mô tả")
-        record["greenhouse_id"] = gh_id
-        record["updated_at"] = now_iso
-        record.setdefault("zones", {})
-        self.store.set(f"greenhouses/{gh_id}", record)
-        return record
+
+        def apply(tree):
+            tree = _as_tree(tree)
+            if gh_id not in set(tree) | set(baseline) | set(active):
+                raise RegistryNotFound(f"Không tìm thấy nhà kính {gh_id}")
+            current = tree.get(gh_id) if isinstance(tree.get(gh_id), dict) else None
+            revision = _check_revision(f"Nhà kính {gh_id}", current, expected_revision)
+            record = dict(current) if current else _implicit_greenhouse(gh_id, now_iso)
+            if clean_name is not None:
+                record["name"] = clean_name
+            if clean_desc is not None:
+                record["description"] = clean_desc
+            record["greenhouse_id"] = gh_id
+            record["updated_at"] = now_iso
+            record["revision"] = revision + 1
+            record.setdefault("zones", {})
+            tree[gh_id] = record   # `zones` vừa đọc trong giao dịch: không xóa zone người khác vừa tạo
+            return record, tree
+
+        return self.store.transact(GREENHOUSES_PATH, apply)
 
     def create_zone(
         self,
@@ -286,48 +347,42 @@ class GreenhouseRegistry:
         redis: Any = None,
     ) -> Dict[str, Any]:
         gh_id = normalize_greenhouse_id(greenhouse_id)
-        raw_redis = redis if redis is not None else self._raw_redis()
-        if gh_id not in self._known_greenhouse_ids(raw_redis):
-            raise RegistryNotFound(f"Chưa có nhà kính {gh_id}. Hãy tạo nhà kính trước.")
-
-        existing_zones = self._known_zone_ids(gh_id, raw_redis)
-        if len(existing_zones) >= MAX_ZONES_PER_GREENHOUSE:
-            raise RegistryConflict(f"Nhà kính {gh_id} giới hạn tối đa {MAX_ZONES_PER_GREENHOUSE} khu vực")
-        zid = normalize_zone_id(zone_id) if zone_id else suggest_next_zone_id(existing_zones)
-        if zid in existing_zones:
-            raise RegistryConflict(f"Khu vực {gh_id}/{zid} đã tồn tại")
-
+        wanted = normalize_zone_id(zone_id) if zone_id else None
         clean_name = _clean_text(name, MAX_NAME_LEN, "Tên khu vực", required=True)
         clean_crop = _clean_text(crop_type, MAX_CROP_LEN, "Loại cây trồng")
         clean_notes = _clean_text(notes, MAX_NOTES_LEN, "Ghi chú")
+        baseline, active = self._outside_topology(redis)
         now_iso = _iso(self._clock())
 
-        tree = self.raw_tree()["greenhouses"]
-        gh_record = tree.get(gh_id)
-        if not isinstance(gh_record, dict):
-            self.store.set(f"greenhouses/{gh_id}", {
-                "greenhouse_id": gh_id,
-                "name": f"Nhà kính {gh_id}",
-                "description": "",
+        def apply(tree):
+            tree = _as_tree(tree)
+            if gh_id not in set(tree) | set(baseline) | set(active):
+                raise RegistryNotFound(f"Chưa có nhà kính {gh_id}. Hãy tạo nhà kính trước.")
+            gh_record = dict(tree[gh_id]) if isinstance(tree.get(gh_id), dict) else _implicit_greenhouse(gh_id,
+                                                                                                         now_iso)
+            zones = dict(gh_record.get("zones") or {})
+            existing_zones = set(zones) | set(baseline.get(gh_id, ())) | set(active.get(gh_id, ()))
+            if len(existing_zones) >= MAX_ZONES_PER_GREENHOUSE:
+                raise RegistryConflict(f"Nhà kính {gh_id} giới hạn tối đa {MAX_ZONES_PER_GREENHOUSE} khu vực")
+            zid = wanted or suggest_next_zone_id(existing_zones)
+            if zid in existing_zones:
+                raise RegistryConflict(f"Khu vực {gh_id}/{zid} đã tồn tại")
+            zone_record = {
+                "zone_id": zid,
+                "name": clean_name,
+                "crop_type": clean_crop,
+                "notes": clean_notes,
+                "status": STATUS_ACTIVE,
                 "created_at": now_iso,
                 "updated_at": now_iso,
-                "zones": {},
-            })
+                "revision": 1,
+            }
+            zones[zid] = zone_record
+            gh_record.update(zones=zones, updated_at=now_iso)
+            tree[gh_id] = gh_record
+            return {"greenhouse_id": gh_id, **zone_record, "paused": False}, tree
 
-        zone_record = {
-            "zone_id": zid,
-            "name": clean_name,
-            "crop_type": clean_crop,
-            "notes": clean_notes,
-            "status": STATUS_ACTIVE,
-            "created_at": now_iso,
-            "updated_at": now_iso,
-        }
-        self.store.update(f"greenhouses/{gh_id}", {
-            f"zones/{zid}": zone_record,
-            "updated_at": now_iso,
-        })
-        return {"greenhouse_id": gh_id, **zone_record, "paused": False}
+        return self.store.transact(GREENHOUSES_PATH, apply)
 
     def update_zone(
         self,
@@ -338,58 +393,53 @@ class GreenhouseRegistry:
         crop_type: Optional[str] = None,
         notes: Optional[str] = None,
         paused: Optional[bool] = None,
+        expected_revision: Optional[int] = None,
         redis: Any = None,
     ) -> Tuple[Dict[str, Any], bool]:
         """Cập nhật metadata/trạng thái zone. Trả `(zone_record, paused_changed)`."""
         gh_id = normalize_greenhouse_id(greenhouse_id)
         zid = normalize_zone_id(zone_id)
-        raw_redis = redis if redis is not None else self._raw_redis()
-        if gh_id not in self._known_greenhouse_ids(raw_redis):
-            raise RegistryNotFound(f"Không tìm thấy nhà kính {gh_id}")
-        if zid not in self._known_zone_ids(gh_id, raw_redis):
-            raise RegistryNotFound(f"Không tìm thấy khu vực {gh_id}/{zid}")
-
-        now_iso = _iso(self._clock())
-        tree = self.raw_tree()["greenhouses"]
-        gh_record = tree.get(gh_id)
-        if not isinstance(gh_record, dict):
-            gh_record = {
-                "greenhouse_id": gh_id,
-                "name": f"Nhà kính {gh_id}",
-                "description": "",
-                "created_at": now_iso,
-                "updated_at": now_iso,
-                "zones": {},
-            }
-            self.store.set(f"greenhouses/{gh_id}", gh_record)
-
-        existing = (gh_record.get("zones") or {}).get(zid)
-        record = dict(existing) if isinstance(existing, dict) else {
-            "zone_id": zid,
-            "name": "",
-            "crop_type": "",
-            "notes": "",
-            "status": STATUS_ACTIVE,
-            "created_at": now_iso,
-        }
-        old_paused = record.get("status") == STATUS_PAUSED
+        changes: Dict[str, Any] = {}
         if name is not None:
-            record["name"] = _clean_text(name, MAX_NAME_LEN, "Tên khu vực")
+            changes["name"] = _clean_text(name, MAX_NAME_LEN, "Tên khu vực")
         if crop_type is not None:
-            record["crop_type"] = _clean_text(crop_type, MAX_CROP_LEN, "Loại cây trồng")
+            changes["crop_type"] = _clean_text(crop_type, MAX_CROP_LEN, "Loại cây trồng")
         if notes is not None:
-            record["notes"] = _clean_text(notes, MAX_NOTES_LEN, "Ghi chú")
+            changes["notes"] = _clean_text(notes, MAX_NOTES_LEN, "Ghi chú")
         if paused is not None:
-            record["status"] = STATUS_PAUSED if paused else STATUS_ACTIVE
-        record["zone_id"] = zid
-        record["updated_at"] = now_iso
-        new_paused = record.get("status") == STATUS_PAUSED
+            changes["status"] = STATUS_PAUSED if paused else STATUS_ACTIVE
+        baseline, active = self._outside_topology(redis)
+        now_iso = _iso(self._clock())
 
-        self.store.update(f"greenhouses/{gh_id}", {
-            f"zones/{zid}": record,
-            "updated_at": now_iso,
-        })
-        return {"greenhouse_id": gh_id, **record, "paused": new_paused}, old_paused != new_paused
+        def apply(tree):
+            tree = _as_tree(tree)
+            if gh_id not in set(tree) | set(baseline) | set(active):
+                raise RegistryNotFound(f"Không tìm thấy nhà kính {gh_id}")
+            gh_record = dict(tree[gh_id]) if isinstance(tree.get(gh_id), dict) else _implicit_greenhouse(gh_id,
+                                                                                                         now_iso)
+            zones = dict(gh_record.get("zones") or {})
+            if zid not in set(zones) | set(baseline.get(gh_id, ())) | set(active.get(gh_id, ())):
+                raise RegistryNotFound(f"Không tìm thấy khu vực {gh_id}/{zid}")
+            existing = zones.get(zid) if isinstance(zones.get(zid), dict) else None
+            revision = _check_revision(f"Khu vực {gh_id}/{zid}", existing, expected_revision)
+            record = dict(existing) if existing else {
+                "zone_id": zid,
+                "name": "",
+                "crop_type": "",
+                "notes": "",
+                "status": STATUS_ACTIVE,
+                "created_at": now_iso,
+            }
+            old_paused = record.get("status") == STATUS_PAUSED
+            record.update(changes)
+            record.update(zone_id=zid, updated_at=now_iso, revision=revision + 1)
+            new_paused = record.get("status") == STATUS_PAUSED
+            zones[zid] = record
+            gh_record.update(zones=zones, updated_at=now_iso)
+            tree[gh_id] = gh_record
+            return ({"greenhouse_id": gh_id, **record, "paused": new_paused}, old_paused != new_paused), tree
+
+        return self.store.transact(GREENHOUSES_PATH, apply)
 
     def build_topology_sync_payload(self) -> Dict[str, Any]:
         """Snapshot retained cho simulator (`sim/topology/config`).
@@ -506,6 +556,7 @@ class GreenhouseRegistry:
                     "source": sorted(sources)[0] if sources else None,
                     "in_baseline": zid in baseline.get(gh, ()),
                     "updated_at": (z_meta or {}).get("updated_at"),
+                    "revision": _revision(z_meta),
                 })
 
             tank_val_raw = _text(raw_results[cursor])
@@ -529,6 +580,7 @@ class GreenhouseRegistry:
                 "description": (gh_meta or {}).get("description") or None,
                 "registered": gh_meta is not None,
                 "in_baseline": gh in baseline,
+                "revision": _revision(gh_meta),
                 "next_zone_id": suggest_next_zone_id(gh_zones_map[gh]),
                 "water_level": (
                     {"value": tank_value, "event_time": tank_seen, "is_stale": tank_stale}

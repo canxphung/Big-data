@@ -2,6 +2,20 @@
 // Hàm thuần cho hiển thị trạng thái kết nối nhà kính/khu vực và lựa chọn zone (dùng được trực tiếp trong Node test).
 import { zoneOptions as catalogZoneOptions } from './irrigationHistory.js';
 
+/**
+ * Thêm `expected_revision` (phiên bản thấy khi mở form) vào payload sửa nhà kính/zone. Nếu admin khác đã lưu sau
+ * lúc đó, máy chủ trả 409 thay vì ghi đè. Bản ghi không có `revision` (máy chủ cũ) thì gửi như trước.
+ */
+export function withExpectedRevision(payload, record) {
+  const revision = record?.revision;
+  return Number.isInteger(revision) && revision >= 0 ? { ...payload, expected_revision: revision } : { ...payload };
+}
+
+/** Lỗi 409 khi sửa: bản ghi đã đổi bởi người khác, cần tải lại danh sách để có phiên bản mới. */
+export function isStaleEdit(error) {
+  return error?.response?.status === 409;
+}
+
 /** Suy ra trạng thái kết nối nhất quán cho zone (tương thích response cũ không có connection_status). */
 export function resolveConnectionStatus(zone) {
   if (!zone) return 'waiting';

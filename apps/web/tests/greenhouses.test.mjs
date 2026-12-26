@@ -5,7 +5,9 @@ import {
   connectionStatusMeta,
   formatGreenhouseHeading,
   formatZoneShortLabel,
+  isStaleEdit,
   resolveConnectionStatus,
+  withExpectedRevision,
 } from '../src/utils/greenhouseHelpers.js';
 
 test('resolveConnectionStatus distinguishes online, waiting, stale, and paused', () => {
@@ -41,4 +43,17 @@ test('format labels and buildZoneOptions include newly registered and paused zon
 
   const fallback = buildZoneOptions([], { greenhouses: 1, zones_per_greenhouse: 2 });
   assert.deepEqual(fallback.map((o) => o.value), ['gh01/z1', 'gh01/z2']);
+});
+
+test('withExpectedRevision sends the revision seen when the form opened, only if the server gave one', () => {
+  const payload = { name: 'Vườn mới' };
+  assert.deepEqual(withExpectedRevision(payload, { zone_id: 'z5', revision: 3 }), { name: 'Vườn mới', expected_revision: 3 });
+  assert.deepEqual(withExpectedRevision(payload, { zone_id: 'z1', revision: 0 }), { name: 'Vườn mới', expected_revision: 0 });
+  assert.deepEqual(withExpectedRevision(payload, { zone_id: 'z1' }), { name: 'Vườn mới' });
+  assert.deepEqual(withExpectedRevision(payload, null), { name: 'Vườn mới' });
+  assert.deepEqual(payload, { name: 'Vườn mới' }, 'payload gốc không bị sửa');
+
+  assert.equal(isStaleEdit({ response: { status: 409 } }), true);
+  assert.equal(isStaleEdit({ response: { status: 400 } }), false);
+  assert.equal(isStaleEdit(new Error('network')), false);
 });
