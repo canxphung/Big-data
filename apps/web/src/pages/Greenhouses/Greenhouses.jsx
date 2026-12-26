@@ -31,10 +31,12 @@ import {
   createGreenhouse,
   createZone,
   getGreenhouses,
+  isStaleEdit,
   resolveConnectionStatus,
   syncSimulatorTopology,
   updateGreenhouse,
   updateZone,
+  withExpectedRevision,
 } from '../../utils/greenhouseService';
 import { timeFormatter } from '../Zones/zoneFormat';
 
@@ -282,13 +284,14 @@ const Greenhouses = () => {
           fb?.type === 'warning' ? 'warning' : 'success'
         );
       } else {
-        await updateGreenhouse(ghModal.target.greenhouse_id, payload);
+        await updateGreenhouse(ghModal.target.greenhouse_id, withExpectedRevision(payload, ghModal.target));
         showToast(`Đã cập nhật nhà kính ${ghModal.target.greenhouse_id}.`, 'success');
       }
       setGhModal({ open: false, mode: 'create', target: null });
       refresh();
       return null;
     } catch (err) {
+      if (ghModal.mode !== 'create' && isStaleEdit(err)) refresh();
       return errorMessage(err);
     } finally {
       setBusyKey('');
@@ -307,13 +310,14 @@ const Greenhouses = () => {
           fb?.type === 'warning' ? 'warning' : 'success'
         );
       } else {
-        await updateZone(gh, zoneModal.target.zone_id, payload);
+        await updateZone(gh, zoneModal.target.zone_id, withExpectedRevision(payload, zoneModal.target));
         showToast(`Đã cập nhật ${gh} / ${zoneModal.target.zone_id}.`, 'success');
       }
       setZoneModal({ open: false, mode: 'create', greenhouse: null, target: null });
       refresh();
       return null;
     } catch (err) {
+      if (zoneModal.mode !== 'create' && isStaleEdit(err)) refresh();
       return errorMessage(err);
     } finally {
       setBusyKey('');
@@ -324,7 +328,7 @@ const Greenhouses = () => {
     const key = `${gh}/${zone.zone_id}`;
     setBusyKey(key);
     try {
-      const res = await updateZone(gh, zone.zone_id, { paused: nextPaused });
+      const res = await updateZone(gh, zone.zone_id, withExpectedRevision({ paused: nextPaused }, zone));
       const fb = syncFeedback(res.simulator_sync);
       const actionLabel = nextPaused ? 'Đã tạm ngừng' : 'Đã kích hoạt lại';
       showToast(
@@ -334,6 +338,10 @@ const Greenhouses = () => {
       setPauseTarget(null);
       refresh();
     } catch (err) {
+      if (isStaleEdit(err)) {
+        setPauseTarget(null);
+        refresh();
+      }
       showToast(errorMessage(err), 'error');
     } finally {
       setBusyKey('');

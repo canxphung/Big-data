@@ -17,5 +17,7 @@ export {
   connectionStatusMeta,
   formatGreenhouseHeading,
   formatZoneShortLabel,
+  isStaleEdit,
   resolveConnectionStatus,
+  withExpectedRevision,
 } from './greenhouseHelpers.js';

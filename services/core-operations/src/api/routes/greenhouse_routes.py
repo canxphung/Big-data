@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from redis import RedisError
 
 from config.sensor_catalog import SENSOR_CATALOG
@@ -20,6 +20,7 @@ from src.adapters.bigdata.greenhouse_registry import (
     RegistryConflict,
     RegistryError,
     RegistryNotFound,
+    RegistryStale,
 )
 from src.adapters.bigdata.topology_sync import sync_enabled, sync_topology
 from src.api.audit_auth import extract_verified_identity
@@ -55,6 +56,8 @@ class GreenhouseUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Optional[str] = None
     description: Optional[str] = None
+    # `revision` thấy khi mở form; người khác đã lưu sau đó thì trả 409 thay vì ghi đè. Bỏ trống: không kiểm tra.
+    expected_revision: Optional[int] = Field(default=None, ge=0)
 
 
 class ZoneCreate(BaseModel):
@@ -71,6 +74,7 @@ class ZoneUpdate(BaseModel):
     crop_type: Optional[str] = None
     notes: Optional[str] = None
     paused: Optional[bool] = None
+    expected_revision: Optional[int] = Field(default=None, ge=0)
 
 
 @router.get("")
@@ -131,11 +135,14 @@ def update_greenhouse(gh: str, body: GreenhouseUpdate, request: Request):
         factory = get_service_factory()
         redis = factory.create_redis_client().redis
         registry = factory.create_greenhouse_registry()
-        record = registry.update_greenhouse(gh, name=body.name, description=body.description, redis=redis)
+        record = registry.update_greenhouse(gh, name=body.name, description=body.description,
+                                            expected_revision=body.expected_revision, redis=redis)
     except RegistryError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RegistryNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except RegistryStale as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     return {"greenhouse": record}
@@ -184,6 +191,7 @@ def update_zone(gh: str, zone: str, body: ZoneUpdate, request: Request):
             crop_type=body.crop_type,
             notes=body.notes,
             paused=body.paused,
+            expected_revision=body.expected_revision,
             redis=redis,
         )
         sync_result = sync_topology(registry) if paused_changed else None
@@ -191,6 +199,8 @@ def update_zone(gh: str, zone: str, body: ZoneUpdate, request: Request):
         raise HTTPException(status_code=400, detail=str(exc))
     except RegistryNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except RegistryStale as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except DEPENDENCY_ERRORS as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     response = {"zone": updated}

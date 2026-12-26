@@ -18,6 +18,7 @@ from src.adapters.bigdata.greenhouse_registry import (  # noqa: E402
     RegistryConflict,
     RegistryError,
     RegistryNotFound,
+    RegistryStale,
 )
 from src.adapters.bigdata.topology_sync import TOPOLOGY_TOPIC, sync_topology  # noqa: E402
 from src.core.control.scheduling.scheduler import IrrigationScheduler  # noqa: E402
@@ -168,6 +169,37 @@ class GreenhouseRegistryTest(unittest.TestCase):
             self.registry.create_greenhouse(greenhouse_id="bad")
         with self.assertRaises(RegistryNotFound):
             self.registry.create_zone("gh09", name="Chưa có nhà kính")
+
+    def test_revision_counts_saves_and_a_stale_form_is_rejected(self):
+        # Hai admin mở cùng một form (phiên bản 1); người lưu sau nhận RegistryStale thay vì ghi đè.
+        zone = self.registry.create_zone("gh01", zone_id="z5", name="Vườn cà chua")
+        self.assertEqual(zone["revision"], 1)
+        first, _ = self.registry.update_zone("gh01", "z5", name="Của A", expected_revision=1)
+        self.assertEqual(first["revision"], 2)
+        with self.assertRaises(RegistryStale):
+            self.registry.update_zone("gh01", "z5", notes="Của B", expected_revision=1)
+        stored = self.registry.raw_tree()["greenhouses"]["gh01"]["zones"]["z5"]
+        self.assertEqual((stored["name"], stored["notes"], stored["revision"]), ("Của A", "", 2))
+        # Không gửi expected_revision (client cũ): vẫn lưu được, chỉ trường được gửi thay đổi.
+        unchecked, _ = self.registry.update_zone("gh01", "z5", notes="Của B")
+        self.assertEqual((unchecked["name"], unchecked["notes"], unchecked["revision"]), ("Của A", "Của B", 3))
+
+        # Zone/nhà kính chỉ có trong catalog là phiên bản 0; tạo ngầm nhà kính không tăng phiên bản của nó.
+        self.registry.update_zone("gh02", "z1", notes="x", expected_revision=0)
+        with self.assertRaises(RegistryStale):
+            self.registry.update_zone("gh02", "z1", notes="y", expected_revision=0)
+        house = self.registry.update_greenhouse("gh02", name="Nhà 2", expected_revision=0)
+        self.assertEqual(house["revision"], 1)
+        with self.assertRaises(RegistryStale):
+            self.registry.update_greenhouse("gh02", name="Nhà 2 cũ", expected_revision=0)
+
+        overview = self.registry.build_merged_overview(
+            self.redis, now=NOW, zone_stale_after_s=15, zone_sensors=["temperature"])
+        houses = {g["greenhouse_id"]: g for g in overview["greenhouses"]}
+        zones = {z["zone_id"]: z for z in houses["gh01"]["zones"]}
+        self.assertEqual((houses["gh01"]["revision"], houses["gh02"]["revision"], houses["gh03"]["revision"]),
+                         (0, 1, 0))
+        self.assertEqual((zones["z5"]["revision"], zones["z1"]["revision"]), (3, 0))
 
     def test_pause_resume_and_topology_sync_payload(self):
         self.registry.create_zone("gh01", zone_id="z5", name="Vườn cà chua", crop_type="Cà chua")
@@ -340,6 +372,26 @@ class GreenhouseRoutesTest(unittest.TestCase):
             self.assertEqual(paused.status_code, 200)
             self.assertTrue(paused.json()["zone"]["paused"])
             sync_mock.assert_called_once()
+
+            stale = self.http.patch(
+                "/api/greenhouses/gh01/zones/z5",
+                json={"notes": "Form cũ", "expected_revision": 1},
+                headers=self._headers("admin"),
+            )
+            self.assertEqual(stale.status_code, 409)
+            self.assertIn("người khác lưu", stale.json()["detail"])
+            listed_z5 = next(z for g in self.http.get("/api/greenhouses").json()["greenhouses"]
+                             if g["greenhouse_id"] == "gh01" for z in g["zones"] if z["zone_id"] == "z5")
+            self.assertEqual(listed_z5["revision"], 3)
+            fresh = self.http.patch(
+                "/api/greenhouses/gh01/zones/z5",
+                json={"notes": "Form mới", "expected_revision": 3},
+                headers=self._headers("admin"),
+            )
+            self.assertEqual(fresh.status_code, 200)
+            self.assertEqual(self.http.patch(
+                "/api/greenhouses/gh01/zones/z5", json={"expected_revision": -1}, headers=self._headers("admin"),
+            ).status_code, 422)
 
             dup = self.http.post(
                 "/api/greenhouses/gh01/zones",

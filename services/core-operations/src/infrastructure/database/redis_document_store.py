@@ -5,11 +5,12 @@ serializes concurrent mutations. Redis AOF/volume and backup are still required
 for durability; this implementation is intended for small configuration and
 history datasets, not high-volume telemetry.
 """
+import copy
 import json
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Tuple
 
 from redis.exceptions import WatchError
 
@@ -67,6 +68,20 @@ class RedisDocumentStore:
                     return result
                 except WatchError:
                     continue
+
+    def transact(self, path: str, operation: Callable[[Any], Tuple[Any, Any]]) -> Any:
+        """Đọc, kiểm tra và ghi `path` trong cùng một giao dịch WATCH.
+
+        `operation(giá trị hiện tại)` nhận một bản sao và trả `(kết quả, giá trị mới)`. Nếu người khác ghi trước khi
+        giao dịch xong, `operation` chạy lại trên dữ liệu mới, nên mọi kiểm tra (trùng mã, phiên bản) đều dựa trên
+        đúng dữ liệu được ghi. Ngoại lệ trong `operation` hủy giao dịch, không ghi gì.
+        """
+        parts = self._parts(path)
+
+        def apply(root):
+            result, value = operation(copy.deepcopy(self._read(root, parts)))
+            return result, self._write(root, parts, value)
+        return self._mutate(apply)
 
     def get(self, path: str, default: Any = None) -> Any:
         raw = self.redis_client.redis.get(self.KEY)
