@@ -157,7 +157,7 @@ Giá trị khởi điểm: k\_ET ≈ 1,5 %/giờ, r\_pump ≈ 1,5 %/phút (tư�
 | spike | Giá trị nhảy ±5σ trong 1 bản ghi | 0,1 % bản ghi | Kiểm tra khoảng hợp lệ, z-score, rồi cảnh báo hoặc đánh dấu |
 | stuck | Giá trị đứng yên 10 phút | 1 lần/ngày/zone | Rule "độ lệch chuẩn = 0 trong 10 phút" báo cảm biến hỏng |
 | dropout | Thiết bị im lặng 2–5 phút | 1 lần/ngày/zone | Số bản ghi trong cửa sổ thấp báo mất kết nối, giảm completeness |
-| duplicate | Gửi lại cùng `message_id` | 0,5 % bản ghi | Loại trùng theo `message_id` trong watermark |
+| duplicate | Gửi lại nguyên bản tin (cùng `device_id`, `boot_id`, `message_id`) | 0,5 % bản ghi | Loại trùng theo ba trường đó trong watermark |
 | late | `event_time` trễ 30 s – 5 phút, đến sai thứ tự | 1 % bản ghi | Trễ ≤ 2 phút vẫn được gộp; trễ hơn chỉ vào bronze, batch tính lại |
 | malformed | JSON hỏng, thiếu trường, sai đơn vị | 0,05 % bản ghi | Đẩy sang `iot.sensor.deadletter` |
 | pump\_fault | Bơm bật nhưng lưu lượng = 0 | Theo kịch bản demo | Rule chéo bơm–lưu lượng báo nguy hiểm |
@@ -219,7 +219,7 @@ Bridge dùng một subscriber bền vững `greenhouse/+/+/sensor/+`; shared sub
 
 Định nghĩa: [`sensor_event.v1`](../../packages/contracts/schemas/sensor_event.v1.schema.json), fixture ở `packages/contracts/fixtures/sensor_events.json`.
 
-- Bắt buộc: `schema_version`, `message_id` (ổn định qua retry, khóa loại trùng), `device_id` (`{gh}-{zone}-{sensor_type}`, scope nhà kính là `{gh}-{sensor_type}`), `greenhouse_id`, `zone_id` (null khi scope nhà kính), `scope`, `sensor_type`, `value`, `unit` (khớp catalog), `event_time` (ISO-8601 có timezone), `seq` (tăng dần trong `(device_id, boot_id)`), `boot_id`.
+- Bắt buộc: `schema_version`, `message_id` (ổn định qua retry; khóa loại trùng là `(device_id, boot_id, message_id)`), `device_id` (`{gh}-{zone}-{sensor_type}`, scope nhà kính là `{gh}-{sensor_type}`; không khớp các trường kia hoặc MQTT topic thì `identity_mismatch`), `greenhouse_id`, `zone_id` (null khi scope nhà kính), `scope`, `sensor_type`, `value`, `unit` (khớp catalog), `event_time` (ISO-8601 có timezone), `seq` (tăng dần trong `(device_id, boot_id)`), `boot_id`.
 - Tùy chọn: `dataset_id`, `battery`, `rssi`, `fw`, `source` (`simulator | replay | wokwi | device`).
 - `ingest_time` không nằm trong payload: bridge ghi vào envelope, không tin giá trị do thiết bị gửi.
 
@@ -227,7 +227,7 @@ Bridge dùng một subscriber bền vững `greenhouse/+/+/sensor/+`; shared sub
 
 - **Uplink:** nhận MQTT, bọc nguyên byte payload trong [`raw_envelope.v1`](../../packages/contracts/schemas/raw_envelope.v1.schema.json) (thêm `ingest_time`, `ingest_channel`, topic, thông tin parse tối thiểu), ghi Kafka với key = `device_id`; payload hỏng thì key suy từ topic. Bridge không validate nghiệp vụ; Spark làm việc đó.
 - **Producer:** `confluent-kafka`, `acks=all`, `enable.idempotence=true`, `linger.ms=20`, `compression.type=zstd`, `message.timeout.ms=0`.
-- **Ngữ nghĩa giao nhận:** at-least-once. MQTT v5 session bền (`clean_start=False` + session expiry), manual ACK: PUBACK chỉ gửi sau khi Kafka xác nhận (ADR-0002). Có thể trùng; Spark loại trùng theo `message_id`. Chi tiết và giới hạn: [bigdata/ingestion/README.md](../../bigdata/ingestion/README.md).
+- **Ngữ nghĩa giao nhận:** at-least-once. MQTT v5 session bền (`clean_start=False` + session expiry), manual ACK: PUBACK chỉ gửi sau khi Kafka xác nhận (ADR-0002). Có thể trùng; Spark loại trùng theo `(device_id, boot_id, message_id)`. Chi tiết và giới hạn: [bigdata/ingestion/README.md](../../bigdata/ingestion/README.md).
 - **Downlink:** đọc `iot.actuator.commands` rồi publish MQTT `cmd/pump`; `…/pump/state` → `iot.actuator.state`, `…/pump/result` → `iot.actuator.results`.
 - **Backfill và replay** ghi thẳng vào Kafka với cùng envelope, `ingest_channel = replay | backfill`.
 
@@ -259,7 +259,7 @@ Một ứng dụng `spark/streaming/stream_processor.py` đọc `iot.sensor.raw`
 2. **Parse JSON** theo schema cố định (`from_json`). Bản ghi không parse được hoặc thiếu trường bắt buộc đi vào `iot.sensor.deadletter` kèm `error_reason`.
 3. **Validate:** `sensor_type` phải có trong catalog, `value` nằm trong khoảng hợp lệ, `event_time` không vượt quá hiện tại 1 phút. Sai thì gắn `quality = invalid`: vẫn lưu bronze, không đưa vào tổng hợp.
 4. **Enrich:** broadcast join với catalog để lấy ngưỡng và tính `status` (normal / warning / critical). Tính thêm `latency_ms = ingest_time − event_time`, `date` và `hour`.
-5. **Loại trùng:** `withWatermark("event_time", "2 minutes").dropDuplicatesWithinWatermark(["message_id"])` (có từ Spark 3.5).
+5. **Loại trùng:** `withWatermark("event_time", "2 minutes").dropDuplicatesWithinWatermark(["event_key"])` (có từ Spark 3.5); `event_key` gói `(device_id, boot_id, message_id)`.
 6. **Tỏa ra 6 query** ở bảng dưới.
 
 ```python
@@ -272,7 +272,7 @@ raw = (spark.readStream.format("kafka")
 
 clean = (validated.filter("quality = 'valid'")
          .withWatermark("event_time", "2 minutes")
-         .dropDuplicatesWithinWatermark(["message_id"]))
+         .dropDuplicatesWithinWatermark(["event_key"]))
 
 agg_1m = (clean.groupBy(F.window("event_time", "1 minute"),
                         "greenhouse_id", "zone_id", "sensor_type")
@@ -405,7 +405,7 @@ Có 4 job batch chạy bằng `spark-submit`, đọc HDFS bronze/silver và ghi 
 
 | Job | Lịch chạy | Đầu vào | Đầu ra | Kỹ thuật Spark |
 | --- | --- | --- | --- | --- |
-| B0 `compact_and_clean.py` | Mỗi 15 phút trước B1, xét lại 3 ngày gần nhất, bỏ qua ngày bronze không đổi | bronze ngày D | silver/sensor\_readings | Loại trùng toàn phần theo `message_id`, bỏ invalid, `repartition` gộp file (đã chạy, [ADR-0007](../adr/0007-b0-silver-and-b1-source.md)) |
+| B0 `compact_and_clean.py` | Mỗi 15 phút trước B1, xét lại 3 ngày gần nhất, bỏ qua ngày bronze không đổi | bronze ngày D | silver/sensor\_readings | Loại trùng toàn phần theo `(device_id, boot_id, message_id)`, bỏ invalid, `repartition` gộp file (đã chạy, [ADR-0007](../adr/0007-b0-silver-and-b1-source.md)) |
 | B1 `daily_stats.py` | Hôm nay mỗi 15 phút (số tạm), chốt hôm qua sau 00:10 | silver ngày D | Cassandra `sensor_daily_stats` (chưa ghi gold) | `groupBy`, `percentile_approx`, % thời gian trong ngưỡng, completeness (đã chạy, ADR-0005, ADR-0007) |
 | B2 `correlation_anomaly.py` | 01:00 hằng ngày, cho hôm qua | silver 7 ngày gần nhất | gold/hourly\_features, gold/correlation, gold/anomalies, gold/anomaly\_evaluation | Pivot dài → rộng, `corr` theo cặp, `KMeans`, z-score theo window function (đã chạy, [ADR-0010](../adr/0010-b2-correlation-anomaly.md)) |
 | B3 `train_soil_moisture.py` | Thủ công (`make b3`), hằng tuần sau A06-07 | silver ≥ 14 ngày (backfill) | gold/features\_5m, models/soil\_moisture/{version}: 3 Pipeline, dự báo trên test, báo cáo | MLlib Pipeline: `Imputer`, `VectorAssembler`, `StandardScaler`, `LinearRegression`/`RandomForestRegressor`/`GBTRegressor`; chọn tham số trên validation theo ngày (đã chạy, [ADR-0012](../adr/0012-b3-soil-moisture-forecast.md)) |

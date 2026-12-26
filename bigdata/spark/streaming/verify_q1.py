@@ -10,8 +10,8 @@ bị retention xóa (bản ghi của chúng có thể hiện thành lỗ hổng 
   thiếu giữa nhỏ nhất và lớn nhất). Topic không compact, producer không transaction nên offset liên tục.
 - So với Kafka trên `--last` offset cuối mỗi partition đã có trong bronze: record thiếu trong bronze, dòng bronze
   không có trong Kafka, và `raw_value`/key khác byte.
-- Phân loại: quality/error_reason, partition sensor_type, `message_id` xuất hiện ở nhiều offset (bản trùng), bản tới
-  trễ hơn 2 phút (ingest_time − event_time).
+- Phân loại: quality/error_reason, partition sensor_type, bản tin (device_id, boot_id, message_id) xuất hiện ở nhiều
+  offset (bản trùng), bản tới trễ hơn 2 phút (ingest_time − event_time).
 - Lưu trữ: số file Parquet đã commit, file mồ côi (của batch lỗi, không có trong metadata), tổng byte, byte/dòng.
   Danh sách file lấy trước khi đọc metadata, và file mới hơn `RECENT_S` không bị tính là mồ côi: đó có thể là file
   của batch đang ghi.
@@ -31,14 +31,14 @@ if __package__ in (None, ""):
 
 from common import kafka_conf  # noqa: E402
 from common.catalog import load_catalog  # noqa: E402
-from common.transforms import bronze_schema  # noqa: E402
+from common.transforms import EVENT_IDENTITY, bronze_schema  # noqa: E402
 from streaming.bronze_stream import build_spark, config_from_env  # noqa: E402
 
 LATE_AFTER_S = 120
 RECENT_S = 120
 DATE_DIR = re.compile(r"/date=(\d{4}-\d{2}-\d{2})/")
 STAT_COLUMNS = ("kafka_topic", "kafka_partition", "kafka_offset", "quality", "error_reason", "sensor_type", "date",
-                "message_id", "ingest_time", "event_time")
+                *EVENT_IDENTITY, "ingest_time", "event_time")
 
 
 def lake_files(spark, path: str) -> dict:
@@ -136,7 +136,7 @@ def main() -> int:
                for r in bronze.groupBy("quality", "error_reason").count().orderBy("quality", "error_reason").collect()}
     sensor_types = {r["sensor_type"]: r["count"] for r in bronze.groupBy("sensor_type").count().orderBy("sensor_type").collect()}
     dates = {str(r["date"]): r["count"] for r in bronze.groupBy("date").count().orderBy("date").collect()}
-    dup = (bronze.filter(F.col("message_id").isNotNull()).groupBy("message_id").count()
+    dup = (bronze.filter(F.col("message_id").isNotNull()).groupBy(*EVENT_IDENTITY).count()
            .filter("count > 1").agg(F.count(F.lit(1)).alias("ids"), F.sum("count").alias("rows")).collect()[0])
     late = bronze.filter(F.col("ingest_time").cast("long") - F.col("event_time").cast("long") > LATE_AFTER_S).count()
     committed = {r["_file"] for r in bronze.select("_file").distinct().collect()}

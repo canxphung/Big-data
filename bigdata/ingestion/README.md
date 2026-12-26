@@ -124,7 +124,8 @@ Uplink là **at-least-once**, theo cách "ACK MQTT sau khi Kafka xác nhận" �
    producer, broker không nhận được ACK nên ngừng gửi khi đạt `BRIDGE_RECEIVE_MAXIMUM` và xếp phần
    còn lại vào hàng đợi session.
 4. Tin nhận ở kết nối MQTT cũ không bao giờ được ACK trên kết nối mới (packet id có thể bị dùng
-   lại). Broker gửi lại chúng, nên Kafka có thể có bản trùng; Spark loại trùng theo `message_id`.
+   lại). Broker gửi lại chúng, nên Kafka có thể có bản trùng; Spark loại trùng theo
+   `(device_id, boot_id, message_id)`.
 5. Lỗi vĩnh viễn (topic không tồn tại, không có quyền, lỗi fatal của idempotent producer, broker
    từ chối subscribe) làm bridge dừng với mã 1 thay vì bỏ qua tin.
 

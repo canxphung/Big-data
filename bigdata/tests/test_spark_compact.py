@@ -95,12 +95,26 @@ class CompactTest(unittest.TestCase):
         rows = {r["message_id"]: r.asDict() for r in silver_frame(self.bronze(self.sample()), "_greenhouse").collect()}
         self.assertEqual(set(rows), {"m-1", "m-2", "m-4", "m-5", "m-6"})  # m-3 invalid, JSON hỏng không có message_id
         self.assertEqual((rows["m-1"]["copies"], rows["m-1"]["kafka_offset"], rows["m-1"]["variants"]), (2, 0, 1))
-        # Cùng message_id khác nội dung: vẫn một dòng (lần nhận đầu), đếm là xung đột.
+        # Cùng thiết bị, cùng lần khởi động, cùng message_id mà khác nội dung: vẫn một dòng (lần nhận đầu), đếm là xung đột.
         self.assertEqual((rows["m-2"]["copies"], rows["m-2"]["value"], rows["m-2"]["variants"]), (2, 21.0, 2))
         self.assertEqual((rows["m-4"]["zone_id"], rows["m-4"]["greenhouse_id"]), ("_greenhouse", "gh02"))
         self.assertEqual(rows["m-5"]["date"], date(2026, 12, 5))
         self.assertEqual(rows["m-6"]["source"], "device")
         self.assertEqual(tuple(c for c in rows["m-1"] if c != "variants"), SILVER_COLUMNS)
+
+    def test_silver_keeps_devices_that_share_a_message_id(self):
+        from batch.compact_and_clean import silver_frame
+
+        gh07 = event("1", greenhouse_id="gh07", device_id="gh07-z1-temperature", value=35.0)
+        rows = silver_frame(self.bronze([
+            record(0, event("1", value=22.0)),
+            record(1, gh07, topic="greenhouse/gh07/z1/sensor/temperature"),
+            record(2, event("1", value=23.0, boot_id="b2")),               # thiết bị khởi động lại, đếm lại từ 1
+            record(3, event("1", value=22.0)),                             # gửi lại: bản trùng thật
+            record(4, event("9", value=40.0), topic="greenhouse/gh07/z1/sensor/temperature"),  # khai sai nhà kính
+        ]), "_greenhouse").collect()
+        self.assertEqual({(r["greenhouse_id"], r["boot_id"]): (r["value"], r["copies"], r["variants"]) for r in rows},
+                         {("gh01", "b1"): (22.0, 2, 1), ("gh07", "b1"): (35.0, 1, 1), ("gh01", "b2"): (23.0, 1, 1)})
 
     def test_b0_runs_after_retention_drops_the_oldest_day_of_the_file_sink(self):
         """Q1 là file sink: retention xóa thư mục `date=` nhưng `_spark_metadata` vẫn liệt kê file của nó. Nếu để Spark

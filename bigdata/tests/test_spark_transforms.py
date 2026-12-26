@@ -10,7 +10,7 @@ import json
 import pathlib
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bigdata" / "spark"))
@@ -85,7 +85,8 @@ class SparkTransformTest(unittest.TestCase):
                     "greenhouse_scope_with_zone": "scope_mismatch", "naive_timestamp": "naive_timestamp",
                     "unknown_sensor_type": "unknown_sensor_type"}
         self.assertEqual(set(expected), {f["id"] for f in FIXTURES})
-        rows = self.parse([kafka_value(f["event"]) for f in FIXTURES])
+        topic = lambda e: f"greenhouse/{e['greenhouse_id']}/{e['zone_id'] or '_greenhouse'}/sensor/{e['sensor_type']}"  # noqa: E731
+        rows = self.parse([kafka_value(f["event"], topic(f["event"])) for f in FIXTURES])
         for fixture, row in zip(FIXTURES, rows):
             self.assertEqual(row["error_reason"], expected[fixture["id"]], fixture["id"])
             self.assertEqual(row["quality"], "valid" if expected[fixture["id"]] is None else "invalid")
@@ -110,6 +111,49 @@ class SparkTransformTest(unittest.TestCase):
             row = self.one(payload)
             self.assertEqual((row["error_reason"], row["quality"], row["status"]), (reason, "invalid", None), reason)
 
+    def test_device_must_match_its_topic_and_ids(self):
+        topic = "greenhouse/gh01/z1/sensor/temperature"
+        tank = dict(sensor_type="water_level", unit="%", scope="greenhouse", zone_id=None, device_id="gh01-water_level",
+                    value=50.0)
+        cases = [
+            (event(), topic, None),
+            (event(), "greenhouse/gh07/z1/sensor/temperature", "identity_mismatch"),  # thiết bị gh07 khai là gh01
+            (event(), "greenhouse/gh01/z2/sensor/temperature", "identity_mismatch"),
+            (event(), "greenhouse/gh01/z1/sensor/humidity", "identity_mismatch"),
+            (event(device_id="gh07-z1-temperature"), topic, "identity_mismatch"),
+            (event(device_id="gh01-z1-humidity"), topic, "identity_mismatch"),
+            (event(device_id="gh07-z1-temperature", value=999.0), topic, "identity_mismatch"),  # trước out_of_range
+            (event(**tank), "greenhouse/gh01/_greenhouse/sensor/water_level", None),
+            (event(**tank), "greenhouse/gh01/z1/sensor/water_level", "identity_mismatch"),
+        ]
+        rows = self.parse([kafka_value(payload, t) for payload, t, _ in cases])
+        self.assertEqual([r["error_reason"] for r in rows], [reason for _, _, reason in cases])
+
+        # Replay/backfill ghi thẳng Kafka: envelope không có mqtt_topic, chỉ còn device_id để đối chiếu.
+        def without_topic(payload):
+            return json.dumps({**json.loads(kafka_value(payload)), "ingest_channel": "backfill", "mqtt_topic": None})
+
+        rows = self.parse([without_topic(event()), without_topic(event(**tank)),
+                           without_topic(event(device_id="gh07-z1-temperature"))])
+        self.assertEqual([r["error_reason"] for r in rows], [None, None, "identity_mismatch"])
+
+    def test_every_simulator_device_passes_the_identity_check(self):
+        # Luật identity_mismatch mà lệch với simulator thì toàn bộ dữ liệu thật bị coi là invalid.
+        sys.path.insert(0, str(ROOT / "bigdata" / "simulator"))
+        from greenhouse_sim.catalog import load_catalog
+        from greenhouse_sim.simulation import Simulation
+
+        start = datetime.now(timezone.utc) - timedelta(minutes=10)
+        sim = Simulation(load_catalog(ROOT / "packages/contracts/sensor_catalog.json"), greenhouses=3,
+                         zones_per_greenhouse=4, seed=7, start=start, boot_id="boot-test", max_catch_up_s=None)
+        first = {}  # một bản tin cho mỗi thiết bị
+        for out in sim.advance(start + timedelta(minutes=6)):
+            if "/sensor/" in out.topic:
+                first.setdefault(out.json()["device_id"], out)
+        self.assertEqual(set(first), {d.device_id for d in sim.devices})
+        rows = self.parse([kafka_value(out.json(), out.topic) for out in first.values()])
+        self.assertEqual({(r["quality"], r["error_reason"]) for r in rows}, {("valid", None)})
+
     def test_temperature_status_boundaries_match_contract(self):
         cases = {9.9: "critical", 10.0: "warning", 14.9: "warning", 15.0: "normal",
                  35.0: "normal", 35.1: "warning", 40.0: "warning", 40.1: "critical"}
@@ -133,7 +177,8 @@ class SparkTransformTest(unittest.TestCase):
         topic = "greenhouse/gh01/_greenhouse/sensor/water_level"
         rows = self.parse([kafka_value(event(value=v, **tank), topic) for v in (99.0, 20.0, 10.0)])
         self.assertEqual([r["status"] for r in rows], ["normal", "warning", "critical"])
-        flow = self.one(event(sensor_type="water_flow", unit="L/min", device_id="gh01-z1-water_flow", value=0.0))
+        flow = self.one(event(sensor_type="water_flow", unit="L/min", device_id="gh01-z1-water_flow", value=0.0),
+                        "greenhouse/gh01/z1/sensor/water_flow")
         self.assertEqual((flow["quality"], flow["status"]), ("valid", "unknown"))  # cần trạng thái bơm
 
     def test_event_time_normalized_and_source_default(self):
@@ -209,6 +254,20 @@ class SparkTransformTest(unittest.TestCase):
         self.assertEqual(rows[("_greenhouse", "water_level", "2026-11-05T10:00:00")]["count"], 1)
         self.assertEqual(tuple(first), SENSOR_AGG_1M_COLUMNS)
 
+    def test_aggregate_1m_keeps_devices_that_share_a_message_id(self):
+        # Thiết bị thật có thể đánh số message_id 1, 2, 3: chỉ gửi lại từ cùng thiết bị, cùng lần khởi động mới là trùng.
+        from common.transforms import agg_rows, aggregate_1m, parse_readings
+
+        at = dict(message_id="1", event_time="2026-11-05T10:00:10Z")
+        gh07 = event(**at, greenhouse_id="gh07", device_id="gh07-z1-temperature", value=30.0)
+        values = [kafka_value(event(**at, value=20.0)), kafka_value(event(**at, value=20.0)),
+                  kafka_value(event(**at, value=24.0, boot_id="b2")),
+                  kafka_value(gh07, "greenhouse/gh07/z1/sensor/temperature")]
+        df = self.spark.createDataFrame([(v,) for v in values], "value string")
+        rows = {r["greenhouse_id"]: (r["count"], r["avg_value"])
+                for r in agg_rows(aggregate_1m(parse_readings(df, self.catalog, TZ), "_greenhouse")).collect()}
+        self.assertEqual(rows, {"gh01": (2, 22.0), "gh07": (1, 30.0)})
+
     def test_parse_pump_states_keeps_only_on_off(self):
         from common.transforms import ALERT_INPUT_COLUMNS, parse_pump_states
 
@@ -226,6 +285,16 @@ class SparkTransformTest(unittest.TestCase):
                          [("gh02", "z3", "water_flow", "pump", "on",
                            int(datetime(2026, 11, 5, 10, 0, 0, 250000, tzinfo=timezone.utc).timestamp() * 1000))])
         self.assertEqual(tuple(rows[0]), ALERT_INPUT_COLUMNS)
+
+    def test_alert_inputs_skip_devices_claiming_another_identity(self):
+        # Nếu nhận, thiết bị gh07 khai là gh01 sẽ làm gh01 trông như vẫn gửi và che mất device_silent.
+        from common.transforms import alert_inputs_from_readings, parse_readings
+
+        values = [kafka_value(event(value=21.0)),
+                  kafka_value(event(value=22.0), "greenhouse/gh07/z1/sensor/temperature")]
+        df = self.spark.createDataFrame([(v,) for v in values], "value string")
+        rows = alert_inputs_from_readings(parse_readings(df, self.catalog, TZ)).collect()
+        self.assertEqual([r["value"] for r in rows], [21.0])
 
     def test_alert_inputs_skip_untrusted_event_time(self):
         # Bản năm 2099 lọt vào luật cảnh báo sẽ làm mọi bản thật sau đó của thiết bị bị coi là trễ.

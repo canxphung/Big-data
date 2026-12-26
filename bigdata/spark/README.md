@@ -6,11 +6,11 @@
   `RedisLatestRepository`, nên `/api/sensors/snapshot` có số liệu thật.
 - **Q2 raw**: mọi bản ghi hợp lệ vào Cassandra `iot.sensor_readings` (lịch sử 30 ngày, nguồn cho API
   readings và batch).
-- **Q3 aggregate**: cửa sổ 1 phút đã chốt vào `iot.sensor_agg_1m` (mỗi `message_id` đếm một lần).
+- **Q3 aggregate**: cửa sổ 1 phút đã chốt vào `iot.sensor_agg_1m` (mỗi bản tin, tức mỗi `(device_id, boot_id, message_id)`, đếm một lần).
 - **Q4 alerts**: luật cảnh báo theo thiết bị → Kafka `iot.alerts` (alert.v1) và Cassandra `iot.alerts`.
 - **Metrics pipeline**: mỗi 10 s driver ghi Redis `pipeline:metrics:latest` (cửa sổ 1 phút: tốc độ, độ trễ, tồn Kafka
   từng query).
-- **Batch B0 → B1 → B2** (service `spark_batch`): B0 đưa bronze thành silver (chỉ bản valid, mỗi `message_id` một dòng,
+- **Batch B0 → B1 → B2** (service `spark_batch`): B0 đưa bronze thành silver (chỉ bản valid, mỗi bản tin một dòng,
   ít file); B1 tính thống kê theo ngày từ silver vào `iot.sensor_daily_stats`; B2 tính feature theo giờ, tương quan,
   bất thường (z-score, KMeans) vào `/iot/gold/` và chấm cả B2 lẫn luật cảnh báo Q4 theo ground truth.
 - **Q1 bronze** (ứng dụng riêng, service `spark_bronze`): mọi Kafka record, kể cả hỏng, invalid, trùng, trễ → Parquet
@@ -37,7 +37,7 @@ Thiết kế gốc: [docs/design/bigdata-design.md](../../docs/design/bigdata-de
 | `common/transforms.py` | `parse_readings`: kiểm tra, tính status, chuẩn hóa thời gian; `latest_per_key` (Q5); `cassandra_rows` (Q2); `bronze_rows` (Q1); `ground_truth_rows`, `irrigation_rows` (Q6) |
 | `streaming/redis_latest.py` | Ghi Redis theo `redis_keys.json` bằng Lua có điều kiện (không cần Spark) |
 | `streaming/stream_processor.py` | Entrypoint `spark-submit`, các query Q2–Q5 với scheduler FAIR và local pool riêng cho Q5 |
-| `streaming/verify_q2.py` | Đối chiếu Kafka ↔ Cassandra: bản valid nào thiếu, `message_id` nào có nhiều dòng |
+| `streaming/verify_q2.py` | Đối chiếu Kafka ↔ Cassandra: bản valid nào thiếu, bản tin nào có nhiều dòng |
 | `streaming/alert_rules.py` | Luật cảnh báo Q4 theo thiết bị, Python thuần (test không cần Spark) |
 | `streaming/alert_stream.py` | Bọc luật cho `applyInPandasWithState` (state JSON, timeout processing-time) |
 | `streaming/bronze_stream.py` | Entrypoint của `spark_bronze`: Q1 và Q6 → file sink Parquet trên lake, checkpoint trên lake |
@@ -87,7 +87,7 @@ curl "localhost:8001/api/bigdata/daily-stats?gh=gh01&sensor_type=temperature&zon
   (`flock` trên volume `batch_state`). Job tay chờ khóa; scheduler thấy khóa bận thì thử lại sau 30 s.
 - **Trạng thái:** lưu trong volume, nên khởi động lại không chạy lại việc đã xong, và lần chạy tay cũng được tính.
 
-**B0** (ngày UTC, partition `date` của bronze): giữ bản valid, mỗi `message_id` giữ lần nhận đầu tiên (`copies` = số
+**B0** (ngày UTC, partition `date` của bronze): giữ bản valid, mỗi `(device_id, boot_id, message_id)` giữ lần nhận đầu tiên (`copies` = số
 bản trong bronze), ghi đè động `(date, greenhouse_id)`, mỗi partition một file. Mỗi lần chạy xét lại
 `B0_LOOKBACK_DAYS` ngày gần nhất để nhận bản tới trễ; ngày có tập file bronze không đổi so với manifest được bỏ qua.
 Xóa file bronze ngoài `_spark_metadata` cũ hơn `B0_ORPHAN_MIN_AGE_S`. Scheduler chỉ chạy B1 khi B0 thành công, và tính
@@ -241,7 +241,8 @@ chiếu lại vẫn thiếu 0, trùng 0. Restart container: Q2 đọc tiếp t�
 
 ## Q3: `iot.sensor_agg_1m`
 
-Bản valid → watermark 2 phút → `dropDuplicatesWithinWatermark(message_id)` → cửa sổ tumbling 1 phút (append mode)
+Bản valid → watermark 2 phút → `dropDuplicatesWithinWatermark(event_key)`, `event_key` gói
+`(device_id, boot_id, message_id)`, → cửa sổ tumbling 1 phút (append mode)
 → avg/min/max/stddev/count, `is_final = true`.
 
 - **Chỉ ghi cửa sổ đã chốt.** Độ trễ khoảng 1 phút + watermark; phút đang chạy xem ở raw/latest.
