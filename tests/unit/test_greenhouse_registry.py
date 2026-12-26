@@ -36,6 +36,7 @@ class InMemoryRedis:
         self.kv = {}
         self.sets = {k: set(v) for k, v in (active_sets or {}).items()}
         self.hashes = {k: dict(v) for k, v in (hashes or {}).items()}
+        self.scan_counts = []
 
     def get(self, key):
         return self.kv.get(key)
@@ -52,7 +53,8 @@ class InMemoryRedis:
             return 1
         return 0
 
-    def scan_iter(self, match):
+    def scan_iter(self, match, count=None):
+        self.scan_counts.append(count)
         prefix, suffix = match.split("*")
         return [k for k in sorted(self.sets) if k.startswith(prefix) and k.endswith(suffix)]
 
@@ -126,6 +128,12 @@ class GreenhouseRegistryTest(unittest.TestCase):
         )
         self.client = make_client(self.redis)
         self.registry = GreenhouseRegistry(redis_client=self.client, clock=lambda: NOW)
+
+    def test_overview_scans_redis_in_large_batches(self):
+        # SCAN mặc định (~10 key mỗi lượt) làm GET /zones mất 13 s khi Redis ở xa.
+        self.registry.build_merged_overview(self.redis, now=NOW, zone_stale_after_s=15, zone_sensors=["temperature"])
+        self.assertTrue(self.redis.scan_counts)
+        self.assertTrue(all((c or 0) >= 1000 for c in self.redis.scan_counts), self.redis.scan_counts)
 
     def test_demo_flow_create_zone_waiting_then_online(self):
         zone = self.registry.create_zone("gh01", zone_id="z5", name="Vườn cà chua", crop_type="Cà chua")

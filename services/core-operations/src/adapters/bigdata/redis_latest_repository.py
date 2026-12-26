@@ -6,7 +6,7 @@ thay vì trả dữ liệu rỗng như thể không có điểm đo.
 """
 import logging
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
 
 from src.core.ports import DependencyUnavailable, ReadingsPage, SensorPoint
 
@@ -14,6 +14,11 @@ logger = logging.getLogger(__name__)
 
 MAX_PAGE_LIMIT = 2000
 GREENHOUSE_SCOPE_SENSORS = frozenset({"water_level"})
+
+
+# SCAN mặc định xem ~10 key mỗi lượt đi về. Redis cloud cách ~30 ms, vài nghìn key (cmd:*, audit:*) thành hàng trăm lượt:
+# GET /zones đo được 13 s. 1000 key mỗi lượt vẫn là lệnh ngắn với Redis.
+ACTIVE_ZONES_SCAN_COUNT = 1000
 
 
 def latest_key(greenhouse_id: str, zone_id: Optional[str], sensor_type: str) -> str:
@@ -54,14 +59,32 @@ class RedisLatestRepository:
         self._readings = readings  # CassandraReadingsRepository hoặc None
 
     def _hash(self, key: str) -> Dict[str, Any]:
-        raw = self._redis_provider().hgetall(key) or {}
-        return {_text(k): _text(v) for k, v in raw.items()}
+        return self._decode(self._redis_provider().hgetall(key))
+
+    @staticmethod
+    def _decode(raw: Any) -> Dict[str, Any]:
+        return {_text(k): _text(v) for k, v in (raw or {}).items()}
 
     def ping(self) -> bool:
         return bool(self._redis_provider().ping())
 
     def get_latest(self, greenhouse_id: str, zone_id: Optional[str], sensor_type: str) -> Optional[SensorPoint]:
-        fields = self._hash(latest_key(greenhouse_id, zone_id, sensor_type))
+        return self._point(greenhouse_id, zone_id, sensor_type,
+                           self._hash(latest_key(greenhouse_id, zone_id, sensor_type)))
+
+    def get_latest_many(self, greenhouse_id: str, zone_id: Optional[str],
+                        sensor_types: Iterable[str]) -> Dict[str, Optional[SensorPoint]]:
+        """Một pipeline cho mọi cảm biến: Redis ở xa thì 10 HGETALL tuần tự là 10 lượt đi về."""
+        sensors = list(sensor_types)
+        pipe = self._redis_provider().pipeline(transaction=False)
+        for sensor in sensors:
+            pipe.hgetall(latest_key(greenhouse_id, zone_id, sensor))
+        return {sensor: self._point(greenhouse_id, zone_id, sensor, self._decode(raw))
+                for sensor, raw in zip(sensors, pipe.execute())}
+
+    @staticmethod
+    def _point(greenhouse_id: str, zone_id: Optional[str], sensor_type: str,
+               fields: Dict[str, Any]) -> Optional[SensorPoint]:
         event_time = parse_utc(fields.get("event_time"))
         if event_time is None:
             return None

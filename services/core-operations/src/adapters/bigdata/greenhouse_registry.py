@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.pump_commands import GREENHOUSE_ID_RE, ZONE_ID_RE
-from src.adapters.bigdata.redis_latest_repository import latest_key
+from src.adapters.bigdata.redis_latest_repository import ACTIVE_ZONES_SCAN_COUNT, latest_key
 from src.infrastructure.database.redis_document_store import RedisDocumentStore
 
 REGISTRY_PATH = "greenhouse_registry"
@@ -157,7 +157,7 @@ def _active_zones_from_redis(redis: Any) -> Dict[str, Set[str]]:
     found: Dict[str, Set[str]] = {}
     if redis is None:
         return found
-    for raw_key in sorted(redis.scan_iter(match="gh:*:active_zones")):
+    for raw_key in sorted(redis.scan_iter(match="gh:*:active_zones", count=ACTIVE_ZONES_SCAN_COUNT)):
         key = _text(raw_key)
         parts = (key or "").split(":")
         if len(parts) != 3:

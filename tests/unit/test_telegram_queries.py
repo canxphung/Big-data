@@ -41,7 +41,7 @@ class FakeRedis:
         self.sets = {}
         self.hashes = {}
 
-    def scan_iter(self, match="*"):
+    def scan_iter(self, match="*", count=None):
         if match == "gh:*:active_zones":
             return [k for k in self.sets if k.startswith("gh:") and k.endswith(":active_zones")]
         return []

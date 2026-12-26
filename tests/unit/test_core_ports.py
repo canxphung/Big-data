@@ -178,6 +178,19 @@ class RedisLatestRepositoryTest(unittest.TestCase):
         self.assertEqual(point.event_time, datetime(2026, 11, 11, 10, tzinfo=timezone.utc))
         self.assertIsNone(repo.get_latest('gh01', 'z1', 'temperature'))  # thiếu → None, không phải 0
 
+    def test_get_latest_many_uses_one_round_trip(self):
+        hashes = {'gh:gh01:water_level:latest': {b'event_time': b'2026-11-11T10:00:00Z', b'value': b'61.5'},
+                  'gh:gh01:z:z4:latest:co2': {'event_time': '2026-11-11T10:00:00Z', 'value': '700'}}
+        repo, redis = self.repo(hashes)
+        pipe = redis.pipeline.return_value
+        pipe.execute.side_effect = lambda: [hashes.get(c.args[0], {}) for c in pipe.hgetall.call_args_list]
+        points = repo.get_latest_many('gh01', 'z4', ['water_level', 'co2', 'temperature'])
+        self.assertEqual((points['water_level'].value, points['water_level'].zone_id), (61.5, None))
+        self.assertEqual((points['co2'].value, points['co2'].zone_id), (700.0, 'z4'))
+        self.assertIsNone(points['temperature'])
+        pipe.execute.assert_called_once()
+        redis.hgetall.assert_not_called()
+
     def test_bad_or_naive_timestamp_is_not_a_reading(self):
         for bad in ('', 'not-a-time', '2026-11-11T10:00:00'):  # không timezone
             repo, _ = self.repo({'gh:gh01:z:z1:latest:temperature': {'event_time': bad, 'value': '20'}})

@@ -119,7 +119,7 @@ class FakeRedis:
                 return True
             return False
 
-    def scan_iter(self, match="*"):
+    def scan_iter(self, match="*", count=None):
         with self._lock:
             if match == "gh:*:active_zones":
                 return [k for k in self.sets if k.startswith("gh:") and k.endswith(":active_zones")]
