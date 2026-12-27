@@ -191,7 +191,7 @@ Bảng~\ref{tab:app-makefile} liệt kê các mục tiêu \code{make} chính ph�
 \code{make test-all} & Chạy bộ kiểm thử đơn vị và kiểm thử hợp đồng dữ liệu ngoại tuyến. \\
 \code{make smoke} & Kiểm thử khói đầu-cuối từ tầng thu nhận MQTT tới API phục vụ trên cụm cô lập. \\
 \code{make fault-matrix CASE=ALL} & Thực thi tự động các kịch bản kiểm thử chịu lỗi \textbf{F1--F11}, hoặc riêng từng kịch bản (\code{CASE=F5}). \\
-\code{scripts/bench\_users.py}, \code{bench\_batch.py} & Đo nhiều người dùng đồng thời và cả hai nhánh (\textbf{E6, E7}); đo nhánh lô (\textbf{E8}) sau khi tải dữ liệu bằng \code{make uscrn-data}. \\
+\code{scripts/bench\_users.py}, \code{scripts/bench\_batch.py} & Đo nhiều người dùng đồng thời và cả hai nhánh (\textbf{E6, E7}); đo nhánh lô (\textbf{E8}) sau khi tải dữ liệu bằng \code{make uscrn-data}. \\
 \code{make bench EXPERIMENT=ALL} & Chạy bộ thực nghiệm đo hiệu năng \textbf{E1--E4} và xuất báo cáo số liệu. \\
 \code{make verify-bronze / verify-archive} & Đối chiếu số bản ghi và vị trí offset giữa Kafka và hồ dữ liệu HDFS Bronze. \\
 \code{make batch} / \code{make batch-status} & Kích hoạt một chu kỳ xử lý lô hoặc kiểm tra trạng thái khóa và lịch sử \textbf{B0--B3}. \\
