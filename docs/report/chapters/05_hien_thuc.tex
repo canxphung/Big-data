@@ -53,7 +53,7 @@ def pump(self, timeout: float) -> Tuple[int, int]:
 
 Bảng~\ref{tab:ch5-spark-params} tổng hợp các tham số cấu hình vận hành hiện hành của hai ứng dụng Spark (lưu ý: giới hạn RAM của ứng dụng xử lý luồng đã được nâng từ 3~GiB lên 4~GiB và ứng dụng ghi Bronze từ 1,5~GiB lên 2~GiB sau khi phép đo tài nguyên ở Chương~6 phát hiện mức sử dụng tiến sát ngưỡng 3~GiB). Bảng~\ref{tab:ch5-queries} trình bày chi tiết từng luồng trong 7 luồng xử lý liên tục.
 
-\begin{table}[ht]
+\begin{table}[H]
 \centering\small\setlength{\tabcolsep}{4pt}
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{4.8cm}L{4.0cm}L{5.9cm}}
@@ -75,7 +75,7 @@ Thu thập chỉ số sức khỏe & Vòng lặp đọc \code{recentProgress} m�
 \label{tab:ch5-spark-params}
 \end{table}
 
-\begin{table}[ht]
+\begin{table}[H]
 \centering\small\setlength{\tabcolsep}{4pt}
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{2.2cm}L{3.0cm}L{3.4cm}C{2.2cm}L{4.3cm}}
@@ -137,7 +137,7 @@ Hình~\ref{fig:ui-spark-live} minh họa cả hai giao diện theo dõi Spark UI
 
 \textbf{Cách hiện thực:} Bảng~\ref{tab:ch5-alert-rules} tóm tắt điều kiện của 6 luật. Để tránh lỗi dao động bật/tắt liên tục quanh biên ngưỡng, luật vượt ngưỡng yêu cầu đủ 3 mẫu vi phạm liên tiếp; hai luật thủy lực đánh giá trễ 10~s để chờ đồng bộ trạng thái bơm từ topic riêng; riêng luật mất tín hiệu sử dụng bộ đếm quá hạn theo thời gian xử lý của Spark.
 
-\begin{table}[ht]
+\begin{table}[H]
 \centering
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{3.2cm}L{7.8cm}C{3.0cm}}
@@ -265,7 +265,7 @@ return Pipeline(stages=stages)
 
 \section{Điều phối tác vụ lô: DAG, khóa \code{flock}, dọn dữ liệu cũ và nạp bù}
 
-\textbf{Chức năng:} Tiến trình điều phối chạy trong container xử lý lô kích hoạt tuần tự các tác vụ Spark độc lập theo đồ thị phụ thuộc ở Hình~\ref{fig:batch-dag}: mỗi 15 phút (mỗi giờ trên bản đám mây) chạy \textbf{B0} $\to$ \textbf{B1} (tạm) cho ngày hiện tại; sau 00:10 giờ địa phương chốt số liệu ngày hôm qua và sau 01:00 chạy \textbf{B2}; mỗi Thứ Hai lúc 02:00 huấn luyện lại \textbf{B3} trên cửa sổ 14 ngày; và sau 03:00 chạy dọn phân vùng Bronze quá 365 ngày (giữ Silver dài hạn với chốt an toàn tối thiểu 30 ngày).
+\textbf{Chức năng:} Tiến trình điều phối chạy trong container xử lý lô kích hoạt tuần tự các tác vụ Spark độc lập theo đồ thị phụ thuộc ở Hình~\ref{fig:batch-dag}: mỗi 15 phút (mỗi giờ trên bản đám mây) chạy \textbf{B0} $\to$ \textbf{B1} (tạm) cho ngày hiện tại; sau 00:10 giờ địa phương chốt số liệu ngày hôm qua và sau 01:00 chạy \textbf{B2}; mỗi Thứ Hai lúc 02:00 huấn luyện lại \textbf{B3} trên cửa sổ 14 ngày; và sau 03:00 chạy dọn phân vùng Bronze quá 365 ngày (giữ Silver dài hạn với chốt an toàn tối thiểu 30 ngày). Mỗi chu kỳ bắt đầu bằng \textbf{B0}; nếu \textbf{B0} lỗi thì mọi bước sau đều bị bỏ qua. \textbf{B2} còn phải chờ \textbf{B1} chốt xong ngày cần tính, trong khi \textbf{B3} và bước dọn dữ liệu cũ chỉ cần \textbf{B0} thành công.
 
 \begin{figure}[ht]
 \centering
@@ -278,26 +278,45 @@ return Pipeline(stages=stages)
 \node[job=navy, right=1.45cm of b0] (b1) {\textbf{B1: Thống kê ngày}\\(15m tạm / >00:10 chốt)};
 \node[job=green700, right=1.45cm of b1] (b2) {\textbf{B2: Tương quan \& Bất thường}\\(>01:00 sau khi B1 chốt)};
 \node[job=red700, below=0.95cm of b1] (b3) {\textbf{B3: Dự báo MLlib}\\(Thứ Hai 02:00, 14 ngày)};
-\node[job=slate700, below=0.95cm of b2] (ret) {\textbf{Dọn dữ liệu cũ}\\(>03:00, Bronze > 365 ngày)};
+\node[job=slate700, below=0.45cm of b3] (ret) {\textbf{Dọn dữ liệu cũ}\\(>03:00, Bronze > 365 ngày)};
 
 \draw[->, thick] (lock) -- (b0);
 \draw[->, thick, navy] (b0) -- node[above, yshift=2pt, font=\scriptsize] {Thành công} (b1);
 \draw[->, thick, green700] (b1) -- node[above, yshift=2pt, font=\scriptsize] {Đã chốt} (b2);
 \draw[->, thick, red700] (b0.south) |- (b3.west);
-\draw[->, thick, slate700] (b2) -- (ret);
+\draw[->, thick, slate700] ([xshift=-5pt]b0.south) |- (ret.west);
 \end{tikzpicture}
 }
 \caption{Đồ thị phụ thuộc DAG và cơ chế khóa độc quyền điều phối các tác vụ lô.}
 \label{fig:batch-dag}
 \end{figure}
 
-Mọi lượt chạy tự động lẫn chạy tay đều đi qua cùng một khóa tệp hệ điều hành POSIX (\code{fcntl.flock}), đảm bảo không bao giờ có hai tiến trình Spark cùng ghi đè một phân vùng HDFS hay trạng thái lịch sử. Luồng nạp bù dữ liệu lịch sử (\emph{backfill}) cũng đi qua khóa này nhưng ghi vào topic Kafka và thư mục HDFS cô lập riêng, rồi chạy tuần tự \textbf{B0} $\to$ \textbf{B2} $\to$ \textbf{B3} trên dữ liệu đó (thiết kế ở Mục~\ref{sec:adr-backfill}).
+Tác vụ do bộ lịch chạy và tác vụ chạy tay bằng lệnh \code{make} đều phải lấy cùng một khóa tệp của hệ điều hành (\code{fcntl.flock}), nên trên một máy mỗi lúc chỉ có một tác vụ lô được ghi vào hồ dữ liệu và trạng thái lịch sử. Khi tiến trình giữ khóa dừng đột ngột, hệ điều hành tự nhả khóa nên không có khóa treo. Khóa này chưa có tác dụng nếu nhiều máy cùng dùng một hồ dữ liệu. Luồng nạp bù dữ liệu lịch sử (\emph{backfill}) cũng đi qua khóa này nhưng ghi vào topic Kafka và thư mục HDFS cô lập riêng, rồi chạy lần lượt \textbf{B0} $\to$ \textbf{B2} $\to$ \textbf{B3} trên dữ liệu đó (thiết kế ở Mục~\ref{sec:adr-backfill}).
+
+\textbf{Kiểm chứng:} Bảng~\ref{tab:ch5-batch-verify} liệt kê cách kiểm tra từng cơ chế. Kiểm thử tự động không cần dựng cụm. Cột kết quả lấy từ các lượt chạy trên cụm cục bộ (xem lại bằng \code{make batch-status}), riêng phép xóa dữ liệu cũ được thử trên một hồ dữ liệu nhỏ.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{3.1cm}L{5.1cm}L{6.5cm}}
+\toprule
+\textbf{Cơ chế} & \textbf{Kiểm thử tự động} & \textbf{Kết quả khi chạy} \\
+\midrule
+Thứ tự phụ thuộc, chạy lại khi lỗi & \code{test\_batch\_scheduler.py}: 23 ca, gồm \textbf{B0} lỗi, \textbf{B2} chờ \textbf{B1}, \textbf{B3} chạy bù và giãn cách thử lại & Một chu kỳ đủ bước: \textbf{B0} 55~s, \textbf{B1} 18~s, \textbf{B2} 165~s. \textbf{B3} dừng đúng quy tắc vì mới có 2/14 ngày dữ liệu. \\
+Khóa \code{flock} & Hai tiến trình tranh khóa; \code{kill -9} tiến trình đang giữ khóa & Tác vụ chạy tay chờ hết chu kỳ của bộ lịch rồi mới chạy; ngược lại, bộ lịch cũng chờ tác vụ chạy tay. \\
+Dọn dữ liệu cũ & \code{test\_retention.py}: 5 ca; một ca Spark kiểm tra \textbf{B0} vẫn chạy sau khi xóa ngày cũ nhất & Trên hồ dữ liệu thử có 5 ngày Bronze, xóa đúng 2 ngày Bronze quá 365 ngày và giữ nguyên Silver. Cụm vận hành chưa có ngày nào quá hạn nên chưa phải xóa. \\
+Nạp bù & \code{test\_backfill.py}: 9 ca; \code{test\_spark\_backfill.py}: 2 ca & Ba lần nạp tập \code{bf-14d} cho cùng số đếm, đạt 10/10 phép đối chiếu với bản kê. \\
+\bottomrule
+\end{tabular}
+\caption{Kiểm chứng cơ chế điều phối tác vụ lô.}
+\label{tab:ch5-batch-verify}
+\end{table}
 
 \section{API phục vụ và Giao diện giám sát}
 
 \textbf{Chức năng:} Dịch vụ API chuyển đổi dữ liệu từ Redis và Cassandra thành các điểm cuối REST phục vụ giao diện giám sát trực quan hóa dữ liệu lớn trên web. Bảng~\ref{tab:ch5-api} tóm tắt các nhóm đường dẫn chính (chi tiết tham số xem Phụ lục~C).
 
-\begin{table}[ht]
+\begin{table}[H]
 \centering\footnotesize\setlength{\tabcolsep}{3.5pt}
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{1.55cm}L{5.95cm}L{2.6cm}L{4.8cm}}
@@ -325,7 +344,7 @@ Mọi lượt chạy tự động lẫn chạy tay đều đi qua cùng một kh
 @router.get("/zones/{gh}/{zone}/latest")
 def zone_latest(gh: str, zone: str):
     ...
-    points = repo.get_latest_many(gh, zone, SENSORS)  # một lượt đi về Redis cho cả 10 cảm biến
+    points = repo.get_latest_many(gh, zone, SENSORS)  # một lượt tới Redis
     for sensor, definition in SENSORS.items():
         point = points[sensor]
         ...
