@@ -27,7 +27,7 @@ endif
 CLOUD_FILES = $(foreach part,$(CLOUD_ON),-f infra/compose/cloud-$(part).yaml)
 COMPOSE = docker compose -f compose.yaml $(CLOUD_FILES) $(if $(filter 1,$(DEV_SMALL)),-f infra/compose/dev-small.yaml) $(if $(filter 1,$(SERVER)),-f infra/compose/server.yaml) --profile $(MODE) $(if $(filter 1,$(AI)),--profile ai) $(if $(filter 1,$(PIPELINE)),--profile pipeline) $(if $(filter 1,$(MONITORING)),--profile monitoring)
 
-.PHONY: cloud-check help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data replay-intel-lab replay-intel-lab-stop agc-data replay-agc replay-agc-stop env-push env-pull env-check
+.PHONY: cloud-check help bootstrap doctor manifest test-contracts test-unit test-bigdata test-spark test-integration test-core-scripts test-live test-gateway test-all build up down config smoke fault-downlink fault-matrix bench logs batch verify-bronze verify-archive backfill backfill-b2 b3 rerun-day batch-status intel-lab-data uscrn-data replay-intel-lab replay-intel-lab-stop agc-data replay-agc replay-agc-stop env-push env-pull env-check
 
 help:
 	@echo "Available commands:"
@@ -75,6 +75,7 @@ help:
 	@echo "  make agc-data        - Tải Autonomous Greenhouse Challenge 2019 (WUR, CC0) vào .cache/datasets/agc2019 (kiểm sha256, giải nén)"
 	@echo "  make replay-agc [SPEED=60 COMPARTMENTS=Reference,AICU,... FROM=2020-03-01 TO_TIME=...] - Phát AGC 2019 qua MQTT"
 	@echo "                       (source=replay, 6 khoang → gh21/z1-z4 + gh22/z1-z2; cần stack pipeline). Dừng: make replay-agc-stop"
+	@echo "  make uscrn-data YEARS=2024[,2023] - Tải số đo 5 phút của trạm khí hậu NOAA USCRN cho phép đo E8 (scripts/bench_batch.py)"
 	@echo "  make b3 RUN_ID=... | make b3 [TO=yesterday WINDOW=14] - B3 dự báo độ ẩm đất 30 phút, so persistence/LR/RF/GBT"
 	@echo "  make down            - Stop local Docker Compose services"
 
@@ -223,6 +224,11 @@ backfill-b2:
 REPLAY_COMPOSE = docker compose -f compose.yaml --profile pipeline --profile replay
 intel-lab-data:
 	python3 scripts/fetch_intel_lab.py --dest .cache/datasets/intel_lab
+
+# USCRN (NOAA): số đo thật ngoài trời, ~2,2 GB gốc (~245 MB .gz) mỗi năm, chỉ để đo quy mô nhánh lô (E8).
+uscrn-data:
+	@test -n "$(YEARS)" || { echo "cần YEARS=2024 hoặc YEARS=2022,2023,2024"; exit 2; }
+	python3 scripts/fetch_uscrn.py --years $(YEARS) --dest .cache/datasets/uscrn
 
 replay-intel-lab: intel-lab-data
 	$(REPLAY_COMPOSE) build simulator
