@@ -24,6 +24,7 @@ from src.core.control import (
 )
 from src.infrastructure.dependencies import (
     handle_exceptions,
+    serialized,
     get_irrigation_manager,
     get_water_pump_controller
 )
@@ -74,7 +75,8 @@ class RecommendationModel(BaseModel):
 
 @router.post("/recommendation", summary="Nhận khuyến nghị tưới từ AI Service")
 @handle_exceptions
-async def receive_ai_recommendation(
+@serialized
+def receive_ai_recommendation(
     recommendation: RecommendationModel = Body(...),
     manager: IrrigationManager = Depends(get_irrigation_manager)
 ):
@@ -88,7 +90,7 @@ async def receive_ai_recommendation(
 
 @router.get("/status", summary="Lấy trạng thái hệ thống tưới")
 @handle_exceptions
-async def get_system_status(
+def get_system_status(
     manager: IrrigationManager = Depends(get_irrigation_manager)
 ):
     """
@@ -131,7 +133,8 @@ def get_irrigation_history(
 
 @router.post("/system/{action}", summary="Điều khiển hệ thống tưới")
 @handle_exceptions
-async def control_system(
+@serialized
+def control_system(
     action: str = Path(..., description="Hành động: 'start' hoặc 'stop'"),
     manager: IrrigationManager = Depends(get_irrigation_manager)
 ):
@@ -164,7 +167,8 @@ async def control_system(
 
 @router.post("/pump/{action}", summary="Điều khiển máy bơm nước")
 @handle_exceptions
-async def control_pump(
+@serialized
+def control_pump(
     action: str = Path(..., description="Hành động: 'on' hoặc 'off'"),
     duration: int = Query(300, description="Thời lượng tưới nếu bật (giây)", ge=5, le=1800),
     manager: IrrigationManager = Depends(get_irrigation_manager)
@@ -196,7 +200,7 @@ async def control_pump(
 
 @router.get("/pump/status", summary="Lấy trạng thái máy bơm")
 @handle_exceptions
-async def get_pump_status(
+def get_pump_status(
     pump_controller = Depends(get_water_pump_controller)
 ):
     """
@@ -210,7 +214,7 @@ async def get_pump_status(
 
 @router.get("/schedules", summary="Lấy danh sách lịch tưới")
 @handle_exceptions
-async def get_schedules():
+def get_schedules():
     """
     Lấy danh sách tất cả các lịch tưới đã được cấu hình, mỗi lịch kèm zone được tưới.
     """
@@ -220,7 +224,8 @@ async def get_schedules():
 
 @router.post("/schedules", summary="Tạo lịch tưới mới")
 @handle_exceptions
-async def create_schedule(schedule: ScheduleCreate):
+@serialized
+def create_schedule(schedule: ScheduleCreate):
     """
     Tạo lịch tưới mới với các thông tin:
     - Tên lịch tưới
@@ -244,7 +249,8 @@ async def create_schedule(schedule: ScheduleCreate):
 
 @router.put("/schedules/{schedule_id}", summary="Cập nhật lịch tưới")
 @handle_exceptions
-async def update_schedule(
+@serialized
+def update_schedule(
     schedule_id: str = Path(..., description="ID của lịch tưới cần cập nhật"),
     schedule: ScheduleUpdate = Body(...)
 ):
@@ -279,7 +285,8 @@ async def update_schedule(
 
 @router.delete("/schedules/{schedule_id}", summary="Xóa lịch tưới")
 @handle_exceptions
-async def delete_schedule(
+@serialized
+def delete_schedule(
     schedule_id: str = Path(..., description="ID của lịch tưới cần xóa")
 ):
     """
@@ -299,7 +306,7 @@ async def delete_schedule(
 
 @router.get("/auto", summary="Lấy cấu hình tưới tự động")
 @handle_exceptions
-async def get_auto_irrigation_config():
+def get_auto_irrigation_config():
     """
     Lấy cấu hình hiện tại của hệ thống tưới tự động.
     """
@@ -308,7 +315,8 @@ async def get_auto_irrigation_config():
 
 @router.put("/auto", summary="Cập nhật cấu hình tưới tự động")
 @handle_exceptions
-async def update_auto_irrigation_config(config: AutoIrrigationConfig):
+@serialized
+def update_auto_irrigation_config(config: AutoIrrigationConfig):
     """
     Cập nhật cấu hình của hệ thống tưới tự động.
     """
@@ -332,7 +340,8 @@ async def update_auto_irrigation_config(config: AutoIrrigationConfig):
 
 @router.post("/auto/{action}", summary="Điều khiển tưới tự động")
 @handle_exceptions
-async def control_auto_irrigation(
+@serialized
+def control_auto_irrigation(
     action: str = Path(..., description="Hành động: 'enable', 'disable', hoặc 'trigger'"),
     manager: IrrigationManager = Depends(get_irrigation_manager)
 ):
@@ -362,5 +371,5 @@ async def control_auto_irrigation(
     
 # Thêm vào cuối file control_routes.py
 @router.get("/test-simple-route")
-async def test_simple_route_func():
+def test_simple_route_func():
     return {"message": "This is a super simple route"}

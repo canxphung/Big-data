@@ -1,7 +1,9 @@
 """
 Định nghĩa các dependency cho FastAPI.
 """
+import inspect
 import logging
+import threading
 from fastapi import Request, HTTPException, status
 from typing import Dict, Any, Callable
 import functools
@@ -49,9 +51,28 @@ async def get_water_pump_controller(request: Request) -> WaterPumpController:
     """
     return WaterPumpController()
 
+_write_lock = threading.Lock()
+
+
+def serialized(func: Callable) -> Callable:
+    """Các route ghi (bơm, lịch tưới, tưới tự động) chạy lần lượt, mỗi lúc một yêu cầu.
+
+    Route thường chạy trong threadpool nên hai yêu cầu có thể vào cùng lúc, trong khi danh sách lịch và các cờ
+    "đang chạy" là object dùng chung, đọc rồi ghi không nguyên tử. Đặt dưới `handle_exceptions`.
+    """
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _write_lock:
+            return func(*args, **kwargs)
+    return wrapper
+
+
 def handle_exceptions(func: Callable) -> Callable:
     """
     Decorator để xử lý exception từ service.
+
+    Chỉ nhận hàm thường: các service gọi Redis/Kafka kiểu đồng bộ, đặt trong `async def` thì một lời gọi chậm chặn
+    event loop, tức chặn mọi API khác. Hàm thường được FastAPI chạy trong threadpool.
     
     Args:
         func: Function cần wrap
@@ -59,10 +80,13 @@ def handle_exceptions(func: Callable) -> Callable:
     Returns:
         Function đã được wrap
     """
+    if inspect.iscoroutinefunction(func):
+        raise TypeError(f"{func.__name__}: dùng def, không dùng async def (service bên dưới là I/O đồng bộ)")
+
     @functools.wraps(func)
-    async def wrapper(*args, **kwargs):
+    def wrapper(*args, **kwargs):
         try:
-            return await func(*args, **kwargs)
+            return func(*args, **kwargs)
         except BaseServiceException as exc:
             logger.error(f"Service exception: {exc.message}", exc_info=True)
             raise service_exception_handler(exc)
