@@ -99,6 +99,30 @@ Các container phối hợp thành bốn nhóm chức năng:
   \item \textbf{Phục vụ và giao diện:} Dịch vụ API truy vấn đa tầng, cổng giao tiếp ứng dụng web và giao diện trực quan hóa dữ liệu lớn.
 \end{itemize}
 
+\subsection{Hai cách triển khai: cục bộ và đám mây}
+\label{sec:ch4-deploy}
+Cùng một mã nguồn chạy được ở hai cấu hình, chỉ khác địa chỉ và cách đăng nhập vào các kho dữ liệu (Bảng~\ref{tab:ch4-deploy}). Cụm cục bộ là cấu hình chuẩn được mô tả trong phần còn lại của báo cáo. Bản đám mây là hệ thống đang phục vụ người dùng, nơi thực hiện phép đo \textbf{E6} và \textbf{E7}.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{4.0cm}L{4.9cm}L{5.7cm}}
+\toprule
+\textbf{Thành phần} & \textbf{Cụm cục bộ (\textbf{E1--E5, F1--F11})} & \textbf{Bản đám mây (\textbf{E6, E7})} \\
+\midrule
+Nhật ký sự kiện & Apache Kafka 3.8 (KRaft), 1 nút & Azure Event Hubs, dùng giao thức Kafka \\
+Hồ dữ liệu & HDFS 3.4, 1 DataNode & Cloudflare R2, truy cập qua giao thức S3 \\
+Chuỗi thời gian & Cassandra 4.1, 1 nút & Azure Cosmos DB for Apache Cassandra \\
+Trạng thái mới nhất & Redis 7 & Azure Managed Redis \\
+Tài khoản người dùng & MongoDB 7 & MongoDB trên đám mây \\
+MQTT, cầu nối, Spark, API, web & Container trên một máy chủ & Cùng các container đó trên một máy ảo \\
+Chu kỳ lô \textbf{B0} $\to$ \textbf{B1} & 15 phút & 1 giờ, để giảm số yêu cầu tính phí tới kho đối tượng \\
+\bottomrule
+\end{tabular}
+\caption{Hai cách triển khai của cùng một kiến trúc.}
+\label{tab:ch4-deploy}
+\end{table}
+
 \section{Luồng đi của một bản ghi dữ liệu}
 
 Hình~\ref{fig:record-sequence} minh họa vòng đời tuần tự của một bản ghi cảm biến từ nút biên qua cơ chế xác nhận hai pha tới các tầng lưu trữ và màn hình giám sát:
@@ -154,13 +178,13 @@ Hợp đồng truyền tin khai báo 8 topic chuẩn trên Kafka, trong đó \te
 \midrule
 \endhead
 \code{iot.sensor.raw} & 6 & 7 ngày & \code{device\_id} & Cầu nối uplink & Spark \textbf{Q1, Q2, Q3, Q4, Q5} \\
-\code{iot.alerts} & 3 & 7 ngày & \code{device\_id} & Spark \textbf{Q4} & Kiểm thử / mở rộng ngoài \\
-\code{iot.actuator.commands} & 3 & 1 ngày & \code{gh/zone} & Dịch vụ API & Cầu nối downlink, \textbf{Q6b} \\
-\code{iot.actuator.results} & 3 & 7 ngày & \code{gh/zone} & Cầu nối uplink & Dịch vụ API, \textbf{Q6b} \\
-\code{iot.actuator.state} & 3 & \code{compact} & \code{gh/zone} & Cầu nối uplink & Spark \textbf{Q4, Q6b}, API \\
-\code{iot.sim.ground\_truth} & 1 & 30 ngày & \code{fault\_id} & Cầu nối uplink & Spark \textbf{Q6a} \\
-\code{iot.sensor.deadletter} & 1 & 14 ngày & \code{device\_id} & \emph{Dự phòng} & — \\
-\code{iot.irrigation.events} & 1 & 30 ngày & \code{gh/zone} & \emph{Dự phòng} & — \\
+\code{iot.alerts} & 3 & 7 ngày & mã nhà kính & Spark \textbf{Q4} & Kiểm thử / mở rộng ngoài \\
+\code{iot.actuator.commands} & 3 & 1 ngày & \code{gh-zone} & Dịch vụ API & Cầu nối downlink, \textbf{Q6b} \\
+\code{iot.actuator.results} & 3 & 7 ngày & \code{gh-zone} & Cầu nối uplink & Dịch vụ API, \textbf{Q6b} \\
+\code{iot.actuator.state} & 3 & \code{compact} & \code{gh-zone} & Cầu nối uplink & Spark \textbf{Q4, Q6b}, API \\
+\code{iot.sim.ground\_truth} & 1 & 30 ngày & tên topic & Cầu nối uplink & Spark \textbf{Q6a} \\
+\code{iot.sensor.deadletter} & 1 & 14 ngày & — & \emph{Dự phòng} & — \\
+\code{iot.irrigation.events} & 1 & 30 ngày & — & \emph{Dự phòng} & — \\
 \bottomrule
 \caption{Cấu hình 8 topic Kafka (6 topic vận hành chính và 2 topic dự phòng).}
 \label{tab:ch4-kafka}
@@ -195,7 +219,7 @@ Kiến trúc lưu trữ được tổ chức thành \textbf{3 tầng Nóng -- �
 \end{table}
 
 \subsection{Tổ chức khóa trên tầng Nóng (Redis)}
-Bộ nhớ đệm Redis lưu bảy nhóm khóa chính: giá trị mới nhất của từng cảm biến khu vực và mực nước nhà kính (dạng Hash chứa giá trị, thời điểm đo, trạng thái ngưỡng, độ tin cậy, số thứ tự và thời điểm phục vụ), danh sách khu vực đang hoạt động, trạng thái bơm xác nhận gần nhất, khóa quyền giữ bơm kèm thời hạn tự hết hiệu lực, nhật ký theo dõi lệnh bơm và ảnh chụp chỉ số sức khỏe luồng cập nhật mỗi 10~s.
+Bộ nhớ đệm Redis lưu bảy nhóm khóa chính: giá trị mới nhất của từng cảm biến khu vực và mực nước nhà kính (dạng Hash chứa giá trị, thời điểm đo, trạng thái ngưỡng, cờ hợp lệ, số thứ tự và thời điểm phục vụ), danh sách khu vực đang hoạt động, trạng thái bơm xác nhận gần nhất, khóa quyền giữ bơm kèm thời hạn tự hết hiệu lực, nhật ký theo dõi lệnh bơm và ảnh chụp chỉ số sức khỏe luồng cập nhật mỗi 10~s.
 
 \subsection{Thiết kế bảng hướng truy vấn trên tầng Ấm (Cassandra)}
 Mọi bảng trong keyspace \code{iot} đều lấy đường truy vấn API làm xuất phát điểm (\emph{query-first}) và gắn cột ngày vào khóa phân vùng (\emph{partition key}) để giới hạn kích thước phân vùng:
@@ -219,12 +243,12 @@ Hình~\ref{fig:hdfs-tree} minh họa cây thư mục chuẩn hóa của hồ d�
 \ttfamily\hspace{1.0em}\textbf{bronze/} & \\
 \ttfamily\hspace{2.0em}sensor\_readings/date=YYYY-MM-DD/sensor\_type=.../*.parquet & \scriptsize (\textbf{Q1}: nguyên vẹn, giữ cả bản ghi lỗi) \\
 \ttfamily\hspace{2.0em}ground\_truth/date=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{Q6a}: nhãn chuẩn lỗi mô phỏng) \\
-\ttfamily\hspace{2.0em}irrigation\_events/date=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{Q6b}: nhật ký lệnh và trạng thái bơm) \\
+\ttfamily\hspace{2.0em}irrigation\_events/date=YYYY-MM-DD/kind=.../*.parquet & \scriptsize (\textbf{Q6b}: nhật ký lệnh và trạng thái bơm) \\
 \ttfamily\hspace{1.0em}\textbf{silver/} & \\
-\ttfamily\hspace{2.0em}sensor\_readings/date=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B0}: hợp lệ và đã khử trùng) \\
-\ttfamily\hspace{2.0em}\_manifest.json & \scriptsize (\textbf{B0}: tổng hợp đối chiếu số lượng, byte/ngày) \\
+\ttfamily\hspace{2.0em}sensor\_readings/date=YYYY-MM-DD/greenhouse\_id=.../*.parquet & \scriptsize (\textbf{B0}: hợp lệ và đã khử trùng) \\
+\ttfamily\hspace{2.0em}\_manifests/sensor\_readings/date=YYYY-MM-DD.json & \scriptsize (\textbf{B0}: đối chiếu số lượng từng ngày) \\
 \ttfamily\hspace{1.0em}\textbf{gold/} & \\
-\ttfamily\hspace{2.0em}hourly\_features/date=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B2}: đặc trưng trung bình theo giờ) \\
+\ttfamily\hspace{2.0em}hourly\_features/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B2}: đặc trưng trung bình theo giờ) \\
 \ttfamily\hspace{2.0em}correlation/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B2}: tương quan Pearson 10$\times$10 trượt 7 ngày) \\
 \ttfamily\hspace{2.0em}anomalies/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B2}: danh sách bất thường phát hiện được) \\
 \ttfamily\hspace{2.0em}anomaly\_evaluation/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B2}: điểm Precision / Recall đối chiếu nhãn) \\
@@ -257,7 +281,7 @@ Khả năng chịu lỗi đầu-cuối của đường ống dữ liệu lớn �
 \midrule
 2. Mosquitto $\to$ Cầu nối $\to$ Kafka & Hàng đợi theo dõi gói đang chờ xác nhận & Producer \code{acks=all}, bật idempotence; chỉ \code{PUBACK} sau Kafka ACK & Cầu nối dừng không trả \code{PUBACK}; bật lại nhận lại gói chưa xác nhận \\
 \midrule
-3. Kafka $\to$ Spark \textbf{Q1--Q6b} & Lưu Kafka 7 ngày + Checkpoint bền vững & Đọc nghiêm ngặt (\code{failOnDataLoss}, trừ \textbf{Q6b} đọc topic nén); upsert Cassandra; Lua Redis; metadata HDFS & Tự đọc bù toàn bộ offset tồn đọng khi khởi động lại (kiểm chứng ở \textbf{E5}) \\
+3. Kafka $\to$ Spark \textbf{Q1--Q6b} & Lưu Kafka 7 ngày + Checkpoint bền vững & Đọc nghiêm ngặt (\code{failOnDataLoss}) ở các luồng ghi lịch sử \textbf{Q1, Q2, Q3, Q6a}; upsert Cassandra; Lua Redis; metadata HDFS & Tự đọc bù toàn bộ offset tồn đọng khi khởi động lại (kiểm chứng ở \textbf{E5}) \\
 \midrule
 4. Dịch vụ API phục vụ & Tập kết nối tới Redis và Cassandra & Timeout socket 3~s; tự tái tạo phiên Cassandra khi mất kết nối & Trả nhanh HTTP \code{503} khi DB tắt; tự khôi phục bình thường khi DB lên lại \\
 \bottomrule
@@ -270,7 +294,7 @@ Khả năng chịu lỗi đầu-cuối của đường ống dữ liệu lớn �
 
 Bên cạnh bài toán thu thập và phân tích dữ liệu lớn, hệ thống khép kín vòng phản hồi điều khiển cơ cấu chấp hành (máy bơm tưới) qua một thiết kế gọn nhẹ nhằm giải quyết đồng thời hai rủi ro: tranh chấp nhiều nguồn lệnh và gửi lặp lệnh khi mạng chập chờn.
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Trọng tài ưu tiên tại tầng API:} Các tác nhân điều khiển được phân cấp ưu tiên nghiêm ngặt theo thứ tự \emph{thủ công $>$ lịch tưới $>$ tự động}. Lệnh thủ công tạo một khóa giữ quyền có thời hạn (mặc định 900~s) trong Redis; mọi lệnh từ nguồn thấp hơn trong khoảng thời gian này bị từ chối với mã xung đột (HTTP \code{409}). Ở mức HTTP, mỗi yêu cầu điều khiển bắt buộc kèm khóa chống lặp (\emph{Idempotency-Key}) để ngăn bấm đúp hoặc thử lại mạng tạo hai lệnh khác nhau.
+  \item \textbf{Trọng tài ưu tiên tại tầng API:} Các tác nhân điều khiển được phân cấp ưu tiên nghiêm ngặt theo thứ tự \emph{thủ công $>$ lịch tưới $>$ tự động}. Lệnh thủ công tạo một khóa giữ quyền có thời hạn trong Redis: lệnh bật giữ quyền tới khi hết hạn nhận lệnh cộng thời gian tưới, lệnh tắt giữ thêm 900~s (mặc định); mọi lệnh từ nguồn thấp hơn trong khoảng thời gian này bị từ chối với mã xung đột (HTTP \code{409}). Ở mức HTTP, giao diện web gửi kèm mỗi yêu cầu điều khiển một khóa chống lặp (\emph{Idempotency-Key}) để việc thử lại do lỗi mạng không tạo ra lệnh thứ hai.
   \item \textbf{Chống thực thi trùng và quá hạn tại thiết bị:} Lệnh hợp lệ kèm thời điểm hết hạn được đẩy vào Kafka và chuyển qua luồng downlink của cầu nối MQTT--Kafka (chỉ commit offset Kafka sau khi Mosquitto trả \code{PUBACK}). Ở đầu cuối, thiết bị kiểm tra quá hạn trước khi chạy bơm và lưu bền danh sách mã lệnh đã thực thi xuống ổ đĩa; nếu cầu nối gửi lại cùng một lệnh do sập giữa chừng (\textbf{F9--F11}), thiết bị trả lại nguyên văn kết quả cũ mà không bật bơm lần thứ hai.
 \end{itemize}
 
@@ -289,14 +313,14 @@ Các mục dưới đây phân tích năm quyết định thiết kế dữ li�
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Vấn đề:} Nếu gộp tất cả 7 luồng xử lý vào chung một tiến trình Spark, việc ghi tệp Parquet dài hạn xuống HDFS sẽ ảnh hưởng trực tiếp tới chu kỳ 5~s hoặc làm gián đoạn màn hình trực tuyến khi HDFS bảo trì.
   \item \textbf{Lựa chọn:} Tách ứng dụng ghi hồ dữ liệu (\textbf{Q1, Q6a, Q6b}) chạy với chu kỳ 60~s / 5 phút và đặt thư mục checkpoint trên chính HDFS.
-  \item \textbf{Đánh đổi:} Tốn thêm bộ nhớ cho tiến trình Spark thứ hai (2~GiB RAM), bù lại kịch bản \textbf{F7} chứng minh ngay cả khi tắt hẳn DataNode 2 phút, các màn hình giám sát thời gian thực vẫn vận hành bình thường.
+  \item \textbf{Đánh đổi:} Tốn thêm bộ nhớ cho tiến trình Spark thứ hai (2~GiB RAM), bù lại, khi tắt DataNode 2 phút (kịch bản \textbf{F7}) chỉ ứng dụng ghi thô phải khởi động lại rồi tự đọc bù đủ bản ghi, còn các luồng \textbf{Q2--Q5} nằm ở tiến trình khác và không phụ thuộc HDFS.
 \end{itemize}
 
 \subsection{Bổ sung bước làm sạch Silver (B0) và trỏ thống kê ngày B1 đọc từ Silver}
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Vấn đề:} Nếu để tác vụ thống kê ngày \textbf{B1} đọc từ Cassandra, dữ liệu chỉ giữ 30 ngày và không lưu bản ghi lỗi để tính tỷ lệ đầy đủ hay đối soát gói đến quá muộn.
   \item \textbf{Lựa chọn:} Bổ sung tác vụ \textbf{B0} lọc bản ghi hợp lệ và khử trùng toàn cục theo bộ ba mã thiết bị, mã lần khởi động và mã thông điệp từ Bronze sang Silver (giữ bản ghi đến sớm nhất theo thứ tự Kafka, ghi đè động theo phân vùng ngày), đồng thời trỏ \textbf{B1} đọc từ Silver.
-  \item \textbf{Đánh đổi:} Thêm khoảng 24--31~s xử lý lô cho mỗi ngày, nhưng giảm thiểu đáng kể sai lệch giữa nhánh tốc độ và nhánh lô ngay cả khi có dữ liệu trễ vượt watermark 2 phút.
+  \item \textbf{Đánh đổi:} Thêm khoảng 24--31~s cho mỗi chu kỳ lô ở tải mặc định, nhưng giảm thiểu đáng kể sai lệch giữa nhánh tốc độ và nhánh lô ngay cả khi có dữ liệu trễ vượt watermark 2 phút.
 \end{itemize}
 
 \subsection{Cô lập hoàn toàn luồng nạp bù lịch sử (Backfill)}

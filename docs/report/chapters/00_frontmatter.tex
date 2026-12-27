@@ -164,10 +164,10 @@ Bảng~\ref{tab:symbol-map} cung cấp bảng tra cứu thống nhất cho bốn
 \textbf{E3} & Mở rộng song song & So sánh mức độ song song 2 luồng và 4 luồng xử lý trên cùng mức tải cao khoảng 2.000 bản ghi/giây. \\
 \textbf{E4} & Đối chiếu lưu trữ và truy vấn & Kiểm đếm toàn vẹn qua 4 chặng dữ liệu và so sánh độ trễ truy vấn giữa API Cassandra với Spark SQL. \\
 \textbf{E5} & Phục hồi dừng đột ngột & Đo thời gian bắt kịp tồn đọng và độ toàn vẹn sau khi dừng đột ngột tiến trình xử lý luồng. \\
-\midrule
 \textbf{E6} & Nhiều người dùng đồng thời & Tăng từ 10 lên 200 người dùng ảo trên bản triển khai đám mây, đo thông lượng, độ trễ và tỷ lệ lỗi của API. \\
 \textbf{E7} & Kiến trúc Lambda tổng thể & Đo đồng thời tầng phục vụ, nhánh tốc độ và nhánh lô khi có 50 người dùng, rồi đối chiếu kết quả hai nhánh. \\
 \textbf{E8} & Nhánh lô theo lượng lịch sử & Đo thời gian và bộ nhớ của nhánh lô khi dữ liệu thật tăng từ một tháng lên nhiều năm. \\
+\midrule
 \textbf{F1--F8} & Chịu lỗi đường ống dữ liệu & Tám kịch bản ngắt lần lượt từng thành phần: cầu nối, Kafka, Spark luồng, Spark thô, Cassandra, Redis, DataNode và bộ phát cảm biến. \\
 \textbf{F9--F11} & Chịu lỗi vòng điều khiển bơm & Ba kịch bản kiểm chứng gửi trùng lệnh, lệnh quá hạn khi thiết bị ngoại tuyến và ngắt kết nối giữa chừng khi phát lệnh xuống thiết bị. \\
 \bottomrule

@@ -63,10 +63,10 @@ Bảng~\ref{tab:ch5-spark-params} tổng hợp các tham số cấu hình vận 
 Ứng dụng xử lý luồng (\textbf{Q2--Q5}) & \code{local[4]}, driver 1.536~MiB, trần RAM container \textbf{4~GiB} & Đáp ứng ổn định tới tải 2.000 msg/s; nâng từ 3~GiB (mức đo khi benchmark \textbf{E1--E5}) để tạo khoảng đệm an toàn. \\
 Ứng dụng ghi thô (\textbf{Q1, Q6a, Q6b}) & \code{local[2]}, driver 1~GiB, trần RAM container \textbf{2~GiB} & Cô lập hoàn toàn khỏi luồng thời gian thực; nâng từ 1,5~GiB sau khi bài \textbf{E1} (2.000~msg/s, 15 phút) chạm 83,4\% trần RAM. \\
 Số phân vùng shuffle & 4 phân vùng & Giảm từ đề xuất 12 phân vùng để tránh dư thừa chi phí điều phối trên \code{local[4]}. \\
-Kho lưu trạng thái & Bộ nhớ JVM mặc định & Với khoảng 4.400 dòng trạng thái của \textbf{Q3/Q4}, heap mặc định đủ nhẹ chưa cần dùng RocksDB. \\
+Kho lưu trạng thái & Bộ nhớ JVM mặc định & Ở tải mặc định, trạng thái của \textbf{Q3/Q4} đủ nhỏ để giữ trong heap; khi số thiết bị tăng nhiều thì nên chuyển sang RocksDB. \\
 Chu kỳ kích hoạt (\textbf{Q2--Q5}) & 5~s & Cân bằng độ trễ đầu-cuối (p95 $\approx 7{,}08\text{ s}$) và mức tiêu thụ CPU ($\approx 80{,}7\%$). \\
 Chu kỳ ghi HDFS (\textbf{Q1} / \textbf{Q6}) & 60~s / 5 phút & Gom dữ liệu giảm số lượng tệp nhỏ trên HDFS. \\
-Giới hạn offset mỗi chu kỳ & 50.000 (\textbf{Q2}) / 200.000 (\textbf{Q1}) & Ngăn tràn heap khi hệ thống bắt đầu đọc bù tồn đọng. \\
+Giới hạn offset mỗi chu kỳ & 50.000 (\textbf{Q2, Q3}) / 200.000 (\textbf{Q1, Q4, Q5}) & Ngăn tràn heap khi hệ thống bắt đầu đọc bù tồn đọng. \\
 Ngưỡng trễ Watermark (\textbf{Q3}) & 2 phút & Cửa sổ 1 phút chờ dữ liệu đến muộn tối đa 2 phút trước khi chốt. \\
 Thu thập chỉ số sức khỏe & Vòng lặp đọc \code{recentProgress} mỗi 10~s & Giảm giao tiếp Py4J so với listener mỗi sự kiện và dễ kiểm thử. \\
 \bottomrule
@@ -192,7 +192,7 @@ Hình~\ref{fig:ui-alerts} cho thấy giao diện quản lý cảnh báo hiển t
 
 \section{Làm sạch tầng Silver (B0) và Thống kê ngày (B1)}
 
-\textbf{Chức năng:} Tác vụ \textbf{B0} đọc tầng Bronze của 2 ngày gần nhất, lọc bản ghi hợp lệ, loại bỏ các bản sao trùng lặp trong ngày theo định danh bản tin gồm mã thiết bị, mã lần khởi động và mã thông điệp (kể cả các bản ghi đến trễ vượt quá watermark 2 phút ở nhánh tốc độ), rồi ghi lại thành tệp Parquet nén Snappy đã sắp xếp cục bộ sang tầng Silver kèm tệp đối chiếu tổng hợp. Tiếp đó, tác vụ \textbf{B1} đọc trực tiếp từ Silver để tính trung bình, cực trị, bách phân vị p95, độ lệch chuẩn, tỷ lệ mẫu nằm trong ngưỡng bình thường và độ đầy đủ dữ liệu theo ngày địa phương lưu về Cassandra.
+\textbf{Chức năng:} Tác vụ \textbf{B0} đọc tầng Bronze của ngày hiện tại và 2 ngày trước đó (bỏ qua ngày không đổi), lọc bản ghi hợp lệ, loại bỏ các bản sao trùng lặp trong ngày theo định danh bản tin gồm mã thiết bị, mã lần khởi động và mã thông điệp (kể cả các bản ghi đến trễ vượt quá watermark 2 phút ở nhánh tốc độ), rồi ghi lại thành tệp Parquet nén Snappy đã sắp xếp cục bộ sang tầng Silver kèm tệp đối chiếu tổng hợp. Tiếp đó, tác vụ \textbf{B1} đọc trực tiếp từ Silver để tính trung bình, cực trị, bách phân vị p95, độ lệch chuẩn, tỷ lệ mẫu nằm trong ngưỡng bình thường và độ đầy đủ dữ liệu theo ngày địa phương lưu về Cassandra.
 
 \begin{codebox}{Trích \code{bigdata/spark/batch/compact\_and\_clean.py}: khử trùng và ghi đè phân vùng động (\textbf{B0})}
 \begin{CodeBlock}
@@ -265,7 +265,7 @@ return Pipeline(stages=stages)
 
 \section{Điều phối tác vụ lô: DAG, khóa \code{flock}, dọn dữ liệu cũ và nạp bù}
 
-\textbf{Chức năng:} Tiến trình điều phối chạy trong container xử lý lô kích hoạt tuần tự các tác vụ Spark độc lập theo đồ thị phụ thuộc ở Hình~\ref{fig:batch-dag}: mỗi 15 phút chạy \textbf{B0} $\to$ \textbf{B1} (tạm) cho ngày hiện tại; sau 00:10 giờ địa phương chốt số liệu ngày hôm qua và sau 01:00 chạy \textbf{B2}; mỗi Thứ Hai lúc 02:00 huấn luyện lại \textbf{B3} trên cửa sổ 14 ngày; và sau 03:00 chạy dọn phân vùng Bronze quá 365 ngày (giữ Silver dài hạn với chốt an toàn tối thiểu 30 ngày).
+\textbf{Chức năng:} Tiến trình điều phối chạy trong container xử lý lô kích hoạt tuần tự các tác vụ Spark độc lập theo đồ thị phụ thuộc ở Hình~\ref{fig:batch-dag}: mỗi 15 phút (mỗi giờ trên bản đám mây) chạy \textbf{B0} $\to$ \textbf{B1} (tạm) cho ngày hiện tại; sau 00:10 giờ địa phương chốt số liệu ngày hôm qua và sau 01:00 chạy \textbf{B2}; mỗi Thứ Hai lúc 02:00 huấn luyện lại \textbf{B3} trên cửa sổ 14 ngày; và sau 03:00 chạy dọn phân vùng Bronze quá 365 ngày (giữ Silver dài hạn với chốt an toàn tối thiểu 30 ngày).
 
 \begin{figure}[ht]
 \centering
@@ -274,7 +274,7 @@ return Pipeline(stages=stages)
   node distance=1.0cm and 1.45cm,
   job/.style={draw=#1, fill=#1!10, rounded corners=3pt, minimum width=2.7cm, minimum height=0.9cm, align=center, line width=0.8pt}]
 \node[job=teal700] (lock) {\textbf{Khóa độc quyền \code{flock}}\\Ngăn chạy chồng};
-\node[job=amber600, right=1.1cm of lock] (b0) {\textbf{B0: Silver Compact}\\(Nhìn lại 2 ngày)};
+\node[job=amber600, right=1.1cm of lock] (b0) {\textbf{B0: Silver Compact}\\(Hôm nay và 2 ngày trước)};
 \node[job=navy, right=1.45cm of b0] (b1) {\textbf{B1: Thống kê ngày}\\(15m tạm / >00:10 chốt)};
 \node[job=green700, right=1.45cm of b1] (b2) {\textbf{B2: Tương quan \& Bất thường}\\(>01:00 sau khi B1 chốt)};
 \node[job=red700, below=0.95cm of b1] (b3) {\textbf{B3: Dự báo MLlib}\\(Thứ Hai 02:00, 14 ngày)};
@@ -325,8 +325,9 @@ Mọi lượt chạy tự động lẫn chạy tay đều đi qua cùng một kh
 @router.get("/zones/{gh}/{zone}/latest")
 def zone_latest(gh: str, zone: str):
     ...
+    points = repo.get_latest_many(gh, zone, SENSORS)  # một lượt đi về Redis cho cả 10 cảm biến
     for sensor, definition in SENSORS.items():
-        point = repo.get_latest(gh, zone, sensor)
+        point = points[sensor]
         ...
         age = (now - point.event_time).total_seconds()
         readings[sensor] = {
