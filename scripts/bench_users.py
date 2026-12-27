@@ -12,6 +12,9 @@ biệt tài khoản nên tải lên core không đổi, nhưng tải đăng nh�
     pip install aiohttp
     python3 scripts/bench_users.py --base-url https://DOMAIN --accounts accounts.json --steps 10,50,100,200
 
+E7 (cả kiến trúc cùng lúc): thêm `--watch-batch` và giữ tải đủ dài để một lượt batch B0 → B1 rơi vào giữa, ví dụ
+`--steps 50 --hold-s 720`. Khi đó dữ liệu cảm biến vẫn vào, Spark streaming vẫn chạy, batch chạy, người dùng vẫn đọc.
+
 accounts.json: [{"email": "...", "password": "..."}], để ngoài repo.
 """
 from __future__ import annotations
@@ -19,6 +22,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+import itertools
 import json
 import os
 import random
@@ -111,6 +115,45 @@ def summarize_pipeline(samples: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         **{f: summarize_series([s[f] for s in ok if s.get(f) is not None])
            for f in ("ingest_rate_1m", "p50_latency_ms", "p95_latency_ms", "spark_lag_events")},
     }
+
+
+def batch_runs(samples: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """Các lần B1 ghi kết quả mới trong lúc đo: `computed_at` của /daily-stats đổi giá trị. `seen_at` là lúc API lần đầu
+    trả kết quả mới, `freshness_s` là tuổi của bản tin cuối cùng batch đã đọc tính tới lúc đó."""
+    runs, last = [], None
+    for s in samples:
+        current = s.get("batch_computed_at")
+        if not current:
+            continue
+        if last and current != last:
+            event = s.get("batch_last_event")
+            runs.append({"computed_at": current, "last_event": event, "seen_at": s["t"],
+                         "freshness_s": round(s["t"] - parse_iso(event), 1) if event else None})
+        last = current
+    return runs
+
+
+def parse_iso(text: str) -> float:
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def timeline(rows: Sequence[Mapping[str, Any]], samples: Sequence[Mapping[str, Any]], bucket_s: float = 60.0) -> List[Dict[str, Any]]:
+    """Mỗi `bucket_s` giây: tải người dùng, lỗi, độ trễ API, và Spark cùng lúc, để thấy lượt batch có làm chậm hai bên không."""
+    times = [r["t"] for r in rows] + [s["t"] for s in samples]
+    if not times:
+        return []
+    begin, out = min(times), []
+    for n in range(int((max(times) - begin) // bucket_s) + 1):
+        inside = lambda x: begin + n * bucket_s <= x["t"] < begin + (n + 1) * bucket_s  # noqa: E731,B023
+        load = [r for r in rows if r["user_load"] and inside(r)]
+        pipe = [s for s in samples if inside(s) and s.get("status") == "ok"]
+        api = summarize_series([r["ms"] for r in load if r["ok"]])
+        peak = lambda field: max((s[field] for s in pipe if s.get(field) is not None), default=None)  # noqa: E731,B023
+        out.append({"start": iso(datetime.fromtimestamp(begin + n * bucket_s, timezone.utc)), "requests": len(load),
+                    "error_rate": round(error_rate(r["ok"] for r in load), 4), "api_p50_ms": api["p50"],
+                    "api_p95_ms": api["p95"], "spark_p95_max_ms": peak("p95_latency_ms"),
+                    "spark_lag_max": peak("spark_lag_events"), "ingest_rate_max": peak("ingest_rate_1m")})
+    return out
 
 
 class Session:
@@ -270,9 +313,11 @@ class VirtualUser:
                 await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def monitor(session: Session, token: str, samples: List[Dict[str, Any]], state: Dict[str, int]) -> None:
-    """Đo song song, không tính vào tải người dùng: metrics Spark mỗi 5 s và /health (nền mạng + Caddy + nginx)."""
-    while True:
+async def monitor(session: Session, token: str, samples: List[Dict[str, Any]], state: Dict[str, int],
+                  batch_series: Optional[Mapping[str, Any]] = None) -> None:
+    """Đo song song, không tính vào tải người dùng: metrics Spark mỗi 5 s và /health (nền mạng + Caddy + nginx). Có
+    `batch_series` thì cứ 15 s đọc thêm thống kê ngày của một cảm biến, để biết B1 ghi kết quả mới lúc nào."""
+    for turn in itertools.count():
         body, _ = await asyncio.gather(
             session.get("_pipeline", f"{BIGDATA}/pipeline/metrics", token, user_load=False),
             session.get("_health", "/health", user_load=False))
@@ -281,6 +326,11 @@ async def monitor(session: Session, token: str, samples: List[Dict[str, Any]], s
         samples.append({"t": time.time(), "status": status, **{
             k: (body or {}).get(k) for k in ("updated_at", "ingest_rate_1m", "p50_latency_ms", "p95_latency_ms",
                                              "spark_lag_events", "total_ingested")}})
+        if batch_series and turn % 3 == 0:
+            daily = await session.get("_daily", f"{BIGDATA}/daily-stats", token, batch_series, user_load=False)
+            newest = ((daily or {}).get("stats") or [{}])[0]
+            samples[-1].update(t=time.time(), batch_computed_at=newest.get("computed_at"),
+                               batch_last_event=newest.get("last_event"))
         await asyncio.sleep(5)
 
 
@@ -308,7 +358,9 @@ async def run(args: argparse.Namespace) -> Dict[str, Any]:
         if not zones:
             raise RuntimeError("không đọc được /zones")
         topology = [(g["greenhouse_id"], z["zone_id"]) for g in zones["greenhouses"] for z in g["zones"]]
-        watcher = asyncio.ensure_future(monitor(session, tokens[0], samples, state))
+        series = ({"gh": topology[0][0], "zone": topology[0][1], "sensor_type": "temperature", "days": 1}
+                  if args.watch_batch else None)
+        watcher = asyncio.ensure_future(monitor(session, tokens[0], samples, state, series))
         aborted = None
         for target in [0, *args.step_list]:
             ramp = 0.0 if target == 0 else args.ramp_s
@@ -373,17 +425,24 @@ def main() -> int:
     parser.add_argument("--connections", type=int, default=200)
     parser.add_argument("--max-error-rate", type=float, default=0.05)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--watch-batch", action="store_true",
+                        help="E7: theo dõi thêm lượt batch, ghi E7.json có dòng thời gian từng phút (đặt --hold-s dài hơn một lượt)")
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--out", default=str(ROOT / "artifacts" / "bench"))
     args = parser.parse_args()
     args.step_list = parse_steps(args.steps, args.max_users)
     args.started_at = iso(datetime.now(timezone.utc))
-    out = Path(args.out) / f"{args.run_id or new_run_id()}-e6"
+    name = "E7" if args.watch_batch else "E6"
+    out = Path(args.out) / f"{args.run_id or new_run_id()}-{name.lower()}"
     result = asyncio.run(run(args))
     rows = result.pop("_rows")
-    write_json(out / "E6.json", result)
+    if args.watch_batch:
+        result.update(batch_runs=batch_runs(result["pipeline_samples"]), timeline=timeline(rows, result["pipeline_samples"]))
+        for run_ in result["batch_runs"]:
+            print(f"batch mới: tính lúc {run_['computed_at']}, đọc tới {run_['last_event']}, thấy trên API sau {run_['freshness_s']} s")
+    write_json(out / f"{name}.json", result)
     fields = ["users", "t", "endpoint", "status", "ok", "ms", "queue_ms", "bytes", "user_load"]
-    with (out / "E6_requests.csv").open("w", encoding="utf-8", newline="") as handle:
+    with (out / f"{name}_requests.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)

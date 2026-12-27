@@ -24,13 +24,13 @@ data_manager = DataManager()
 environment_analyzer = EnvironmentAnalyzer()
 
 @router.get("/")
-async def get_all_sensors():
+def get_all_sensors():
     """Lấy danh sách tất cả cảm biến."""
     sensors = [sensor_type.value for sensor_type in SensorType]
     return {"sensors": sensors}
 
 @router.get("/collect")
-async def collect_all_sensors():
+def collect_all_sensors():
     """Thu thập dữ liệu mới nhất từ tất cả cảm biến."""
     try:
         readings = data_manager.collect_all_latest_data()
@@ -95,7 +95,7 @@ async def collect_all_sensors():
 #         }
 
 @router.get("/snapshot")
-async def get_environment_snapshot(
+def get_environment_snapshot(
     collect: bool = Query(False, description="Force thu thập dữ liệu mới"),
     analyze: bool = Query(False, description="Phân tích dữ liệu")
 ):
@@ -110,7 +110,7 @@ async def get_environment_snapshot(
     return snapshot
 
 @router.get("/analyze")
-async def analyze_environment():
+def analyze_environment():
     """Phân tích môi trường hiện tại."""
     try:
         # Lấy snapshot hiện tại
@@ -128,7 +128,7 @@ async def analyze_environment():
         )
 
 @router.get("/analyze/{sensor_type}")
-async def analyze_sensor(
+def analyze_sensor(
     sensor_type: str,
     collect: bool = Query(False, description="Thu thập dữ liệu mới")
 ):
@@ -185,7 +185,7 @@ async def analyze_sensor(
         )
 
 @router.get("/{sensor_type}")
-async def get_sensor_data(
+def get_sensor_data(
     sensor_type: str,
     collect: bool = Query(False, description="Thu thập dữ liệu mới"),
     limit: int = Query(1, description="Số lượng bản ghi", ge=1, le=100)

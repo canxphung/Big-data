@@ -121,8 +121,6 @@ class FakeRedis:
 
     def scan_iter(self, match="*", count=None):
         with self._lock:
-            if match == "gh:*:active_zones":
-                return [k for k in self.sets if k.startswith("gh:") and k.endswith(":active_zones")]
             return []
 
     def smembers(self, key):
@@ -137,12 +135,16 @@ class FakeRedis:
                 self._ops = []
 
             def hget(self, k, f):
-                self._ops.append((k, f))
+                self._ops.append(lambda: redis.hashes.get(k, {}).get(f))
+                return self
+
+            def smembers(self, k):
+                self._ops.append(lambda: set(redis.sets.get(k, set())))
                 return self
 
             def execute(self):
                 with redis._lock:
-                    return [redis.hashes.get(k, {}).get(f) for k, f in self._ops]
+                    return [op() for op in self._ops]
 
         return _Pipe()
 

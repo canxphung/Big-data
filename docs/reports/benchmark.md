@@ -1,4 +1,4 @@
-# Báo cáo Benchmark E1–E5 & Năng lực tải (A07-06, A02-06)
+# Báo cáo Benchmark E1–E7 & Năng lực tải (A07-06, A02-06)
 
 - **Script / Target tái hiện:** [`scripts/bench.py`](../../scripts/bench.py) · `make bench EXPERIMENT=E1|E2|E3|E4|ALL RUN_ID=...`
 - **Commit đo:**
@@ -174,3 +174,50 @@ Tổng dung lượng 108 volume thuộc 12 project cô lập: **`~13,42 GB`** (`
 | `greenhouse-bench-20261208-174000-bench-e2-t10s` | `67.21MB` | `241.2kB` | `3.625MB` | `1.049MB` | `24.78MB` | `5.829kB` | `2.996MB` | `164B` | `5.398MB` |
 | `greenhouse-bench-20261208-174000-bench-e3-local2` | `327.7MB` | `133.9kB` | `152.5MB` | `1.049MB` | `133.9MB` | `73.73kB` | `54.38MB` | `164B` | `497.1MB` |
 | `greenhouse-bench-20261208-174000-bench-e3-local4` | `325.2MB` | `130.4kB` | `155.6MB` | `1.049MB` | `133.4MB` | `73.73kB` | `53.57MB` | `164B` | `481.3MB` |
+
+---
+
+## E6 — Nhiều người dùng đồng thời trên site (chế độ cloud)
+
+- **Cách đo:** [`scripts/bench_users.py`](../../scripts/bench_users.py), chỉ gọi `GET` sau khi đăng nhập. Mỗi người dùng ảo mở một trang (tỉ lệ trang chính 25%, dashboard 25%, chi tiết zone 40%, cảnh báo 10%) và làm mới theo đúng chu kỳ của web. Mỗi bậc giữ 60 s, tự dừng khi lỗi vượt 5%.
+- **Điều kiện:** site thật, 3 nhà kính × 4 zone, simulator vẫn chạy ~15 msg/s. Máy đo cách site ~200 ms (`/health` do nginx trả, p50 199–205 ms ở mọi bậc), nên mọi độ trễ dưới đây đã gồm ~200 ms này.
+
+| Người dùng | Bản trước `b7fc3ea` (26/12): req/s · lỗi · p50 / p95 ms | Bản `b7fc3ea` (27/12): req/s · lỗi · p50 / p95 ms | Spark e2e p95 cao nhất (27/12) |
+| ---: | --- | --- | ---: |
+| 10 | 6,81 · 0,73% · 539 / 5.202 | 13,53 · 0% · 250 / 1.287 | 8.331 ms |
+| 50 | 19,73 · 6,96% · 5.503 / 10.636 (tự dừng sau 8 s) | 52,84 · 0% · 594 / 3.005 | 8.347 ms |
+| 100 | không chạy | 43,31 · 0,58% · 4.013 / 6.973 | 8.419 ms |
+| 200 | không chạy | 29,84 · 2,73% · 5.871 / 8.609 (tự dừng sau 27 s) | 8.525 ms |
+
+- API bão hòa giữa 50 và 100 người dùng; Spark không bị ảnh hưởng (lag 0 ở mọi bậc).
+- Ở bậc 100 và 200, request còn chờ trong hàng đợi của máy đo (p95 6,5 s và 23,3 s) trước khi được gửi; bảng không gồm phần chờ này nên người dùng thật sẽ thấy chậm hơn.
+- **Nguyên nhân bão hòa** (đo riêng từng API trên site): `/catalog` 234 req/s và `/latest` 194 req/s với 50 kết nối, trong khi `/zones` 5,7 req/s (20 kết nối), `/alerts` 11,2 req/s (20) và `/aggregates` 24 giờ 2,1 req/s (10). Ba API này chiếm hết 40 luồng xử lý nên API nhanh cũng phải chờ: `/alerts` 30 kết nối thì `/catalog` vẫn 204 ms, 60 kết nối thì 1.108 ms. Bản sửa ở `5429879` chưa được đo trên site.
+- **Lỗi kịch bản này không bắt được:** 8 kết nối `GET /control/status` làm `/catalog` từ 0,2 s thành 5,2 s, vì route gọi Redis đồng bộ ngay trên event loop (sửa ở `4803702`).
+
+**Giới hạn:** 5 tài khoản dùng chung cho mọi người dùng ảo; tỉ lệ trang là giả định; mỗi bậc chỉ đo một lượt.
+
+---
+
+## E7 — Hai nhánh Lambda cùng chạy dưới tải người dùng
+
+- **Cách đo:** `bench_users.py --steps 50 --hold-s 840 --watch-batch`, 27/12/2026 04:13–04:29 UTC, bản `b7fc3ea`. Giữ 50 người dùng 14 phút, trùm lên một chu kỳ batch hằng giờ.
+
+| Giai đoạn | API p50 / p95 | Spark e2e p95 (trung vị / cao nhất) | Lag |
+| --- | ---: | ---: | ---: |
+| Trước batch | 492 / 2.730 ms | 8.417 / 8.696 ms | 0 |
+| Trong lúc batch chạy (04:19:58 → 04:27:40) | 432 / 2.560 ms | 8.427 / 15.908 ms | 0 |
+| Sau batch | 712 / 4.646 ms | 8.310 / 9.209 ms | 0 |
+
+- **Nhánh phục vụ:** 40.899 request, 48,6 req/s, 11 lỗi (0,03%), tất cả là `/aggregates` quá 15 s.
+- **Nhánh tốc độ:** p95 vượt lên 15,9 s trong khoảng 2 phút đầu của batch rồi về 8,4 s; không tồn đọng.
+- **Nhánh lô:** ~7,7 phút từ sự kiện mới nhất đọc được tới lúc ghi kết quả, bằng chu kỳ trước đó không có tải (03:14:57 → 03:22:43, 7,8 phút). Kết quả batch thấy trên API trễ 505 s so với sự kiện mới nhất nó chứa.
+- **Hai nhánh khớp nhau** (36 chuỗi: 12 zone × nhiệt độ, độ ẩm đất, CO₂; ngày địa phương đã khép):
+
+| Ngày | Số bản ghi batch / speed | Chênh số lượng | Chênh trung bình (TB / lớn nhất) | Min, max khớp |
+| --- | ---: | ---: | ---: | ---: |
+| 25/12/2026 | 412.833 / 410.259 | −0,62% | 0,0064% / – | 36/36 |
+| 26/12/2026 | 413.303 / 410.667 | −0,64% | 0,0070% / 0,0369% | 36/36 |
+
+Nhánh tốc độ ít hơn khoảng 0,6% số bản ghi; batch tính lại từ hồ dữ liệu nên đủ hơn. Nguyên nhân từng bản chênh chưa được truy.
+
+**Giới hạn:** một chu kỳ batch, một lượt đo; chưa tách được đỉnh 15,9 s là do batch hay do dao động khác của VM.

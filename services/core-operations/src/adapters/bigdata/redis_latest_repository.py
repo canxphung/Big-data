@@ -6,7 +6,7 @@ thay vì trả dữ liệu rỗng như thể không có điểm đo.
 """
 import logging
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, Optional, Set
 
 from src.core.ports import DependencyUnavailable, ReadingsPage, SensorPoint
 
@@ -16,9 +16,8 @@ MAX_PAGE_LIMIT = 2000
 GREENHOUSE_SCOPE_SENSORS = frozenset({"water_level"})
 
 
-# SCAN mặc định xem ~10 key mỗi lượt đi về. Redis cloud cách ~30 ms, vài nghìn key (cmd:*, audit:*) thành hàng trăm lượt:
-# GET /zones đo được 13 s. 1000 key mỗi lượt vẫn là lệnh ngắn với Redis.
-ACTIVE_ZONES_SCAN_COUNT = 1000
+# Mã nhà kính theo contract là ghNN nên chỉ có 100 key `active_zones` có thể tồn tại.
+GREENHOUSE_IDS = tuple(f"gh{number:02d}" for number in range(100))
 
 
 def latest_key(greenhouse_id: str, zone_id: Optional[str], sensor_type: str) -> str:
@@ -28,6 +27,23 @@ def latest_key(greenhouse_id: str, zone_id: Optional[str], sensor_type: str) -> 
     if not zone_id:
         raise ValueError(f"sensor_type '{sensor_type}' cần zone_id")
     return f"gh:{greenhouse_id}:z:{zone_id}:latest:{sensor_type}"
+
+
+def read_active_zones(redis: Any) -> Dict[str, Set[str]]:
+    """{nhà kính: các zone đã gửi dữ liệu}, theo thứ tự mã nhà kính; nhà kính chưa có zone nào thì không có mặt.
+
+    Hỏi thẳng cả 100 key trong một pipeline thay vì `SCAN gh:*:active_zones`: SCAN duyệt mọi key của Redis (cmd:*,
+    audit:*...), số lượt đi về tăng theo số key, mà Redis cloud cách ~30 ms mỗi lượt.
+    """
+    pipe = redis.pipeline(transaction=False)
+    for greenhouse_id in GREENHOUSE_IDS:
+        pipe.smembers(f"gh:{greenhouse_id}:active_zones")
+    found = {}
+    for greenhouse_id, members in zip(GREENHOUSE_IDS, pipe.execute()):
+        zones = {_text(member) for member in (members or ())} - {None, ""}
+        if zones:
+            found[greenhouse_id] = zones
+    return found
 
 
 def pump_state_key(greenhouse_id: str, zone_id: str) -> str:

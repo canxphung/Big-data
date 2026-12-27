@@ -44,7 +44,7 @@ def _touches_telegram(path: Optional[str]) -> bool:
 
 @router.get("/config", summary="Lấy cấu hình hệ thống")
 @handle_exceptions
-async def get_system_config(
+def get_system_config(
     path: Optional[str] = Query(None, description="Đường dẫn cấu hình cụ thể (nếu không cung cấp sẽ trả về toàn bộ)")
 ):
     """
@@ -71,7 +71,7 @@ async def get_system_config(
 
 @router.put("/config", summary="Cập nhật cấu hình hệ thống")
 @handle_exceptions
-async def update_system_config(update: ConfigUpdate):
+def update_system_config(update: ConfigUpdate):
     """
     Cập nhật một giá trị cấu hình hệ thống.
     """
@@ -104,7 +104,7 @@ async def update_system_config(update: ConfigUpdate):
 
 @router.put("/config/bulk", summary="Cập nhật nhiều cấu hình hệ thống")
 @handle_exceptions
-async def bulk_update_system_config(updates: BulkConfigUpdate):
+def bulk_update_system_config(updates: BulkConfigUpdate):
     """
     Cập nhật nhiều giá trị cấu hình hệ thống cùng một lúc.
     """
@@ -139,7 +139,7 @@ async def bulk_update_system_config(updates: BulkConfigUpdate):
 
 @router.post("/config/reset", summary="Đặt lại cấu hình hệ thống")
 @handle_exceptions
-async def reset_system_config(
+def reset_system_config(
     path: Optional[str] = Query(None, description="Đường dẫn cấu hình cụ thể cần đặt lại (nếu không cung cấp sẽ đặt lại toàn bộ)")
 ):
     """
@@ -165,7 +165,7 @@ async def reset_system_config(
     }
 
 @router.get("/info", summary="Lấy thông tin hệ thống")
-async def get_system_info():
+def get_system_info():
     """
     Lấy thông tin chung về hệ thống, gồm phiên bản, môi trường, và các thống kê khác.
     """
@@ -182,7 +182,7 @@ async def get_system_info():
         "commit_hash": os.getenv("COMMIT_HASH", "unknown")
     }
 @router.get("/metrics", summary="Lấy metrics hiệu suất")
-async def get_performance_metrics():
+def get_performance_metrics():
     """Lấy metrics về hiệu suất hệ thống."""
     
     monitor = PerformanceMonitor()

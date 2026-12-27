@@ -124,8 +124,8 @@ class DayPagerReprepareTest(unittest.TestCase):
                 self.prepared += 1
                 return MagicMock()
 
-            def execute(self, bound, paging_state=None):
-                return SimpleNamespace(current_rows=[], paging_state=None)
+            def execute_async(self, bound, paging_state=None):
+                return SimpleNamespace(result=lambda: SimpleNamespace(current_rows=[], paging_state=None))
 
         sessions = [Session(), Session()]
         current = {"session": sessions[0]}
@@ -175,7 +175,7 @@ class RedisDownRoutesTest(unittest.TestCase):
         self.factory = get_service_factory()
         self.saved = dict(self.factory.services)
         redis = MagicMock()
-        redis.scan_iter.side_effect = RedisTimeoutError("Timeout reading from socket")
+        redis.pipeline.return_value.execute.side_effect = RedisTimeoutError("Timeout reading from socket")
         redis.hgetall.side_effect = RedisConnectionError("Error connecting to redis:6379")
         latest = MagicMock()
         latest.get_latest_many.side_effect = RedisConnectionError("Error connecting to redis:6379")

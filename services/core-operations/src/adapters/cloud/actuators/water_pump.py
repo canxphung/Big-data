@@ -1,7 +1,9 @@
 """
 Module điều khiển máy bơm nước qua ActuatorGateway (lệnh Kafka, trạng thái do thiết bị xác nhận).
 """
+import functools
 import logging
+import threading
 import time
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta, timezone
@@ -27,12 +29,25 @@ def audit_source_for(source: Optional[str], user_id: Optional[str] = None) -> st
         return "web" if user_id else "unknown"
     return "unknown"
 
+
+def _locked(method):
+    """Giữ `_state_lock` suốt lần gọi: kiểm tra trạng thái và đổi trạng thái là một khối."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._state_lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class WaterPumpController:
     """
     Điều khiển máy bơm nước qua ActuatorGateway (lệnh Kafka, trạng thái do thiết bị xác nhận).
     """
     
     _instance = None
+    # Trạng thái trong bộ nhớ được sửa từ route (threadpool) và luồng lịch tưới. RLock: turn_on/turn_off gọi lại
+    # _sync_state_with_device. Ở mức class vì controller là singleton.
+    _state_lock = threading.RLock()
     
     def __new__(cls, *args, **kwargs):
         """Singleton pattern. Tham số chỉ dùng ở lần khởi tạo đầu (xem __init__)."""
@@ -170,7 +185,20 @@ class WaterPumpController:
             if device_state is None:
                 logger.warning("Could not get confirmed pump state from the device for sync")
                 return
-            
+            if device_state == self._current_state["is_on"]:
+                return  # đường thường gặp: không sửa gì nên không cần khóa
+
+            self._reconcile_with_device()
+        except Exception as e:
+            logger.error(f"Error syncing state with the device: {str(e)}")
+
+    def _reconcile_with_device(self) -> None:
+        """Sửa trạng thái cục bộ theo thiết bị. Đọc lại thiết bị sau khi có khóa: luồng khác có thể vừa bật/tắt bơm
+        hoặc vừa đồng bộ xong, sửa theo giá trị cũ sẽ cộng thời gian chạy hai lần."""
+        with self._state_lock:
+            device_state = self.actuator.get_actuator_state(self.feed_key)
+            if device_state is None:
+                return
             initial_local_is_on = self._current_state["is_on"] # Capture initial state for logging
             if device_state != initial_local_is_on:
                 logger.warning(f"Pump state mismatch: Redis={initial_local_is_on}, device={device_state}")
@@ -198,10 +226,7 @@ class WaterPumpController:
                         "failed to persist updated state to Redis. "
                         "In-memory state is updated, but Redis may be inconsistent."
                     )
-                
-        except Exception as e:
-            logger.error(f"Error syncing state with the device: {str(e)}")
-    
+
     def _update_runtime(self) -> None:
         """Cập nhật thời gian chạy khi tắt máy bơm."""
         if self._current_state["start_time"]:
@@ -277,6 +302,7 @@ class WaterPumpController:
             "can_start": True
         }
     
+    @_locked
     def turn_on(self, duration: int = 300, source: str = "manual", details: Optional[Dict[str, Any]] = None,
                 user_id: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -358,6 +384,7 @@ class WaterPumpController:
                 "message": f"Error: {str(e)}"
             }
     
+    @_locked
     def turn_off(self, source: str = "manual", details: Optional[Dict[str, Any]] = None,
                  user_id: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -490,6 +517,7 @@ class WaterPumpController:
             
         return status
     
+    @_locked
     def check_scheduled_actions(self) -> Dict[str, Any]:
         """
         Kiểm tra và thực hiện các hành động theo lịch.

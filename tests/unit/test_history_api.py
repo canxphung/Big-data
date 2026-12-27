@@ -3,6 +3,7 @@
 Session Cassandra giả mô phỏng phân trang của driver (`fetch_size`/`paging_state`) trên các partition theo ngày.
 """
 import pathlib
+import random
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -33,11 +34,24 @@ class Result:
         self.current_rows, self.paging_state = rows, paging_state
 
 
+class Future:
+    """ResponseFuture của driver."""
+
+    def __init__(self, session, run):
+        self.session, self.run = session, run
+
+    def result(self):
+        if self.session.waiting:
+            self.session.round_trips, self.session.waiting = self.session.round_trips + 1, 0
+        return self.run()
+
+
 class DaySession:
     """`rows`: (partition key không gồm day, dict dòng); dòng có cột thời gian `time_col` (aware, UTC)."""
 
     def __init__(self, rows, time_col):
         self.time_col, self.partitions, self.queries = time_col, {}, 0
+        self.waiting, self.round_trips, self.read_rows = 0, 0, 0
         for key, row in rows:
             stored = dict(row, **{time_col: row[time_col].replace(tzinfo=None)})
             self.partitions.setdefault(tuple(key) + (row[time_col].date(),), []).append(stored)
@@ -48,13 +62,19 @@ class DaySession:
         assert "ALLOW FILTERING" not in cql
         return Prepared()
 
-    def execute(self, bound, paging_state=None):
+    def execute_async(self, bound, paging_state=None):
+        """Các truy vấn gửi đi trước lần chờ kết quả kế tiếp tính chung một lượt đi về."""
         self.queries += 1
+        self.waiting += 1
+        return Future(self, lambda: self._read(bound, paging_state))
+
+    def _read(self, bound, paging_state):
         *key, day, lower, upper = bound.params
         rows = [r for r in self.partitions.get(tuple(key) + (day,), [])
                 if lower.replace(tzinfo=None) <= r[self.time_col] < upper.replace(tzinfo=None)]
         offset = int(paging_state or b"0")
         more = offset + bound.fetch_size < len(rows)
+        self.read_rows += len(rows[offset:offset + bound.fetch_size])
         return Result(rows[offset:offset + bound.fetch_size], str(offset + bound.fetch_size).encode() if more else None)
 
 
@@ -95,6 +115,20 @@ class AggregatesRepositoryTest(unittest.TestCase):
         self.assertGreater(pages, 4)
         self.assertEqual(items[0]["window_start"], "2026-12-04T01:59:00.000Z")
         self.assertEqual((items[0]["count"], items[0]["is_final"], items[0]["window_end"]), (12, True, "2026-12-04T02:00:00.000Z"))
+
+    def test_one_zone_over_a_day_boundary_is_one_round_trip(self):
+        end = START + timedelta(hours=4)
+        items, cursor = self.repo.query("gh01", "temperature", START, end, "z3", limit=2000)
+        self.assertEqual((len(items), cursor), (240, None))
+        # Hai ngày UTC hỏi cùng lúc, mỗi dòng đọc đúng một lần. Trước đây trang teo dần còn 3/4 sau mỗi lượt.
+        self.assertEqual((self.session.queries, self.session.round_trips, self.session.read_rows), (2, 1, 960))
+
+    def test_limit_smaller_than_a_day_still_pages_exactly(self):
+        end = START + timedelta(hours=4)
+        for limit in (119, 120, 121, 200, 239, 240, 241):  # 120 dòng mỗi ngày của zone
+            items, _ = all_pages(lambda n, cursor: self.repo.query("gh01", "temperature", START, end, "z3", n, cursor), limit)
+            self.assertEqual([i["window_start"] for i in items], sorted({i["window_start"] for i in items}, reverse=True), limit)
+            self.assertEqual(len(items), 240, limit)
 
     def test_all_zones_and_greenhouse_scope(self):
         end = START + timedelta(minutes=10)
@@ -138,6 +172,31 @@ class AlertsRepositoryTest(unittest.TestCase):
                                                                        **kwargs), 7)
             self.assertEqual([i["alert_id"] for i in items], [r["alert_id"] for r in sorted(expected, key=lambda r: r["event_time"], reverse=True)],
                              kwargs)
+
+    def test_paging_over_many_days_matches_plain_filter(self):
+        rng = random.Random(7)
+        for case in range(60):
+            days, end = rng.randint(1, 12), START + timedelta(days=12)
+            rows = []
+            for day in range(days):
+                for i in range(rng.choice([0, 0, 1, 3, 25])):
+                    started = START + timedelta(days=day, seconds=rng.randrange(86400))
+                    rows.append((("gh01",), {"event_time": started, "alert_id": f"{day}-{i}", "zone_id": "z1", "device_id": "d",
+                                             "sensor_type": "humidity", "rule": "threshold", "severity": "warning", "value": 1.0,
+                                             "threshold": 0.0, "message": "m", "resolved": rng.random() < 0.7, "resolved_at": None}))
+            session, limit, status = DaySession(rows, "event_time"), rng.randint(1, 40), rng.choice(["all", "active"])
+            repo = CassandraAlertsRepository(lambda: session)
+            items, _ = all_pages(lambda n, cursor: repo.query("gh01", START, end, status=status, limit=n, cursor=cursor), limit)
+            wanted = [r for _, r in rows if status == "all" or not r["resolved"]]
+            self.assertCountEqual([i["alert_id"] for i in items], [r["alert_id"] for r in wanted], (case, limit, status))
+            self.assertEqual([i["started_at"] for i in items], sorted((i["started_at"] for i in items), reverse=True))
+
+    def test_a_week_of_alerts_is_one_round_trip(self):
+        session = DaySession([(("gh01",), r) for r in self.rows], "event_time")
+        repo = CassandraAlertsRepository(lambda: session)
+        items, cursor = repo.query("gh01", self.end - timedelta(days=7), self.end, status="active", limit=500)
+        self.assertEqual((len(items), cursor), (60, None))
+        self.assertEqual((session.queries, session.round_trips), (8, 1))  # 7 ngày chạm 8 ngày UTC
 
     def test_maps_fields(self):
         items, _ = self.repo.query("gh01", START, START + timedelta(minutes=1), limit=10)

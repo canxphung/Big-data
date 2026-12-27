@@ -14,6 +14,7 @@ from .cassandra_paging import DayPager, check_range, fingerprint, utc
 
 MAX_PAGE_LIMIT = 2000
 MAX_RANGE = timedelta(days=31)
+PARALLEL_DAYS = 8  # khoảng 7 ngày của web chạm tối đa 8 ngày UTC: hỏi hết trong một lượt đi về
 ALERT_STATUSES = ("all", "active", "resolved")
 SEVERITIES = ("warning", "critical")
 RULES = ("threshold", "out_of_range", "stuck_sensor", "device_silent", "pump_no_flow", "leak")
@@ -23,6 +24,11 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     if value is None:
         return None
     return utc(value).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _minutes(lower: datetime, upper: datetime) -> int:
+    """Số mốc đầu phút nhiều nhất trong [lower, upper)."""
+    return int(-(-(upper - lower).total_seconds() // 60))
 
 
 class CassandraAggregatesRepository:
@@ -42,7 +48,10 @@ class CassandraAggregatesRepository:
         wanted = None if greenhouse_scope or not zone_id else zone_id  # scope nhà kính: zone bị bỏ qua
         print_ = fingerprint("aggregates", greenhouse_id, sensor_type, wanted, start.isoformat(), end.isoformat())
         keep = (lambda row: row["zone_id"] == wanted) if wanted else None
-        rows, next_cursor = self._pager.page((greenhouse_id, sensor_type), start, end, limit, cursor, print_, keep)
+        # Một zone (hoặc cảm biến cấp nhà kính) có đúng một dòng mỗi phút nên biết trước số dòng tối đa.
+        max_kept = _minutes if greenhouse_scope or wanted else None
+        rows, next_cursor = self._pager.page((greenhouse_id, sensor_type), start, end, limit, cursor, print_, keep,
+                                             parallel_days=PARALLEL_DAYS if max_kept else 1, max_kept=max_kept)
         items = [{
             "window_start": _iso(r["window_start"]), "window_end": _iso(r.get("window_end")),
             "zone_id": None if r["zone_id"] == self.greenhouse_scope_key else r["zone_id"],
@@ -84,7 +93,8 @@ class CassandraAlertsRepository:
             return True
 
         print_ = fingerprint("alerts", greenhouse_id, severity, rule, status, start.isoformat(), end.isoformat())
-        rows, next_cursor = self._pager.page((greenhouse_id,), start, end, limit, cursor, print_, keep)
+        rows, next_cursor = self._pager.page((greenhouse_id,), start, end, limit, cursor, print_, keep,
+                                             parallel_days=PARALLEL_DAYS)
         alerts = [{
             "alert_id": r["alert_id"], "started_at": _iso(r["event_time"]),
             "zone_id": None if r.get("zone_id") == self.greenhouse_scope_key else r.get("zone_id"),
