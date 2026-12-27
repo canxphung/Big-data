@@ -7,7 +7,7 @@ import random
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 CORE_PATH = pathlib.Path(__file__).resolve().parents[2] / 'services' / 'core-operations'
 sys.path.insert(0, str(CORE_PATH))
@@ -172,6 +172,45 @@ class AlertsRepositoryTest(unittest.TestCase):
                                                                        **kwargs), 7)
             self.assertEqual([i["alert_id"] for i in items], [r["alert_id"] for r in sorted(expected, key=lambda r: r["event_time"], reverse=True)],
                              kwargs)
+
+    def _throttled(self, failures):
+        """Phiên trả lỗi quá tải của Cosmos DB cho `failures` truy vấn đầu, như driver thật: bọc trong NoHostAvailable."""
+        class OverloadedErrorMessage(Exception):
+            pass
+
+        class NoHostAvailable(Exception):
+            errors = {"host": OverloadedErrorMessage("Request rate is large: ActivityID=x, RetryAfterMs=70, Additional")}
+
+        rows = [(("gh01",), row) for row in self.rows]
+        session, left = DaySession(rows, "event_time"), [failures]
+        execute_async = session.execute_async
+
+        def flaky(bound, paging_state=None):
+            if left[0] > 0:
+                left[0] -= 1
+                return MagicMock(result=MagicMock(side_effect=NoHostAvailable()))
+            return execute_async(bound, paging_state)
+        session.execute_async = flaky
+        return CassandraAlertsRepository(lambda: session)
+
+    def test_overload_is_retried_after_a_wait_instead_of_failing(self):
+        expected = self.repo.query("gh01", START, self.end, limit=500)
+        with patch("src.adapters.bigdata.cassandra_paging.clock.sleep") as sleep:
+            self.assertEqual(self._throttled(3).query("gh01", START, self.end, limit=500), expected)
+        waits = [call.args[0] for call in sleep.call_args_list]
+        self.assertEqual(len(waits), 3)
+        self.assertTrue(all(0.07 <= wait <= 0.6 for wait in waits), waits)  # không sớm hơn RetryAfterMs
+
+    def test_lasting_overload_and_other_errors_still_become_dependency_errors(self):
+        with patch("src.adapters.bigdata.cassandra_paging.clock.sleep") as sleep:
+            with self.assertRaises(DependencyUnavailable):
+                self._throttled(1000).query("gh01", START, self.end)
+            self.assertEqual(sleep.call_count, 4)
+            broken = MagicMock()
+            broken.execute_async.side_effect = RuntimeError("mất kết nối")
+            with self.assertRaises(DependencyUnavailable):
+                CassandraAlertsRepository(lambda: broken).query("gh01", START, self.end)
+            self.assertEqual(sleep.call_count, 4)  # lỗi khác không chờ
 
     def test_paging_over_many_days_matches_plain_filter(self):
         rng = random.Random(7)

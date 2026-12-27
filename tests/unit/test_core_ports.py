@@ -55,7 +55,6 @@ class MemoryDocumentStore:
     def __init__(self):
         self.data = {}
         self.events = []
-        self.sensor_rows = []
 
     def get(self, path, default=None):
         return self.data.get(path, default)
@@ -71,13 +70,6 @@ class MemoryDocumentStore:
 
     def delete(self, path):
         self.data.pop(path, None)
-
-    def store_sensor_data(self, sensor_type, data):
-        self.sensor_rows.append((sensor_type, data))
-        return 'id'
-
-    def get_latest_sensor_data(self, sensor_type, limit=10):
-        return []
 
     def store_irrigation_event(self, event_data):
         self.events.append(event_data)
@@ -342,26 +334,23 @@ class InjectionTest(unittest.TestCase):
     def _collector(self, raw):
         source = MagicMock()
         source.get_last_data.return_value = raw
-        store, redis = MemoryDocumentStore(), FakeRedis()
-        collector = TemperatureCollector(sensor_source=source, document_store=store,
-                                         redis_client=redis, config=FakeConfig())
-        return collector, source, store, redis
+        redis = FakeRedis()
+        collector = TemperatureCollector(sensor_source=source, redis_client=redis, config=FakeConfig())
+        return collector, source, redis
 
-    def test_collector_reads_from_injected_source_and_stores(self):
-        collector, source, store, redis = self._collector(
+    def test_collector_reads_from_injected_source_and_caches(self):
+        collector, source, redis = self._collector(
             {'id': 'm1', 'value': '27.5', 'created_at': datetime.now(timezone.utc).isoformat()})
         reading = collector.collect_latest_data(force_refresh=True)
         self.assertEqual(reading.value, 27.5)
         source.get_last_data.assert_called_once_with('temperature-feed')
-        self.assertEqual(store.sensor_rows[0][0], 'temperature')
         self.assertIn('sensor:temperature:latest', redis.values)
 
     def test_collector_does_not_cache_fabricated_zero_on_bad_payload(self):
         # Object không có .get làm process_raw_data lỗi → collector từng cache reading 0.0 "mới".
-        collector, _, store, redis = self._collector(object())
+        collector, _, redis = self._collector(object())
         self.assertIsNone(collector.collect_latest_data(force_refresh=True))
         self.assertEqual(redis.values, {})
-        self.assertEqual(store.sensor_rows, [])
 
     def test_data_manager_accepts_injected_collectors(self):
         collector, *_ = self._collector(None)
@@ -455,15 +444,12 @@ class InjectionTest(unittest.TestCase):
             'id': 'water-1', 'value': '61.5', 'quality': 'valid',
             'created_at': datetime.now(timezone.utc).isoformat(), 'source': 'simulator',
         }
-        store = MemoryDocumentStore()
-        collector = CatalogCollector(SensorType.WATER_LEVEL, sensor_source=source,
-                                     document_store=store, redis_client=FakeRedis(),
+        collector = CatalogCollector(SensorType.WATER_LEVEL, sensor_source=source, redis_client=FakeRedis(),
                                      config=FakeConfig())
         reading = collector.collect_latest_data(force_refresh=True)
         self.assertEqual(reading.scope, 'greenhouse')
         self.assertEqual(reading.metadata['source'], 'simulator')
         source.get_last_data.assert_called_once_with('water_level')
-        self.assertEqual(store.sensor_rows[0][0], 'water_level')
 
     def test_catalog_collector_rejects_non_finite_values(self):
         for value in ('not-a-number', 'NaN', 'Infinity', None):
@@ -471,13 +457,9 @@ class InjectionTest(unittest.TestCase):
             source.get_last_data.return_value = {
                 'value': value, 'created_at': datetime.now(timezone.utc).isoformat(),
             }
-            store = MemoryDocumentStore()
             redis = FakeRedis()
-            collector = CatalogCollector(SensorType.CO2, sensor_source=source,
-                                         document_store=store, redis_client=redis,
-                                         config=FakeConfig())
+            collector = CatalogCollector(SensorType.CO2, sensor_source=source, redis_client=redis, config=FakeConfig())
             self.assertIsNone(collector.collect_latest_data(force_refresh=True), value)
-            self.assertEqual(store.sensor_rows, [], value)
             self.assertEqual(redis.values, {}, value)
 
     def test_data_manager_uses_ten_sensor_slots(self):

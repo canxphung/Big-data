@@ -182,17 +182,31 @@ Tổng dung lượng 108 volume thuộc 12 project cô lập: **`~13,42 GB`** (`
 - **Cách đo:** [`scripts/bench_users.py`](../../scripts/bench_users.py), chỉ gọi `GET` sau khi đăng nhập. Mỗi người dùng ảo mở một trang (tỉ lệ trang chính 25%, dashboard 25%, chi tiết zone 40%, cảnh báo 10%) và làm mới theo đúng chu kỳ của web. Mỗi bậc giữ 60 s, tự dừng khi lỗi vượt 5%.
 - **Điều kiện:** site thật, 3 nhà kính × 4 zone, simulator vẫn chạy ~15 msg/s. Máy đo cách site ~200 ms (`/health` do nginx trả, p50 199–205 ms ở mọi bậc), nên mọi độ trễ dưới đây đã gồm ~200 ms này.
 
-| Người dùng | Bản trước `b7fc3ea` (26/12): req/s · lỗi · p50 / p95 ms | Bản `b7fc3ea` (27/12): req/s · lỗi · p50 / p95 ms | Spark e2e p95 cao nhất (27/12) |
-| ---: | --- | --- | ---: |
-| 10 | 6,81 · 0,73% · 539 / 5.202 | 13,53 · 0% · 250 / 1.287 | 8.331 ms |
-| 50 | 19,73 · 6,96% · 5.503 / 10.636 (tự dừng sau 8 s) | 52,84 · 0% · 594 / 3.005 | 8.347 ms |
-| 100 | không chạy | 43,31 · 0,58% · 4.013 / 6.973 | 8.419 ms |
-| 200 | không chạy | 29,84 · 2,73% · 5.871 / 8.609 (tự dừng sau 27 s) | 8.525 ms |
+| Người dùng | Trước `b7fc3ea` (26/12): req/s · lỗi · p50 / p95 ms | `b7fc3ea` (27/12) | `9038b83` (27/12) |
+| ---: | --- | --- | --- |
+| 10 | 6,81 · 0,73% · 539 / 5.202 | 13,53 · 0% · 250 / 1.287 | 14,22 · 0% · 254 / 858 |
+| 50 | 19,73 · 6,96% · 5.503 / 10.636 (tự dừng sau 8 s) | 52,84 · 0% · 594 / 3.005 | 59,91 · 0% · 435 / 1.766 |
+| 100 | không chạy | 43,31 · 0,58% · 4.013 / 6.973 | 41,95 · 0,08% · 4.247 / 7.074 |
+| 200 | không chạy | 29,84 · 2,73% · 5.871 / 8.609 (tự dừng sau 27 s) | 30,24 · 1,65% · 5.738 / 9.927 (tự dừng) |
 
-- API bão hòa giữa 50 và 100 người dùng; Spark không bị ảnh hưởng (lag 0 ở mọi bậc).
-- Ở bậc 100 và 200, request còn chờ trong hàng đợi của máy đo (p95 6,5 s và 23,3 s) trước khi được gửi; bảng không gồm phần chờ này nên người dùng thật sẽ thấy chậm hơn.
-- **Nguyên nhân bão hòa** (đo riêng từng API trên site): `/catalog` 234 req/s và `/latest` 194 req/s với 50 kết nối, trong khi `/zones` 5,7 req/s (20 kết nối), `/alerts` 11,2 req/s (20) và `/aggregates` 24 giờ 2,1 req/s (10). Ba API này chiếm hết 40 luồng xử lý nên API nhanh cũng phải chờ: `/alerts` 30 kết nối thì `/catalog` vẫn 204 ms, 60 kết nối thì 1.108 ms. Bản sửa ở `5429879` chưa được đo trên site.
-- **Lỗi kịch bản này không bắt được:** 8 kết nối `GET /control/status` làm `/catalog` từ 0,2 s thành 5,2 s, vì route gọi Redis đồng bộ ngay trên event loop (sửa ở `4803702`).
+- Spark không bị ảnh hưởng: e2e p95 8,3–8,5 s và lag 0 ở mọi bậc của cả hai bản đo ngày 27/12.
+- Từ bậc 100, request còn chờ trong hàng đợi của máy đo (p95 7 s ở bậc 100, 22–23 s ở bậc 200) trước khi được gửi; bảng không gồm phần chờ này nên người dùng thật sẽ thấy chậm hơn.
+
+**Đo riêng từng API trên site** (6 s mỗi mức):
+
+| API × số kết nối | `b7fc3ea`: req/s · p50 ms | `9038b83`: req/s · p50 ms |
+| --- | ---: | ---: |
+| `/catalog` × 50 | 233,9 · 205 | 224,8 · 208 |
+| `/latest` × 50 | 193,6 · 239 | 188,5 · 242 |
+| `/alerts` × 30 | 16,2 · – | 61,7 · 453 |
+| `/alerts` × 60 | 24,5 · 2.118 | 63,4 · 656, thêm 239 lỗi 503 |
+| `/aggregates` 24 giờ × 10 | 2,1 · 4.017 | 2,6 · 3.118 |
+| `/zones` × 20 | 5,7 · 2.995 | 5,9 · 3.067 |
+| `/control/status` × 8 | 2,6 · 2.755 (`/catalog` kèm theo 5.232) | 5,0 · 1.383 (`/catalog` kèm theo 280) |
+
+- **Nguyên nhân bão hòa từ 100 người dùng:** `/zones` và `/control/status` đọc kho tài liệu `core:document_store:v1`, một key JSON phải tải và giải mã trọn vẹn mỗi lần. Luồng thu thập nền chép thêm ~1,9 MB số đo mỗi ngày vào đó. Giả lập key 13 MB (7 ngày) tốn 155 ms CPU mỗi lượt `/zones` và trần 62 req/s với 100 kết nối, sát mức đo trên site; bỏ phần chép thì 7,5 ms và 297 req/s. Kích thước key trên site là ước tính, chưa đọc trực tiếp.
+- **503 của `/alerts`:** 8 truy vấn cùng lúc cho mỗi request chạm giới hạn lưu lượng của Cosmos DB ở 60 kết nối liên tục, cao hơn nhiều nhịp `/alerts` của 200 người dùng (~6 req/s đo được khi đã bão hòa). Đã thêm chờ và hỏi lại.
+- Hai bản sửa trên chưa được đo trên site.
 
 **Giới hạn:** 5 tài khoản dùng chung cho mọi người dùng ảo; tỉ lệ trang là giả định; mỗi bậc chỉ đo một lượt.
 

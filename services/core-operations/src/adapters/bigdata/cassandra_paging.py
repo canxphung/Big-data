@@ -14,6 +14,9 @@ import binascii
 import hashlib
 import json
 import logging
+import random
+import re
+import time as clock
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -23,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 MAX_QUERIES_PER_PAGE = 64  # chặn vòng lặp khi lọc bỏ nhiều hoặc driver trả trang rỗng liên tiếp
 LARGE_FETCH = 5000  # dòng mỗi lượt khi đọc trọn một ngày (mặc định của driver)
+OVERLOAD_WAITS_S = (0.05, 0.1, 0.2, 0.4)  # chờ trước mỗi lần hỏi lại khi máy chủ báo quá tải
 
 
 def utc(value: datetime) -> datetime:
@@ -41,6 +45,21 @@ def check_range(start: datetime, end: datetime, max_range: timedelta, limit: int
     if not 1 <= limit <= max_limit:
         raise ValueError(f"limit phải trong [1, {max_limit}]")
     return start, end
+
+
+def overload_error(exc: Exception) -> Optional[Exception]:
+    """Lỗi quá tải nằm trong `exc`, hoặc None. Cosmos DB trả lỗi này khi vượt lưu lượng được cấp mỗi giây; driver thử
+    host kế tiếp, mà chỉ có một host, nên nó thành NoHostAvailable ngay lập tức. So theo tên lớp: test không có driver."""
+    errors = getattr(exc, "errors", None)
+    inner = list(errors.values()) if isinstance(errors, dict) else []
+    return next((e for e in [exc, *inner] if "Overloaded" in type(e).__name__), None)
+
+
+def overload_wait_s(error: Exception, attempt: int) -> float:
+    """Thời gian chờ: theo máy chủ nếu nó có báo (`RetryAfterMs=`), cộng ngẫu nhiên để các request không dồn lại cùng lúc."""
+    told = re.search(r"RetryAfterMs=(\d+)", str(error))
+    base = max(OVERLOAD_WAITS_S[attempt], min(int(told.group(1)) / 1000, 1.0) if told else 0.0)
+    return base * random.uniform(1.0, 1.5)
 
 
 def fingerprint(*parts: Any) -> str:
@@ -106,6 +125,18 @@ class DayPager:
                 bound.fetch_size = fetch_size
                 return session.execute_async(bound, paging_state=state)
 
+            def wait_for(future, *query):
+                """Kết quả của `submit(*query)`; quá tải thì chờ rồi hỏi lại thay vì trả lỗi cho người dùng ngay."""
+                for attempt in range(len(OVERLOAD_WAITS_S) + 1):
+                    try:
+                        return (submit(*query) if future is None else future).result()
+                    except Exception as exc:  # noqa: BLE001 - lỗi khác được đổi thành DependencyUnavailable bên dưới
+                        error = overload_error(exc)
+                        if error is None or attempt == len(OVERLOAD_WAITS_S):
+                            raise
+                        clock.sleep(overload_wait_s(error, attempt))
+                        future = None
+
             def bounded(of_day: date) -> bool:
                 return max_kept is not None and max_kept(*bounds(of_day)) <= limit
 
@@ -119,9 +150,7 @@ class DayPager:
                              for d in self._batch(day, first_day, limit - before, parallel_days, max_kept, bounds)}
                 while True:
                     future = ahead.pop(day, None) if paging_state is None else None
-                    if future is None:
-                        future = submit(day, paging_state, LARGE_FETCH if large else limit - len(rows))
-                    result = future.result()
+                    result = wait_for(future, day, paging_state, LARGE_FETCH if large else limit - len(rows))
                     queries += 1
                     rows.extend(r for r in result.current_rows if keep is None or keep(r))
                     paging_state = result.paging_state
