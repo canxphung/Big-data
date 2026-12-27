@@ -295,7 +295,7 @@ Các mục dưới đây phân tích năm quyết định thiết kế dữ li�
 \subsection{Bổ sung bước làm sạch Silver (B0) và trỏ thống kê ngày B1 đọc từ Silver}
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Vấn đề:} Nếu để tác vụ thống kê ngày \textbf{B1} đọc từ Cassandra, dữ liệu chỉ giữ 30 ngày và không lưu bản ghi lỗi để tính tỷ lệ đầy đủ hay đối soát gói đến quá muộn.
-  \item \textbf{Lựa chọn:} Bổ sung tác vụ \textbf{B0} lọc bản ghi hợp lệ và khử trùng toàn cục theo mã thông điệp từ Bronze sang Silver (giữ bản ghi đến sớm nhất theo thứ tự Kafka, ghi đè động theo phân vùng ngày), đồng thời trỏ \textbf{B1} đọc từ Silver.
+  \item \textbf{Lựa chọn:} Bổ sung tác vụ \textbf{B0} lọc bản ghi hợp lệ và khử trùng toàn cục theo bộ ba mã thiết bị, mã lần khởi động và mã thông điệp từ Bronze sang Silver (giữ bản ghi đến sớm nhất theo thứ tự Kafka, ghi đè động theo phân vùng ngày), đồng thời trỏ \textbf{B1} đọc từ Silver.
   \item \textbf{Đánh đổi:} Thêm khoảng 24--31~s xử lý lô cho mỗi ngày, nhưng giảm thiểu đáng kể sai lệch giữa nhánh tốc độ và nhánh lô ngay cả khi có dữ liệu trễ vượt watermark 2 phút.
 \end{itemize}
 

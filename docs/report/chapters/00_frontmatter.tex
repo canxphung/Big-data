@@ -154,7 +154,7 @@ Bảng~\ref{tab:symbol-map} cung cấp bảng tra cứu thống nhất cho bốn
 \textbf{Q5} & Cập nhật trạng thái mới nhất & Cập nhật giá trị mới nhất mỗi cảm biến vào Redis bằng hàm nguyên tử chống lùi thời gian. \\
 \textbf{Q6a, Q6b} & Lưu trữ nhãn và sự kiện tưới & Hai luồng phụ thuộc nhóm Q6 chạy cùng ứng dụng với Q1 để lưu nhãn chuẩn lỗi (\textbf{Q6a}) và nhật ký lệnh/trạng thái bơm (\textbf{Q6b}) xuống Bronze. \\
 \midrule
-\textbf{B0} & Làm sạch tầng Silver & Đọc Bronze, lọc bản ghi hợp lệ, khử trùng theo mã thông điệp và nén lại thành tệp Parquet sạch trên Silver. \\
+\textbf{B0} & Làm sạch tầng Silver & Đọc Bronze, lọc bản ghi hợp lệ, khử trùng theo định danh bản tin (thiết bị, lần khởi động, mã thông điệp) và nén lại thành tệp Parquet sạch trên Silver. \\
 \textbf{B1} & Thống kê theo ngày & Tính trung bình, bách phân vị p95, độ lệch chuẩn và độ đầy đủ dữ liệu theo ngày địa phương lưu về Cassandra. \\
 \textbf{B2} & Tương quan và bất thường & Tính ma trận tương quan $10 \times 10$ và chấm điểm phát hiện gai bất thường trên dữ liệu lịch sử đối chiếu với nhãn chuẩn. \\
 \textbf{B3} & Dự báo độ ẩm đất & Tạo lưới đặc trưng 5 phút và huấn luyện mô hình học máy dự báo độ ẩm đất trước 30 phút. \\

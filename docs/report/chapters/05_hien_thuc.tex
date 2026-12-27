@@ -99,11 +99,12 @@ Thu thập chỉ số sức khỏe & Vòng lặp đọc \code{recentProgress} m�
 
 \begin{codebox}{Trích \code{bigdata/spark/common/transforms.py}: khử trùng và cửa sổ 1 phút (\textbf{Q3})}
 \begin{CodeBlock}
-valid = readings.filter(F.col("quality") == "valid")
+# event_key = JSON của (device_id, boot_id, message_id)
+valid = with_event_key(readings.filter(F.col("quality") == "valid"))
 if valid.isStreaming:
-    valid = valid.withWatermark("event_ts", watermark).dropDuplicatesWithinWatermark(["message_id"])
+    valid = valid.withWatermark("event_ts", watermark).dropDuplicatesWithinWatermark(["event_key"])
 else:
-    valid = valid.dropDuplicates(["message_id"])
+    valid = valid.dropDuplicates(["event_key"])
 return (valid.groupBy(F.window("event_ts", "1 minute").alias("w"), F.col("greenhouse_id"),
                       F.coalesce(F.col("zone_id"), F.lit(greenhouse_scope_key)).alias("zone_id"),
                       F.col("sensor_type"))
@@ -191,16 +192,17 @@ Hình~\ref{fig:ui-alerts} cho thấy giao diện quản lý cảnh báo hiển t
 
 \section{Làm sạch tầng Silver (B0) và Thống kê ngày (B1)}
 
-\textbf{Chức năng:} Tác vụ \textbf{B0} đọc tầng Bronze của 2 ngày gần nhất, lọc bản ghi hợp lệ, loại bỏ các bản sao trùng lặp theo cặp khóa ngày và mã thông điệp (kể cả các bản ghi đến trễ vượt quá watermark 2 phút ở nhánh tốc độ), rồi ghi lại thành tệp Parquet nén Snappy đã sắp xếp cục bộ sang tầng Silver kèm tệp đối chiếu tổng hợp. Tiếp đó, tác vụ \textbf{B1} đọc trực tiếp từ Silver để tính trung bình, cực trị, bách phân vị p95, độ lệch chuẩn, tỷ lệ mẫu nằm trong ngưỡng bình thường và độ đầy đủ dữ liệu theo ngày địa phương lưu về Cassandra.
+\textbf{Chức năng:} Tác vụ \textbf{B0} đọc tầng Bronze của 2 ngày gần nhất, lọc bản ghi hợp lệ, loại bỏ các bản sao trùng lặp trong ngày theo định danh bản tin gồm mã thiết bị, mã lần khởi động và mã thông điệp (kể cả các bản ghi đến trễ vượt quá watermark 2 phút ở nhánh tốc độ), rồi ghi lại thành tệp Parquet nén Snappy đã sắp xếp cục bộ sang tầng Silver kèm tệp đối chiếu tổng hợp. Tiếp đó, tác vụ \textbf{B1} đọc trực tiếp từ Silver để tính trung bình, cực trị, bách phân vị p95, độ lệch chuẩn, tỷ lệ mẫu nằm trong ngưỡng bình thường và độ đầy đủ dữ liệu theo ngày địa phương lưu về Cassandra.
 
 \begin{codebox}{Trích \code{bigdata/spark/batch/compact\_and\_clean.py}: khử trùng và ghi đè phân vùng động (\textbf{B0})}
 \begin{CodeBlock}
 valid = bronze.filter(F.col("quality") == "valid")
 order = F.struct("kafka_timestamp", "kafka_partition", "kafka_offset")
 kept = F.min_by(F.struct(*_KEPT), order)
-grouped = (valid.groupBy("date", "message_id")
+# EVENT_IDENTITY = ("device_id", "boot_id", "message_id")
+grouped = (valid.groupBy("date", *EVENT_IDENTITY)
            .agg(kept.alias("r"), F.count(F.lit(1)).cast("int").alias("copies"),
-                F.countDistinct(F.struct("device_id", "event_time", "value")).alias("variants")))
+                F.countDistinct(F.struct("event_time", "value")).alias("variants")))
 ...
 (silver.select(*SILVER_COLUMNS)
  .repartition(*SILVER_PARTITIONS)
