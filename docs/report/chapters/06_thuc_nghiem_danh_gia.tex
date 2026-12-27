@@ -199,7 +199,8 @@ Phép đo chạy đúng mã của nhánh lô (kiểm tra bản tin vào Bronze, 
 1 tháng, lần 1 & 3.848.695 & 0,49 / 0,15 & 3,9 & 16.433 & 2,55 / 1,15 & 1.399 \\
 1 tháng, lần 2 & 3.848.695 & 0,49 / 0,15 & 3,5 & 18.189 & 2,40 / 1,02 & 1.419 \\
 3 tháng & 11.639.127 & 1,48 / 0,46 & 11,6 & 16.793 & 3,10 / 1,25 & 1.598 \\
-1 năm & \textbf{46.965.618} & 5,94 / 1,90 & \textbf{56,2} & 13.922 & 4,10 / 2,40 & \textbf{1.620} \\
+1 năm & 46.965.618 & 5,94 / 1,90 & 56,2 & 13.922 & 4,10 / 2,40 & \textbf{1.620} \\
+3 năm & \textbf{138.452.959} & 17,54 / 5,60 & \textbf{259,9} & 8.880 & 6,20 / 5,23 & 1.599 \\
 \bottomrule
 \end{tabular}
 \caption{Kết quả \textbf{E8}: thời gian nhánh lô theo lượng lịch sử (thời gian mỗi ngày là trung vị).}
@@ -207,8 +208,8 @@ Phép đo chạy đúng mã của nhánh lô (kiểm tra bản tin vào Bronze, 
 \end{table}
 
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Không mất bản ghi, không tràn bộ nhớ:} Số dòng Bronze khớp số đo đếm riêng từ tệp nguồn ở mọi mức. RAM đỉnh chỉ tăng từ 1,4 lên 1,6~GB khi dữ liệu tăng 12 lần, vì mỗi lượt chỉ xử lý một ngày.
-  \item \textbf{Thời gian tăng nhanh hơn dữ liệu một chút:} Dữ liệu một năm gấp 12,2 lần một tháng nhưng thời gian gấp khoảng 15 lần. Thời gian xử lý \emph{mỗi ngày} dữ liệu tăng dần theo tổng lịch sử trong hồ (\textbf{B0} từ khoảng 2,5 lên 4,1~s), dù lượng dữ liệu mỗi ngày gần như không đổi. Nguyên nhân chưa được tách riêng. Hai lượt đo một tháng lệch nhau khoảng 10\%, nên các chênh lệch nhỏ hơn mức này không có ý nghĩa.
+  \item \textbf{Không mất bản ghi, không tràn bộ nhớ:} Số dòng Bronze khớp số đo đếm riêng từ tệp nguồn ở mọi mức. RAM đỉnh chỉ tăng từ 1,4 lên 1,6~GB khi dữ liệu tăng 36 lần, vì mỗi lượt chỉ xử lý một ngày.
+  \item \textbf{Thời gian tăng nhanh hơn dữ liệu:} So với một tháng, dữ liệu một năm gấp 12,2 lần và thời gian gấp khoảng 15 lần; dữ liệu ba năm gấp 36 lần nhưng thời gian gấp khoảng 70 lần. Bước nạp Bronze giữ đều khoảng 2,6~s cho mỗi ngày dữ liệu ở cả mức một năm và ba năm. Phần tăng nằm ở \textbf{B0} (từ khoảng 2,5 lên 6,2~s mỗi ngày) và \textbf{B1} (từ khoảng 1,1 lên 5,2~s), dù lượng dữ liệu mỗi ngày gần như không đổi. Hai tác vụ này mở cả thư mục Bronze hoặc Silver rồi mới lọc theo ngày, nên nguyên nhân nhiều khả năng là chi phí liệt kê tệp tăng theo tổng lịch sử; phép đo chưa tách riêng yếu tố này. Khi vận hành, mỗi chu kỳ chỉ xử lý vài ngày gần nhất nên phần tăng thêm chỉ là vài giây cho mỗi ngày; nó chỉ đáng kể khi phải tính lại toàn bộ lịch sử. Hai lượt đo một tháng lệch nhau khoảng 10\%, nên các chênh lệch nhỏ hơn mức này không có ý nghĩa.
 \end{itemize}
 
 \section{Kiểm thử chịu lỗi toàn hệ thống (F1--F11)}

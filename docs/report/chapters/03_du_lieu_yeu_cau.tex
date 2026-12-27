@@ -39,7 +39,7 @@ Tập 14 ngày (\code{bf-14d}) & Sinh lịch sử ngoại tuyến, 17--30/11 & 2
 Tập 30 ngày (\code{bf-30d}) & Sinh lịch sử ngoại tuyến, 01--30/10 & 43.389.770 bản thô $\to$ 43.148.159 Silver (2,30~GB) $\to$ 102.168 mẫu 5 phút & 713.848 nhãn chuẩn đầy đủ & Huấn luyện và đánh giá mô hình dự báo \textbf{B3} (19/5/6 ngày) \\
 \code{intel-lab-\allowbreak 2004} & Intel Berkeley Lab \cite{intel2004}, 28/02--03/04/2004 & 2.313.682 dòng gốc (54 nút); tập con 12 nút: 711.874 dòng (2.135.468 tin) & Lỗi phần cứng thật: 15,93\% nhiệt độ và 11,51\% độ ẩm ngoài dải & Kiểm chứng phát lại MQTT, lọc bản ghi lỗi và mất gói thực tế \\
 \code{agc-2019} & Autonomous Greenhouse Challenge \cite{agc2019}, 16/12/2019--30/05/2020 & 286.662 dòng 5 phút (6 khoang) $\to$ 2.251.035 tin; đã phát 1.202.241 tin (88 ngày đầu) & Lỗi thật: 5 giá trị ngoài dải ($\text{CO}_2$ $-499$~ppm, độ ẩm âm); 4,8\% ô vùng rễ trống & Kiểm chứng toàn cụm 45,5 giờ trên dữ liệu nhà kính thật (Mục~\ref{sec:ch6-agc}) \\
-\code{uscrn-\allowbreak subhourly01} & Mạng trạm khí hậu USCRN của NOAA \cite{uscrn2013}, 2022--2024 & 49.686.000 dòng 5 phút từ 475 tệp trạm--năm (6,71~GB); riêng năm 2024: 159 trạm, 46.965.618 số đo & Lỗi thật; 3,98\% số đo năm 2024 ngoài dải của danh mục & Đo nhánh lô theo lượng lịch sử \textbf{E8} (Mục~\ref{sec:ch6-e8}) \\
+\code{uscrn-\allowbreak subhourly01} & Mạng trạm khí hậu USCRN của NOAA \cite{uscrn2013}, 2022--2024 & 49.686.000 dòng 5 phút từ 475 tệp trạm--năm (6,71~GB); 160 trạm, 138.452.959 số đo, riêng năm 2024 là 46.965.618 & Lỗi thật; 4,08\% số đo ngoài dải của danh mục & Đo nhánh lô theo lượng lịch sử \textbf{E8} (Mục~\ref{sec:ch6-e8}) \\
 \bottomrule
 \end{tabular}
 \caption{Tổng hợp sáu tập dữ liệu tổng hợp và thực tế sử dụng trong đề tài.}
@@ -66,7 +66,7 @@ Bộ dữ liệu của cuộc thi Autonomous Greenhouse Challenge lần thứ ha
 Mạng trạm khí hậu tham chiếu của Cơ quan Khí quyển và Đại dương Hoa Kỳ (NOAA) \cite{uscrn2013} công bố số đo đều 5 phút, mỗi trạm một tệp mỗi năm. Đây là số đo \emph{ngoài trời}, không phải nhà kính, nên đề tài chỉ dùng để thử nhánh lô với lượng dữ liệu thật lớn, không dùng để kết luận về cây trồng:
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Ánh xạ sang danh mục cảm biến:} Nhiệt độ và độ ẩm không khí lấy trực tiếp; ánh sáng quy đổi từ bức xạ mặt trời theo hệ số 122~lux cho mỗi $\text{W/m}^2$ \cite{michael2020}. Sản phẩm 5 phút không có số đo đất. Ô trống được bỏ qua, mọi giá trị khác giữ nguyên văn.
-  \item \textbf{Giá trị ngoài dải:} Nắng trên khoảng 537~$\text{W/m}^2$ vượt trần 65.535~lux của danh mục nên bị gắn nhãn \code{out\_of\_range}. Tính trên cả ba đại lượng, số đo ngoài dải chiếm 3,98\% năm 2024 và 7,04\% trong tháng 6; các bản ghi này vẫn nằm ở Bronze và bị loại khỏi Silver.
+  \item \textbf{Giá trị ngoài dải:} Nắng trên khoảng 537~$\text{W/m}^2$ vượt trần 65.535~lux của danh mục nên bị gắn nhãn \code{out\_of\_range}. Tính trên cả ba đại lượng, số đo ngoài dải chiếm 4,08\% cả ba năm, 3,98\% năm 2024 và 7,04\% riêng tháng 6/2024; các bản ghi này vẫn nằm ở Bronze và bị loại khỏi Silver.
 \end{itemize}
 
 \section{Mô hình tô-pô và phân nhóm 10 loại cảm biến}

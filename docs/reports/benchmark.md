@@ -250,10 +250,11 @@ Nhánh tốc độ ít hơn khoảng 0,6% số bản ghi; batch tính lại từ
 | 1 tháng, lặp lại | 3.848.695 | 491 / 151 MB | 100,8 + 76,2 + 34,6 s | 18.189 | 2,40 / 1,02 s | 1.419 MB |
 | 3 tháng (4–6/2024) | 11.639.127 | 1.481 / 461 MB | 275,9 + 289,5 + 127,7 s | 16.793 | 3,10 / 1,25 s | 1.598 MB |
 | 1 năm (2024) | 46.965.618 | 5.944 / 1.902 MB | 949,9 + 1.533,5 + 890,1 s (56,2 phút) | 13.922 | 4,10 / 2,40 s | 1.620 MB |
+| 3 năm (2022–2024) | 138.452.959 | 17.544 / 5.602 MB | 2.852,7 + 6.924,3 + 5.815,2 s (259,9 phút) | 8.880 | 6,20 / 5,23 s | 1.599 MB |
 
 - Số dòng Bronze bằng số đo đếm riêng từ file nguồn ở mọi mức; 0 lần chạm OOM.
-- Số đo ngoài dải của catalog bị loại khỏi Silver: 7,04% (tháng 6), 6,15% (3 tháng), 3,98% (cả năm).
-- Thời gian mỗi ngày tăng theo tổng lịch sử trong hồ dù lượng dữ liệu mỗi ngày gần như không đổi; nguyên nhân chưa tách riêng.
-- Mức 3 năm (2022–2024) đang chạy.
+- Số đo ngoài dải của catalog bị loại khỏi Silver: 7,04% (tháng 6), 6,15% (3 tháng), 3,98% (cả năm 2024), 4,08% (3 năm).
+- Bước nạp Bronze giữ ~2,6 s mỗi ngày dữ liệu ở mức 1 năm và 3 năm. Thời gian B0 và B1 mỗi ngày tăng theo tổng lịch sử trong hồ dù lượng dữ liệu mỗi ngày gần như không đổi: dữ liệu gấp 36 lần, tổng thời gian gấp ~70 lần.
+- Nguyên nhân nhiều khả năng là liệt kê tệp: `read_bronze` và `read_silver` mở cả thư mục rồi mới lọc theo ngày. Chưa đo tách riêng.
 
-**Giới hạn:** số đo ngoài trời ở Mỹ, không phải nhà kính, không có số đo đất. Trong lúc chạy mức 3 tháng và 1 năm, cùng máy còn chạy test và máy phát tải của E6, E7.
+**Giới hạn:** số đo ngoài trời ở Mỹ, không phải nhà kính, không có số đo đất. Từ mức 3 tháng trở lên, cùng máy có lúc còn chạy test, máy phát tải của E6, E7 và biên dịch báo cáo.
