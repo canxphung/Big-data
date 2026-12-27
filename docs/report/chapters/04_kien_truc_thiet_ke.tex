@@ -125,11 +125,11 @@ Chu kỳ lô \textbf{B0} $\to$ \textbf{B1} & 15 phút & 1 giờ, để giảm s�
 
 \section{Luồng đi của một bản ghi dữ liệu}
 
-Hình~\ref{fig:record-sequence} minh họa vòng đời tuần tự của một bản ghi cảm biến từ nút biên qua cơ chế xác nhận hai pha tới các tầng lưu trữ và màn hình giám sát:
+Hình~\ref{fig:record-sequence} minh họa vòng đời tuần tự của một bản ghi cảm biến từ nút biên qua cầu nối tới các tầng lưu trữ và màn hình giám sát:
 \begin{enumerate}[leftmargin=1.5em]
-  \item \textbf{Phát tại nguồn:} Nút cảm biến tạo bản tin mang mã định danh thông điệp bất biến và gửi bằng MQTT QoS~1 tới Mosquitto.
+  \item \textbf{Phát tại nguồn:} Nút cảm biến tạo bản tin mang mã định danh thông điệp bất biến và gửi bằng MQTT QoS~1 tới Mosquitto. Mosquitto trả \code{PUBACK} cho thiết bị ngay ở chặng này; thiết bị không chờ Kafka.
   \item \textbf{Đóng gói và truyền bền vững:} Cầu nối nhận gói tin (chưa gửi xác nhận \code{PUBACK} ngay), bọc thêm dấu thời gian thu nhận và đẩy bất đồng bộ vào Kafka với khóa phân vùng là mã thiết bị và mức xác nhận \code{acks=all}.
-  \item \textbf{Xác nhận hai pha:} Chỉ sau khi nhận xác nhận ghi thành công từ Kafka, cầu nối mới gửi \code{PUBACK} về cho Mosquitto. Nhờ vậy nếu cầu nối sập giữa chừng, Mosquitto sẽ giữ lại và gửi lại gói tin có cùng mã định danh.
+  \item \textbf{Trì hoãn xác nhận MQTT tại cầu nối:} Chỉ sau khi nhận xác nhận ghi thành công từ Kafka, cầu nối mới gửi \code{PUBACK} về cho Mosquitto. Nhờ vậy nếu cầu nối sập giữa chừng, Mosquitto sẽ giữ lại và gửi lại gói tin có cùng mã định danh.
   \item \textbf{Phân nhánh xử lý song song:} Bộ ghi hồ dữ liệu (\textbf{Q1}) ghi nguyên bản mọi gói tin xuống tầng Bronze trên HDFS. Song song đó, bộ xử lý luồng thực hiện kiểm tra hợp lệ và tách bốn nhánh: \textbf{Q2} ghi điểm đo thô vào Cassandra, \textbf{Q3} tổng hợp cửa sổ 1 phút với watermark 2 phút vào Cassandra, \textbf{Q4} duy trì bộ máy trạng thái 6 luật cảnh báo, và \textbf{Q5} cập nhật giá trị mới nhất vào Redis.
   \item \textbf{Phục vụ truy vấn:} Giao diện web làm mới mỗi 5~s để lấy trạng thái mới nhất từ Redis và truy vấn lịch sử từ Cassandra thông qua tầng API. Khi phát sinh lệnh điều khiển bơm, lệnh đi qua vòng phản hồi nét đứt ở Hình~\ref{fig:record-sequence} (chi tiết tại Mục~4.6).
 \end{enumerate}
@@ -150,6 +150,7 @@ Hình~\ref{fig:record-sequence} minh họa vòng đời tuần tự của một 
   }
 
   \draw[->, thick] (0, -1.0) -- node[above, font=\scriptsize] {1. Gửi bản đo cảm biến (QoS 1)} (2.6, -1.0);
+  \draw[->, teal700] (2.6, -1.5) -- node[above, font=\scriptsize] {\code{PUBACK}} (0, -1.5);
   \draw[->, thick] (2.6, -1.6) -- node[above, font=\scriptsize] {2. Chuyển gói QoS 1} (5.2, -1.6);
   \draw[->, thick, navy] (5.2, -2.2) -- node[above, font=\scriptsize] {3. Đẩy Kafka (\code{acks=all})} (7.9, -2.2);
   \draw[->, thick, teal700] (7.9, -2.8) -- node[above, font=\scriptsize] {4. Broker ACK $\to$ trả \code{PUBACK}} (5.2, -2.8);
@@ -194,7 +195,7 @@ Hợp đồng truyền tin khai báo 8 topic chuẩn trên Kafka, trong đó \te
 Ba quyết định thiết kế chủ chốt tại tầng Kafka gồm:
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Chọn 6 partition cho topic cảm biến chính:} Con số 6 chia hết cho 2 và 3 luồng xử lý, đồng thời phân bổ tương đối cân bằng trên 4 luồng Spark mà không sinh quá nhiều tệp nhỏ khi ghi xuống HDFS.
-  \item \textbf{Phân vùng theo mã thiết bị:} Toàn bộ bản ghi của một cảm biến luôn đi vào cùng một partition, bảo toàn thứ tự thời gian trước khi vào bộ máy cảnh báo \textbf{Q4} (đặc biệt để đếm mẫu liên tiếp chống nhiễu biên và phát hiện kẹt giá trị), đồng thời trải đều 111 luồng qua 6 partition.
+  \item \textbf{Phân vùng theo mã thiết bị:} Toàn bộ bản ghi của một cảm biến luôn đi vào cùng một partition, nên thứ tự ghi của từng cảm biến được giữ nguyên, đồng thời trải đều 111 luồng qua 6 partition. Đây là thứ tự ghi chứ không phải thứ tự thời gian đo: bản đo bị giữ lại vẫn có thể nằm sau bản mới hơn. Vì vậy \textbf{Q4} sắp các mẫu trong mỗi đợt theo thời gian đo và bỏ qua mẫu trùng hoặc cũ hơn mẫu đã xử lý trước khi đếm mẫu liên tiếp.
   \item \textbf{Bật nén nhật ký (\emph{log compaction}) cho topic trạng thái bơm:} Một khu vực có thể tắt bơm suốt nhiều ngày; nếu chỉ giữ theo thời hạn cố định, tiến trình khởi động lại sau thời gian dài sẽ mất thông tin trạng thái bơm cuối cùng. Chính sách nén nhật ký bảo đảm luôn giữ lại bản ghi mới nhất cho từng khu vực bất kể tuổi tin nhắn (vì thế luồng \textbf{Q6b} chấp nhận lỗ offset do quá trình nén dọn tự nhiên).
 \end{itemize}
 
@@ -210,7 +211,7 @@ Kiến trúc lưu trữ được tổ chức thành \textbf{3 tầng Nóng -- �
 \textbf{Tầng lưu trữ} & \textbf{Mục đích sử dụng} & \textbf{Truy vấn chính} & \textbf{Thời hạn (TTL)} & \textbf{Cơ chế tối ưu} \\
 \midrule
 \textbf{Nóng:} Redis 7 & Trạng thái mới nhất 111 luồng, quyền giữ bơm, chỉ số luồng & Tra cứu O(1) theo khóa dưới vài mili-giây & Không TTL cho dữ liệu đo; quyền bơm đặt hạn tự hủy & Tập lệnh Lua đảm bảo dấu thời gian và thứ tự tăng đơn điệu \\
-\textbf{Ấm:} Cassandra 4.1 & Điểm đo thô, tổng hợp 1 phút, cảnh báo, thống kê ngày & Lọc theo khu vực + cảm biến + ngày ($< 50\text{ ms}$) & 30 ngày (thô/cảnh báo), 90 ngày (1 phút), 400 ngày (ngày) & Khóa phân vùng gắn cột ngày tránh phình partition; chiến lược nén TWCS \\
+\textbf{Ấm:} Cassandra 4.1 & Điểm đo thô, tổng hợp 1 phút, cảnh báo, thống kê ngày & Lọc theo khu vực + cảm biến + ngày ($< 50\text{ ms}$) & 30 ngày (thô/cảnh báo), 90 ngày (1 phút), 400 ngày (ngày) & Khóa phân vùng gắn cột ngày ở ba bảng nhiều dòng; nén TWCS cho bảng điểm đo thô \\
 \textbf{Lạnh:} HDFS 3.4 Parquet & Hồ dữ liệu bất biến, làm sạch \textbf{B0}, phân tích \textbf{B2/B3} & Quét cột hàng ngày hoặc đa tuần cho Spark SQL/MLlib & Bronze 365 ngày; Silver giữ dài hạn (tối thiểu 30 ngày) & Nén Snappy; cắt tỉa phân vùng theo ngày; \textbf{B0} gộp tệp nhỏ \\
 \bottomrule
 \end{tabular}
@@ -222,12 +223,12 @@ Kiến trúc lưu trữ được tổ chức thành \textbf{3 tầng Nóng -- �
 Bộ nhớ đệm Redis lưu bảy nhóm khóa chính: giá trị mới nhất của từng cảm biến khu vực và mực nước nhà kính (dạng Hash chứa giá trị, thời điểm đo, trạng thái ngưỡng, cờ hợp lệ, số thứ tự và thời điểm phục vụ), danh sách khu vực đang hoạt động, trạng thái bơm xác nhận gần nhất, khóa quyền giữ bơm kèm thời hạn tự hết hiệu lực, nhật ký theo dõi lệnh bơm và ảnh chụp chỉ số sức khỏe luồng cập nhật mỗi 10~s.
 
 \subsection{Thiết kế bảng hướng truy vấn trên tầng Ấm (Cassandra)}
-Mọi bảng trong keyspace \code{iot} đều lấy đường truy vấn API làm xuất phát điểm (\emph{query-first}) và gắn cột ngày vào khóa phân vùng (\emph{partition key}) để giới hạn kích thước phân vùng:
+Mọi bảng trong keyspace \code{iot} đều lấy đường truy vấn API làm xuất phát điểm (\emph{query-first}). Ba bảng nhiều dòng (điểm đo thô, tổng hợp 1 phút và cảnh báo) gắn cột ngày vào khóa phân vùng (\emph{partition key}) để giới hạn kích thước phân vùng; hai bảng còn lại ít dòng nên không cần:
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Bảng điểm đo thô (\code{sensor\_readings}):} Khóa phân vùng \code{(greenhouse\_id, zone\_id, sensor\_type, day)} và khóa gom cụm sắp giảm dần theo thời gian đo. Với cảm biến nhanh chu kỳ 5~s, mỗi ngày chỉ sinh tối đa $86.400 / 5 = 17.280$ dòng/partition (tối đa $43.200$ dòng/ngày với cảm biến lưu lượng 2~s), hoàn toàn nằm trong vùng an toàn của Cassandra, kết hợp chiến lược nén TWCS theo cửa sổ 1 ngày.
   \item \textbf{Bảng tổng hợp 1 phút (\code{sensor\_agg\_1m}):} Khóa phân vùng \code{(greenhouse\_id, sensor\_type, day)}, tối ưu cho truy vấn so sánh các khu vực trong cùng một nhà kính theo thời gian.
   \item \textbf{Bảng cảnh báo (\code{alerts}):} Khóa phân vùng \code{(greenhouse\_id, day)}, phục vụ tra cứu nhanh lịch sử cảnh báo của từng nhà kính theo ngày.
-  \item \textbf{Bảng thống kê ngày (\code{sensor\_daily\_stats}):} Khóa phân vùng \code{(greenhouse\_id, sensor\_type)} gom theo ngày địa phương (\code{Asia/Ho\_Chi\_Minh}), vì giao diện chỉ truy xuất 7--30 ngày gần nhất với lượng dòng nhỏ.
+  \item \textbf{Bảng thống kê ngày (\code{sensor\_daily\_stats}):} Khóa phân vùng \code{(greenhouse\_id, sensor\_type)} với ngày địa phương (\code{Asia/Ho\_Chi\_Minh}) là cột sắp xếp, vì giao diện chỉ truy xuất 7--30 ngày gần nhất với lượng dòng nhỏ.
   \item \textbf{Bảng dự báo độ ẩm đất (\code{soil\_moisture\_forecast}):} Đã khai báo sẵn lược đồ nhưng chưa có tiến trình ghi; bản dự báo +30 phút thử nghiệm trên web được tính ngay trong trình duyệt.
 \end{itemize}
 
@@ -277,7 +278,7 @@ Khả năng chịu lỗi đầu-cuối của đường ống dữ liệu lớn �
 \toprule
 \textbf{Chặng truyền} & \textbf{Cơ chế đệm / Lưu bền} & \textbf{Xác nhận \& Khử trùng} & \textbf{Hành vi khi dừng tiến trình} \\
 \midrule
-1. Thiết bị $\to$ Mosquitto & Hàng đợi nội bộ tối đa 10.000 gói & MQTT QoS~1, phiên bền; mã định danh bất biến & Broker giữ tạm tin nhắn cho phiên bền ($\approx 10$~phút ở tải mặc định) \\
+1. Thiết bị $\to$ Mosquitto & Hàng đợi nội bộ tối đa 10.000 gói & MQTT QoS~1, phiên bền; mã định danh bất biến & Broker giữ tạm tin nhắn cho phiên bền ($\approx 10$~phút ở mức 16,7~gói/giây) \\
 \midrule
 2. Mosquitto $\to$ Cầu nối $\to$ Kafka & Hàng đợi theo dõi gói đang chờ xác nhận & Producer \code{acks=all}, bật idempotence; chỉ \code{PUBACK} sau Kafka ACK & Cầu nối dừng không trả \code{PUBACK}; bật lại nhận lại gói chưa xác nhận \\
 \midrule
@@ -320,7 +321,7 @@ Các mục dưới đây phân tích năm quyết định thiết kế dữ li�
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Vấn đề:} Nếu để tác vụ thống kê ngày \textbf{B1} đọc từ Cassandra, dữ liệu chỉ giữ 30 ngày và không lưu bản ghi lỗi để tính tỷ lệ đầy đủ hay đối soát gói đến quá muộn.
   \item \textbf{Lựa chọn:} Bổ sung tác vụ \textbf{B0} lọc bản ghi hợp lệ và khử trùng toàn cục theo bộ ba mã thiết bị, mã lần khởi động và mã thông điệp từ Bronze sang Silver (giữ bản ghi đến sớm nhất theo thứ tự Kafka, ghi đè động theo phân vùng ngày), đồng thời trỏ \textbf{B1} đọc từ Silver.
-  \item \textbf{Đánh đổi:} Thêm khoảng 24--31~s cho mỗi chu kỳ lô ở tải mặc định, nhưng giảm thiểu đáng kể sai lệch giữa nhánh tốc độ và nhánh lô ngay cả khi có dữ liệu trễ vượt watermark 2 phút.
+  \item \textbf{Đánh đổi:} Thêm khoảng 24--31~s cho mỗi chu kỳ lô ở tải mặc định, nhưng giảm thiểu đáng kể sai lệch giữa nhánh tốc độ và nhánh lô ngay cả khi có dữ liệu trễ vượt watermark 2 phút. Khóa khử trùng của các nhánh không giống hệt nhau: \textbf{B0} và \textbf{Q3} dùng bộ ba trên, còn khóa chính của \textbf{Q2} có thêm thời gian đo. Nếu thiết bị gửi lại cùng mã thông điệp với thời gian đo khác (trái hợp đồng bản tin), \textbf{Q2} giữ hai dòng còn \textbf{B0} giữ một; \textbf{B0} ghi lại số mã có nội dung khác nhau như vậy trong tệp đối chiếu.
 \end{itemize}
 
 \subsection{Cô lập hoàn toàn luồng nạp bù lịch sử (Backfill)}

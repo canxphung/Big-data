@@ -56,7 +56,7 @@ P.~R.~Michael, D.~E.~Johnston, and W.~Moreno, ``A conversion guide: solar irradi
 \chapter{Danh mục 10 cảm biến và ngưỡng cảnh báo đầy đủ}
 \label{app:sensors}
 
-Bảng~\ref{tab:app-sensors} trình bày đầy đủ đặc tả của 10 loại cảm biến được trích từ danh mục chuẩn hóa của hệ thống. Lưu ý: trạng thái nguy hiểm (\emph{critical}) xét ngoài khoảng mở, cảnh báo (\emph{warning}) xét ngoài khoảng đóng bình thường.
+Bảng~\ref{tab:app-sensors} trình bày đầy đủ đặc tả của 10 loại cảm biến được trích từ danh mục chuẩn hóa của hệ thống. Trạng thái nguy hiểm (\emph{critical}) khi giá trị nhỏ hơn ngưỡng dưới hoặc lớn hơn ngưỡng trên ở cột cuối; cảnh báo (\emph{warning}) khi giá trị nằm ngoài khoảng bình thường. Giá trị đúng bằng ngưỡng chưa tính là vượt.
 
 {\footnotesize\setlength{\tabcolsep}{3.5pt}
 \begin{longtable}{L{2.9cm}C{1.2cm}C{1.8cm}R{1.1cm}R{1.2cm}C{2.0cm}C{2.1cm}C{2.2cm}}
@@ -70,10 +70,10 @@ Bảng~\ref{tab:app-sensors} trình bày đầy đủ đặc tả của 10 loạ
 \code{soil\_moisture} & \% & \code{zone} & 10~s & 30~s & $[0, 100]$ & $[30, 80]$ & $<20$ / $>90$ \\
 \code{co2} & ppm & \code{zone} & 10~s & 30~s & $[0, 5000]$ & $[350, 1500]$ & $<250$ / $>2500$ \\
 \code{soil\_temperature} & $^\circ\text{C}$ & \code{zone} & 30~s & 90~s & $[-55, 125]$ & $[15, 30]$ & $<10$ / $>35$ \\
-\code{soil\_ph} & pH & \code{zone} & 60~s & 180~s & $[0, 14]$ & $[5{,}5, 7{,}5]$ & $<5{,}0$ / $>8{,}0$ \\
-\code{soil\_ec} & mS/cm & \code{zone} & 60~s & 180~s & $[0, 20]$ & $[0{,}8, 3{,}0]$ & $<0{,}5$ / $>4{,}0$ \\
+\code{soil\_ph} & pH & \code{zone} & 60~s & 180~s & $[0, 14]$ & $[5{,}5;\ 7{,}5]$ & $<5{,}0$ / $>8{,}0$ \\
+\code{soil\_ec} & mS/cm & \code{zone} & 60~s & 180~s & $[0, 20]$ & $[0{,}8;\ 3{,}0]$ & $<0{,}5$ / $>4{,}0$ \\
 \code{water\_level} & \% & \code{greenhouse} & 10~s & 30~s & $[0, 100]$ & $[30, \text{—}]$ & $<15$ / — \\
-\code{water\_flow} & L/min & \code{zone} & 2~s & 15~s & $[0, 30]$ & \multicolumn{2}{L{4.0cm}}{Luật chéo bơm (\code{>0,5} lúc OFF / \code{<0,5} sau 30s ON)} \\
+\code{water\_flow} & L/min & \code{zone} & 2~s & 15~s & $[0, 30]$ & \multicolumn{2}{L{4.0cm}}{Luật chéo bơm, trung bình 60~s có $\ge 5$ mẫu: $>0{,}5$ khi bơm tắt $\ge 30$~s / $<0{,}5$ khi bơm bật $\ge 30$~s} \\
 \bottomrule
 \caption{Thông số đầy đủ 10 cảm biến (*ánh sáng áp dụng khung giờ 07:00--17:00 giờ địa phương).}
 \label{tab:app-sensors}
@@ -100,7 +100,9 @@ CREATE TABLE IF NOT EXISTS iot.sensor_readings (
   seq bigint, boot_id text, source text, ingest_time timestamp,
   PRIMARY KEY ((greenhouse_id, zone_id, sensor_type, day), event_time, message_id)
 ) WITH CLUSTERING ORDER BY (event_time DESC, message_id ASC)
-  AND default_time_to_live = 2592000;
+  AND default_time_to_live = 2592000
+  AND compaction = {'class': 'TimeWindowCompactionStrategy',
+    'compaction_window_unit': 'DAYS', 'compaction_window_size': 1};
 
 -- 2. Tổng hợp 1 phút (Q3, TTL 90 ngày)
 CREATE TABLE IF NOT EXISTS iot.sensor_agg_1m (
@@ -232,6 +234,6 @@ Kịch bản trình diễn hệ thống trong khoảng 10--15 phút gồm năm b
   \item \textbf{Khởi động và kiểm tra sức khỏe:} Kiểm tra trạng thái các dịch vụ qua \code{make doctor} và chỉ số đường ống (\code{/api/bigdata/pipeline/metrics}) xác nhận tốc độ thu nhận quanh 14--17~msg/s và tồn đọng cả 7 luồng Spark bằng 0.
   \item \textbf{Giám sát 12 khu vực theo thời gian thực:} Quan sát lưới 12 khu vực, mở chi tiết một khu vực để đối chiếu 10 chỉ số cảm biến, đồ thị tổng hợp 1 phút (\textbf{Q3}) và chu kỳ làm mới mỗi 5~s.
   \item \textbf{Tiêm lỗi trực tiếp và tự phục hồi cảnh báo:} Kích hoạt một gai lỗi vượt dải (mở cảnh báo sau khoảng 8,2~s) và một đợt ngắt kết nối 30~s (đánh dấu dữ liệu cũ, mở cảnh báo mất tín hiệu sau khoảng 22,4~s và tự động đóng sau khi có dữ liệu trở lại ở mốc khoảng 46,6~s).
-  \item \textbf{Điều khiển bơm và chống lặp:} Gửi lệnh bật bơm từ giao diện và quan sát giá trị lưu lượng tăng tương ứng trên đồ thị sau 1--3~s; kiểm chứng lệnh lặp lại cùng khóa không gây bật trùng.
+  \item \textbf{Điều khiển bơm và chống lặp:} Gửi lệnh bật bơm từ giao diện và quan sát trạng thái bơm chuyển sang bật sau khoảng 1--3~s; lưu lượng trên đồ thị tăng chậm hơn vì còn qua chu kỳ 5~s của Spark và 5~s của giao diện; kiểm chứng lệnh lặp lại cùng khóa không gây bật trùng.
   \item \textbf{Kiểm toán hồ dữ liệu và trạng thái lô:} Chạy lệnh đối chiếu trực tiếp Kafka với HDFS Bronze (0 bản ghi sai lệch) và xem trạng thái điều phối chu kỳ \textbf{B0--B3}.
 \end{enumerate}
