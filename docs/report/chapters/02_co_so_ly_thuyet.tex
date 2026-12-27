@@ -45,7 +45,7 @@ Nhờ nhu cầu vừa cảnh báo trong vài giây vừa lưu trữ dài hạn �
 
 \section{Mô hình Hồ dữ liệu Medallion (Bronze / Silver / Gold)}
 
-Mô hình \textbf{Medallion}, cách tổ chức thường gặp trên nền tảng Lakehouse \cite{armbrust2021}, chia hồ dữ liệu thành ba lớp tinh chế tăng dần nhằm bảo toàn tính truy vết (\emph{lineage}) và cho phép tái xử lý an toàn khi thay đổi thuật toán:
+Mô hình \textbf{Medallion} \cite{medallion}, cách tổ chức thường gặp trên nền tảng Lakehouse \cite{armbrust2021}, chia hồ dữ liệu thành ba lớp tinh chế tăng dần nhằm bảo toàn tính truy vết (\emph{lineage}) và cho phép tái xử lý an toàn khi thay đổi thuật toán:
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{Tầng Bronze (Thô, bất biến):} Lưu nguyên vẹn toàn bộ bản tin từ hàng đợi kèm siêu dữ liệu thu nhận (nguồn phát, vị trí offset, thời điểm nhận). Mọi bản ghi hỏng định dạng hoặc sai ngưỡng vật lý đều được giữ lại kèm nhãn phân loại lỗi để phục vụ kiểm toán.
   \item \textbf{Tầng Silver (Sạch và đã khử trùng):} Lọc bỏ bản ghi không hợp lệ, loại trùng lặp theo định danh duy nhất của bản tin, ép kiểu dữ liệu chuẩn và sắp xếp cục bộ trước khi ghi thành các phân vùng theo ngày.
@@ -83,7 +83,7 @@ Mọi cửa sổ thời gian kết thúc trước $W$ được xem là đã hoà
 \subsection{Checkpoint và ngữ nghĩa đảm bảo ghi một lần hiệu dụng}
 Mỗi tác vụ luồng lưu định kỳ dải offset đã đọc và trạng thái bộ nhớ trung gian xuống bộ lưu trữ bền vững gọi là \textbf{checkpoint}. Khi tiến trình gặp sự cố và khởi động lại, nó đọc lại checkpoint và tiếp tục xử lý từ vị trí chưa hoàn tất, bảo đảm mọi bản ghi hợp lệ được xử lý ít nhất một lần (\emph{at-least-once}).
 
-Tuy nhiên, việc phát lại sau sự cố có thể khiến cùng một bản ghi được xử lý lại lần thứ hai. Để đạt ngữ nghĩa tương đương xử lý đúng một lần (\emph{effectively exactly-once}) mà không cần giao thức khóa phân tán tốn kém \cite{kleppmann2017}, đầu ra ở từng đích lưu trữ phải có tính \textbf{lũy đẳng (\emph{idempotent})}: bảng lịch sử ghi theo khóa chính chứa định danh thông điệp để ghi đè không tạo bản sao; bộ nhớ đệm trạng thái mới nhất chỉ cập nhật khi dấu thời gian mới thực sự lớn hơn giá trị đang lưu; và hệ thống tệp phân tán ghi kèm nhật ký giao dịch để loại bỏ tệp dở dang từ tác vụ bị ngắt giữa chừng.
+Tuy nhiên, việc phát lại sau sự cố có thể khiến cùng một bản ghi được xử lý lại lần thứ hai. Để đạt ngữ nghĩa tương đương xử lý đúng một lần (\emph{effectively exactly-once}) mà không cần giao dịch phân tán tốn kém \cite{kleppmann2017}, đầu ra ở từng đích lưu trữ phải có tính \textbf{lũy đẳng (\emph{idempotent})}: bảng lịch sử ghi theo khóa chính chứa định danh thông điệp để ghi đè không tạo bản sao; bộ nhớ đệm trạng thái mới nhất chỉ cập nhật khi dấu thời gian mới thực sự lớn hơn giá trị đang lưu; và hệ thống tệp phân tán ghi kèm nhật ký giao dịch để loại bỏ tệp dở dang từ tác vụ bị ngắt giữa chừng.
 
 \section{Cơ sở lựa chọn các công nghệ lõi}
 
