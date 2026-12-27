@@ -204,7 +204,7 @@ Mọi bảng trong keyspace \code{iot} đều lấy đường truy vấn API là
   \item \textbf{Bảng tổng hợp 1 phút (\code{sensor\_agg\_1m}):} Khóa phân vùng \code{(greenhouse\_id, sensor\_type, day)}, tối ưu cho truy vấn so sánh các khu vực trong cùng một nhà kính theo thời gian.
   \item \textbf{Bảng cảnh báo (\code{alerts}):} Khóa phân vùng \code{(greenhouse\_id, day)}, phục vụ tra cứu nhanh lịch sử cảnh báo của từng nhà kính theo ngày.
   \item \textbf{Bảng thống kê ngày (\code{sensor\_daily\_stats}):} Khóa phân vùng \code{(greenhouse\_id, sensor\_type)} gom theo ngày địa phương (\code{Asia/Ho\_Chi\_Minh}), vì giao diện chỉ truy xuất 7--30 ngày gần nhất với lượng dòng nhỏ.
-  \item \textbf{Bảng dự báo độ ẩm đất (\code{soil\_moisture\_forecast}):} Đã khai báo sẵn lược đồ phục vụ tích hợp dự báo +30 phút ở giai đoạn mở rộng tiếp theo.
+  \item \textbf{Bảng dự báo độ ẩm đất (\code{soil\_moisture\_forecast}):} Đã khai báo sẵn lược đồ nhưng chưa có tiến trình ghi; bản dự báo +30 phút thử nghiệm trên web được tính ngay trong trình duyệt.
 \end{itemize}
 
 \subsection{Cấu trúc hồ dữ liệu Medallion trên tầng Lạnh (HDFS)}
@@ -228,10 +228,10 @@ Hình~\ref{fig:hdfs-tree} minh họa cây thư mục chuẩn hóa của hồ d�
 \ttfamily\hspace{2.0em}correlation/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B2}: tương quan Pearson 10$\times$10 trượt 7 ngày) \\
 \ttfamily\hspace{2.0em}anomalies/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B2}: danh sách bất thường phát hiện được) \\
 \ttfamily\hspace{2.0em}anomaly\_evaluation/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B2}: điểm Precision / Recall đối chiếu nhãn) \\
-\ttfamily\hspace{2.0em}features\_5m/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B3}: lưới đặc trưng 5 phút kèm lịch sử tưới) \\
+\ttfamily\hspace{2.0em}features\_5m/day=YYYY-MM-DD/*.parquet & \scriptsize (\textbf{B3}: lưới đặc trưng 5 phút và số đo có nước) \\
 \ttfamily\hspace{2.0em}\_reports/\{b2/day=YYYY-MM-DD.json, b3/latest.json\} & \scriptsize (\textbf{B2, B3}: báo cáo đánh giá tổng hợp) \\
 \ttfamily\hspace{1.0em}\textbf{models/} & \\
-\ttfamily\hspace{2.0em}soil\_moisture/\{version\}/\{pipeline/, report.json\} & \scriptsize (\textbf{B3}: mô hình Spark MLlib tốt nhất) \\
+\ttfamily\hspace{2.0em}soil\_moisture/\{version\}/\{3 pipeline, predictions/, report.json\} & \scriptsize (\textbf{B3}: ba mô hình Spark MLlib và báo cáo) \\
 \ttfamily\hspace{1.0em}\textbf{checkpoints/} & \\
 \ttfamily\hspace{2.0em}\{q1\_bronze, q6\_ground\_truth, q6\_irrigation\_events\}/ & \scriptsize (Đặt cùng HDFS với đích ghi) \\
 \ttfamily\hspace{1.0em}\textbf{backfills/} & \\
@@ -246,7 +246,7 @@ Hình~\ref{fig:hdfs-tree} minh họa cây thư mục chuẩn hóa của hồ d�
 
 Khả năng chịu lỗi đầu-cuối của đường ống dữ liệu lớn đạt được nhờ đồng bộ hóa cơ chế đệm, xác nhận và ghi lũy đẳng ở từng chặng truyền tải như tóm lược trong Bảng~\ref{tab:ch4-reliability}.
 
-\begin{table}[H]
+\begin{table}[ht]
 \centering
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{2.9cm}L{3.4cm}L{3.9cm}L{4.0cm}}

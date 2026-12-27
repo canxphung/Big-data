@@ -8,7 +8,7 @@ Hệ thống được triển khai và đo kiểm trên máy chủ Linux x86\_64
 
 Hình~\ref{fig:ui-bigdata-screens} và Hình~\ref{fig:ui-hdfs-live} minh họa giao diện giám sát vận hành trực quan trên web cùng giao diện quản trị NameNode của HDFS đang hoạt động thực tế. Trên màn hình chi tiết khu vực (Hình~\ref{fig:ui-bigdata-screens}b), đồ thị nhiệt độ cho thấy rõ một gai lỗi đột biến được bắt giữ và hiển thị theo thời gian thực ngay trong vùng ngưỡng xanh.
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \begin{subfigure}[b]{0.49\textwidth}
   \includegraphics[width=\textwidth]{\figpath/ui_bigdata_p1.png}
@@ -34,7 +34,7 @@ Hình~\ref{fig:ui-bigdata-screens} và Hình~\ref{fig:ui-hdfs-live} minh họa g
 \label{fig:ui-bigdata-screens}
 \end{figure}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \begin{subfigure}[b]{0.49\textwidth}
   \includegraphics[width=\textwidth]{\figpath/ui_hdfs_overview.png}
@@ -75,7 +75,7 @@ Mỗi bậc tải được làm nóng 2 phút rồi đo liên tục trong 5 phú
 \label{tab:ch6-e1}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.98\textwidth]{\figpath/fig_e1_throughput_latency.pdf}
 \caption{Thực nghiệm \textbf{E1}: Lưu lượng vào Kafka so với mức danh nghĩa (trái) và độ trễ ingest/E2E (phải).}
@@ -103,7 +103,7 @@ Bài đo thực hiện trên cấu hình mặc định ($3\times 4$, 16,7~msg/s)
 \label{tab:ch6-e2}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.78\textwidth]{\figpath/fig_e2_trigger_latency.pdf}
 \caption{Thực nghiệm \textbf{E2}: Đánh đổi giữa độ trễ đầu-cuối (ms) và mức tiêu thụ CPU của Spark Streaming.}
@@ -120,7 +120,7 @@ Phép đo kiểm đếm toàn vẹn dữ liệu trên một ngày UTC đã khép
   \item \textbf{Độ trễ truy vấn API so với Spark SQL:} Trên cả 20 cửa sổ kiểm tra, số dòng trả về giữa hai phương thức khớp nhau hoàn toàn. Truy vấn qua API trên Cassandra đạt \textbf{p95 = 17,84~ms} ở lượt ấm (trung vị 15,84~ms; lần đầu lạnh p95 là 21,36~ms), nhanh hơn khoảng \textbf{13 lần} so với Spark SQL quét trực tiếp Parquet trên Silver (đạt \textbf{p95 = 239,37~ms} ở lượt ấm và 255,28~ms ở lượt đầu, chưa kể 962,78~ms khởi tạo JVM ban đầu).
 \end{itemize}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.98\textwidth]{\figpath/fig_e4_storage_query.pdf}
 \caption{Thực nghiệm \textbf{E4}: Chi phí dung lượng mỗi bản ghi qua 4 chặng (trái) và độ trễ truy vấn 20 cửa sổ (phải).}
@@ -279,40 +279,45 @@ Lượt chạy cho ba nhận xét chính:
 
 \subsection{B2 — Ma trận tương quan và phát hiện bất thường}
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Ma trận tương quan Pearson $10 \times 10$ (trên 696 giờ dữ liệu):} Hình~\ref{fig:b2-heatmap} cho thấy các hệ số tương quan phản ánh đúng quy luật vật lý của mô hình nhà kính: nhiệt độ và độ ẩm không khí nghịch biến chặt ($-0{,}999$), ánh sáng và $\text{CO}_2$ nghịch biến mạnh do quang hợp ($-0{,}988$), nhiệt độ đất theo sát nhiệt độ không khí ($+0{,}971$), còn hai biến thủy lực dùng chung có tương quan âm nhẹ ($-0{,}322$).
-  \item \textbf{Hiệu quả phát hiện bất thường:} Bảng~\ref{tab:ch6-b2-eval} đối chiếu các phương pháp phát hiện lỗi trên hai ngày dữ liệu thực chạy. Kết quả khẳng định phương pháp \code{zscore\_local} vượt trội rõ rệt so với \code{zscore\_level} khi loại bỏ được các báo động giả dọc theo dốc nhiệt độ/ánh sáng ban ngày (đạt \textbf{F1 = 98,35\%} trên ngày 08/12 và 96,36\% trên ngày 06/12, trong khi \code{zscore\_level} tụt xuống 60,61\% ở ngày có nhiều biến động). Luồng cảnh báo \textbf{Q4} bắt trọn 100\% lỗi vượt ngưỡng vật lý, còn gom cụm K-Means theo trung bình giờ không nhạy với các sự cố ngắn hạn bên trong giờ.
+  \item \textbf{Ma trận tương quan Pearson $10 \times 10$ (696 mẫu khu vực--giờ, trung bình 58 giờ cho mỗi khu vực trong 12 khu vực):} Các hệ số ở Hình~\ref{fig:b2-heatmap} khớp với công thức của bộ mô phỏng: độ ẩm không khí được tính từ nhiệt độ ($-0{,}999$), $\text{CO}_2$ được tính từ ánh sáng ($-0{,}988$), nhiệt độ đất bám theo nhiệt độ không khí ($+0{,}971$), còn mực nước bồn chung của nhà kính có tương quan âm nhẹ với lưu lượng tưới của khu vực ($-0{,}322$). Các giá trị gần $\pm 1$ vì vậy cho thấy đường ống tính đúng, không phải bằng chứng về quan hệ nhân quả hay về nhà kính thật.
+  \item \textbf{Hiệu quả phát hiện bất thường:} Bảng~\ref{tab:ch6-b2-eval} đối chiếu các phương pháp với nhãn của lỗi được chèn vào dữ liệu mô phỏng, trên hai ngày chạy trực tuyến và một lượt nạp bù 14 ngày (\code{bf-14d}, 20,1 triệu bản ghi). \code{zscore\_local} tốt hơn \code{zscore\_level} ở cả ba lần đo vì loại được báo động giả lúc bơm bật/tắt và lúc nhiệt độ, ánh sáng thay đổi nhanh (F1-score \textbf{98,35\%} so với 94,12\% ngày 08/12; \textbf{99,72\%} so với 72,43\% trên 14 ngày). Một phần dữ liệu ngày 06/12 đã được dùng khi thiết kế phương pháp, nên hai lần đo sau mới là đánh giá độc lập. Kết quả chỉ áp dụng cho gai đơn lẻ có biên độ cố định $5\sigma_s$ (Chương~3), chưa nói lên khả năng phát hiện lỗi trôi chậm. Luồng cảnh báo \textbf{Q4} bắt trọn lỗi vượt ngưỡng vật lý, còn gom cụm K-Means theo trung bình giờ gần như không phát hiện được lỗi chỉ kéo dài 3--15 phút.
 \end{itemize}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.68\textwidth]{\figpath/fig_b2_corr_heatmap.pdf}
-\caption{Thực nghiệm \textbf{B2}: Ma trận tương quan Pearson $10 \times 10$ trên dữ liệu lịch sử đến ngày 08/12/2026.}
+\caption{Thực nghiệm \textbf{B2}: Ma trận tương quan Pearson $10 \times 10$ trên 696 mẫu khu vực--giờ của dữ liệu mô phỏng, đến ngày 08/12/2026.}
 \label{fig:b2-heatmap}
 \end{figure}
 
-\begin{table}[ht]
+\begin{table}[!htb]
 \centering
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{3.4cm}L{2.3cm}R{2.1cm}R{2.0cm}R{2.0cm}R{2.1cm}}
 \toprule
-\textbf{Bộ phát hiện / Luật} & \textbf{Ngày đánh giá} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{Phát hiện / Tổng} \\
+\textbf{Bộ phát hiện / Luật} & \textbf{Ngày đánh giá} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-score} & \textbf{Phát hiện / Tổng} \\
 \midrule
 \code{zscore\_local} (gai lỗi) & 2026-12-06 & 93,38\% & 99,53\% & 96,36\% & 423 / 425 \\
 \code{zscore\_level} (gai lỗi) & 2026-12-06 & 43,85\% & 98,12\% & 60,61\% & 417 / 425 \\
 \textbf{\code{zscore\_local} (gai lỗi)} & \textbf{2026-12-08} & \textbf{98,23\%} & \textbf{98,48\%} & \textbf{98,35\%} & \textbf{388 / 394} \\
 \code{zscore\_level} (gai lỗi) & 2026-12-08 & 89,29\% & 99,49\% & 94,12\% & 392 / 394 \\
+\textbf{\code{zscore\_local} (gai lỗi)} & \textbf{14 ngày, 17--30/11} & \textbf{99,69\%} & \textbf{99,75\%} & \textbf{99,72\%} & \textbf{18.229 / 18.274} \\
+\code{zscore\_level} (gai lỗi) & 14 ngày, 17--30/11 & 57,74\% & 97,13\% & 72,43\% & 17.749 / 18.274 \\
 \textbf{Q4} ngoài dải & 2026-12-06 / 08 & 100\% & 100\% & 100\% & 49/49 và 60/60 \\
 K-Means (theo giờ) & 2026-12-06 / 08 & — & 0,0\% & — & 0/7 và 0/10 \\
+K-Means (theo giờ) & 14 ngày, 17--30/11 & 13,95\% & 1,20\% & 2,20\% & 6 / 502 \\
 \bottomrule
 \end{tabular}
-\caption{Kết quả định lượng phát hiện bất thường \textbf{B2} và \textbf{Q4} đối chiếu với nhãn chuẩn.}
+\caption{Kết quả định lượng phát hiện bất thường \textbf{B2} và \textbf{Q4} đối chiếu với nhãn của lỗi được chèn. K-Means chấm theo khu vực--giờ có lỗi kéo dài.}
 \label{tab:ch6-b2-eval}
 \end{table}
 
 \subsection{B3 — Dự báo độ ẩm đất +30 phút trên tập 30 ngày}
-Tập dữ liệu mô phỏng cô lập 30 ngày tạo ra 102.168 mẫu đặc trưng 5 phút, được chia tuần tự gồm 19 ngày huấn luyện (65.160 mẫu), 5 ngày thẩm định (16.776 mẫu) và 6 ngày cuối kiểm thử (20.232 mẫu), có loại bỏ 504 mẫu ở mỗi ranh giới để tránh rò rỉ tương lai. Bảng~\ref{tab:ch6-b3-eval} và Hình~\ref{fig:b3-results} tách kết quả đánh giá theo hai chế độ vận hành: không tưới và có tưới.
+Tập dữ liệu mô phỏng cô lập 30 ngày tạo ra 102.168 mẫu đặc trưng 5 phút, được chia theo thời gian gồm 19 ngày huấn luyện (65.160 mẫu), 5 ngày thẩm định (16.776 mẫu) và 6 ngày cuối kiểm thử (20.232 mẫu); mỗi tập đã bỏ 504 mẫu sát hai đầu để không dùng chung dữ liệu với tập kề bên. Siêu tham số được chọn theo RMSE trên tập thẩm định, sau đó mô hình được huấn luyện lại trên cả phần huấn luyện lẫn thẩm định và chấm một lần trên tập kiểm thử.
 
-\begin{table}[ht]
+Bảng~\ref{tab:ch6-b3-eval} tách kết quả thành hai nhóm: \emph{có tưới} gồm các mẫu có bơm chạy trong vòng 30 phút trước hoặc sau thời điểm phát dự báo, phần còn lại là \emph{không tưới}. Cách chia này cần biết trước tương lai nên chỉ dùng khi đánh giá, không phải đặc trưng đầu vào. RMSE và MAE tính bằng điểm phần trăm độ ẩm đất; $R^2$ âm nghĩa là dự báo kém hơn việc luôn đoán giá trị trung bình của nhóm.
+
+\begin{table}[H]
 \centering\small\setlength{\tabcolsep}{3.5pt}
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{3.5cm}C{3.5cm}C{3.6cm}C{3.7cm}}
@@ -322,23 +327,31 @@ Tập dữ liệu mô phỏng cô lập 30 ngày tạo ra 102.168 mẫu đặc t
 Đường cơ sở (\emph{persistence}) & 2,128 / 0,406 / 0,941 & \textbf{0,303} / 0,214 / 0,999 & 16,422 / 11,831 / -3,254 \\
 Hồi quy tuyến tính & 1,768 / 0,409 / 0,960 & 0,334 / 0,266 / 0,999 & 13,538 / 8,998 / -1,891 \\
 Random Forest (100, d=8) & 1,016 / 0,169 / 0,987 & 0,543 / 0,114 / 0,996 & 6,720 / \textbf{3,459} / 0,288 \\
-\textbf{GBT} (50 cây, d=4) & \textbf{0,992 / 0,168 / 0,987} & 0,499 / \textbf{0,111} / 0,997 & \textbf{6,703} / 3,556 / \textbf{0,291} \\
+GBT (50 cây, d=4) & \textbf{0,992 / 0,168 / 0,987} & 0,499 / \textbf{0,111} / 0,997 & \textbf{6,703} / 3,556 / \textbf{0,291} \\
 \bottomrule
 \end{tabular}
-\caption{Đánh giá mô hình dự báo độ ẩm đất \textbf{B3} tách riêng cửa sổ không tưới và có tưới.}
+\caption{Đánh giá mô hình dự báo độ ẩm đất \textbf{B3} tách riêng nhóm không tưới và có tưới; số in đậm là sai số thấp nhất của cột.}
 \label{tab:ch6-b3-eval}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.92\textwidth]{\figpath/fig_b3_forecast_zone.pdf}
 \vspace{0.4em}
 \includegraphics[width=0.96\textwidth]{\figpath/fig_b3_feature_importance.pdf}
-\caption{Thực nghiệm \textbf{B3}: Đường cong dự báo +30 phút quanh chu kỳ tưới (trên) và tầm quan trọng 16 đặc trưng (dưới).}
+\caption{Thực nghiệm \textbf{B3}: Đường cong dự báo +30 phút quanh chu kỳ tưới (trên) và tầm quan trọng 16 đặc trưng cùng RMSE theo nhóm (dưới).}
 \label{fig:b3-results}
 \end{figure}
 
-Bảng~\ref{tab:ch6-b3-eval} chỉ ra một nhận xét quan trọng: trong 98,35\% thời gian không tưới, độ ẩm đất biến thiên rất chậm ($\approx 0{,}2\text{--}0{,}3\%$ mỗi 30 phút) nên đường cơ sở giữ nguyên giá trị hiện tại đạt sẵn $R^2 = 0{,}999$; ngược lại, khi máy bơm hoạt động (1,65\% số mẫu), đường cơ sở sụp đổ hoàn toàn với $\text{RMSE} = 16{,}422$ ($R^2 = -3{,}254$). Nhờ khai thác tín hiệu tỷ lệ thời gian bơm bật gần nhất (đóng góp 13,14\% tầm quan trọng), nồng độ $\text{CO}_2$ (16,39\%) và các biến trễ, mô hình \textbf{Gradient Boosted Trees (GBT)} giảm tới \textbf{59,2\% RMSE} trong cửa sổ có tưới (xuống còn 6,703) và giảm \textbf{53,4\% RMSE} trên toàn tập kiểm thử (2,128 xuống 0,992). Lưu ý khoa học là phép đánh giá trên thực hiện trên dữ liệu mô phỏng tuân theo phương trình cân bằng vật lý tường minh, do đó cần thẩm định lại trên dữ liệu cảm biến đất thực địa trước khi áp dụng cho điều khiển tưới tự động.
+Từ Bảng~\ref{tab:ch6-b3-eval} và Hình~\ref{fig:b3-results} rút ra bốn nhận xét:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Hai mô hình cây vượt đường cơ sở và tương đương nhau:} So với đường cơ sở, Random Forest giảm \textbf{52,3\%} và GBT giảm \textbf{53,4\%} RMSE trên toàn tập kiểm thử. Trên tập thẩm định Random Forest nhỉnh hơn (RMSE 1,213 so với 1,266), trên tập kiểm thử GBT nhỉnh hơn (0,992 so với 1,016), nên kết quả chưa đủ để kết luận mô hình nào tốt hơn.
+  \item \textbf{Phần cải thiện tập trung quanh lúc tưới:} Nhóm có tưới chỉ chiếm 1,65\% số mẫu nhưng tạo ra 98\% tổng bình phương sai số của đường cơ sở. Ở nhóm này GBT giảm \textbf{59,2\%} RMSE (16,422 xuống 6,703), song sai số còn lớn ($R^2 = 0{,}291$). 333 mẫu này chỉ ứng với khoảng 20 lần tưới, nên con số còn dao động khi đổi tập kiểm thử.
+  \item \textbf{Khi không tưới, đường cơ sở vẫn có RMSE thấp hơn:} Độ ẩm đất đổi rất chậm nên giữ nguyên giá trị hiện tại đã cho RMSE 0,303, thấp hơn GBT (0,499). MAE của GBT lại chỉ bằng khoảng một nửa (0,111 so với 0,214): mô hình thường sát hơn, nhưng đôi lúc sai lớn vì đoán trước một lần tưới chưa xảy ra trong 30 phút.
+  \item \textbf{Mô hình học được luật tưới của bộ mô phỏng:} Bộ mô phỏng luôn bật bơm khi độ ẩm xuống dưới 30\% và tắt khi vượt 60\%. Vì vậy các điểm dự báo của GBT ở đầu đợt tưới trong Hình~\ref{fig:b3-results} đã tăng dù được phát ra khi bơm chưa bật: độ ẩm hiện tại và các biến trễ cho biết ngưỡng sắp bị chạm. Sau khi bơm chạy, tỷ lệ số đo có nước chảy (13,14\% tầm quan trọng) mới cho biết khu vực đang được tưới. $\text{CO}_2$ đứng đầu (16,39\%) vì trong bộ mô phỏng nó đi theo ánh sáng, tức gián tiếp cho biết tốc độ bốc thoát hơi, chứ không phải nguyên nhân làm độ ẩm đất thay đổi.
+\end{enumerate}
+
+Do đó kết quả trên chỉ cho thấy đường ống huấn luyện và đánh giá hoạt động đúng trên dữ liệu mô phỏng. Khi người vận hành tưới theo cách khác, luật 30\%/60\% không còn đúng và mô hình phải được huấn luyện, đánh giá lại trên dữ liệu cảm biến đất thực địa trước khi dùng cho điều khiển tưới.
 
 \clearpage
 \section{Đánh giá tài nguyên hệ thống và đối chiếu mục tiêu Chương 1}
@@ -351,7 +364,7 @@ Bảng~\ref{tab:ch6-b3-eval} chỉ ra một nhận xét quan trọng: trong 98,3
   \item \textbf{Điều chỉnh quỹ bộ nhớ sau đo đạc:} Trong 30 phút chạy chế độ mặc định với giới hạn cũ, ứng dụng xử lý luồng chạm 99,5\% trần 3~GiB (3.057,7~MiB trên 3.072~MiB) và ứng dụng ghi Bronze chạm 77,4\% trần 1,5~GiB (mức này lên tới 83,4\% ở bài \textbf{E1} 2.000~msg/s kéo dài 15 phút). Từ kết quả này, cấu hình hệ thống hiện hành (Bảng~\ref{tab:ch5-spark-params}) đã nâng giới hạn bộ nhớ lên \textbf{4~GiB} cho xử lý luồng và \textbf{2~GiB} cho ghi thô Bronze (Hình~\ref{fig:resources-demo}), tạo khoảng đệm an toàn trong tổng quỹ ngân sách dưới 12~GiB trên máy chủ 16~GiB RAM.
 \end{itemize}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.98\textwidth]{\figpath/fig_resources_demo.pdf}
 \caption{Mức RAM đỉnh của từng dịch vụ (trái) và độ ổn định độ trễ cùng tồn đọng bằng 0 trong 30 phút (phải).}
@@ -373,7 +386,7 @@ Truy vấn API lịch sử (p95) & $< 50\text{ ms}$ (cửa sổ 1h) & \textbf{17
 Toàn vẹn dữ liệu & 0 thất thoát qua các tầng & Kafka = Bronze (\textbf{1.424.172}), Silver = Cassandra (\textbf{1.419.207}), 0 thất thoát (\textbf{E4}). & \textbf{Đạt} \\
 Phục hồi sự cố & $< 60\text{ s}$, không mất/lùi & Phục hồi sau dừng đột ngột \textbf{40,62~s} (\textbf{E5}); tổng \textbf{11/11 PASS} (\textbf{F1--F11}). & \textbf{Đạt} \\
 Tài nguyên trên 16 GiB RAM & Không tràn bộ nhớ (OOM) & Đỉnh tải mặc định \textbf{7,87~GiB}, không tràn bộ nhớ; riêng bài thử 5.000~msg/s chạm trần 3~GiB, đã nâng giới hạn xử lý luồng lên 4~GiB. & \textbf{Đạt} (tải mặc định) \\
-Chất lượng \textbf{B2} \& \textbf{B3} & \textbf{B2} F1 cao; \textbf{B3} vượt đường cơ sở & \textbf{B2} \code{zscore\_local} đạt F1 \textbf{98,35\%}; \textbf{B3} GBT giảm \textbf{53,4\%} RMSE tổng (\textbf{59,2\%} lúc tưới). & \textbf{Đạt} \\
+Chất lượng \textbf{B2} \& \textbf{B3} & \textbf{B2} F1-score cao; \textbf{B3} vượt đường cơ sở & \textbf{B2} \code{zscore\_local} đạt F1-score \textbf{98,35\%}; \textbf{B3} hai mô hình cây giảm \textbf{52--53\%} RMSE tổng, riêng lúc không tưới RMSE vẫn cao hơn đường cơ sở. & \textbf{Đạt} (trên dữ liệu mô phỏng) \\
 \bottomrule
 \end{tabular}
 \caption{Bảng đối chiếu tổng hợp kết quả thực nghiệm Chương~6 với các mục tiêu Chương~1.}
