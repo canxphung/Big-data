@@ -148,8 +148,8 @@ Vượt ngưỡng (\code{threshold}) & Giá trị vượt khoảng bình thườ
 Ngoài dải (\code{out\_of\_range}) & Bản ghi mang giá trị vượt giới hạn vật lý hợp lệ; đóng khi có bản ghi hợp lệ trở lại. & Cảnh báo \\
 Kẹt cảm biến (\code{stuck\_sensor}) & Có $\ge 10$ bản ghi trong 10 phút giữ nguyên một giá trị, nằm hoàn toàn bên trong khoảng hợp lệ. & Cảnh báo \\
 Mất tín hiệu (\code{device\_silent}) & Không nhận được bản ghi mới quá ngưỡng thời gian chờ của từng cảm biến. & Cảnh báo \\
-Bơm không có nước (\code{pump\_no\_flow}) & Bơm đang bật $\ge 30\text{ s}$, có $\ge 5$ mẫu trong 60~s nhưng lưu lượng trung bình $< 0{,}5\text{ L/min}$. & Nguy hiểm \\
-Rò rỉ nước (\code{leak}) & Bơm đang tắt $\ge 30\text{ s}$, có $\ge 5$ mẫu trong 60~s nhưng lưu lượng trung bình $> 0{,}5\text{ L/min}$. & Cảnh báo \\
+Bơm không có nước (\code{pump\_no\_flow}) & Bơm đang bật $\ge 30\text{ s}$, có $\ge 5$ mẫu trong tối đa 60~s nhưng lưu lượng trung bình $< 0{,}5\text{ L/min}$. & Nguy hiểm \\
+Rò rỉ nước (\code{leak}) & Bơm đang tắt $\ge 30\text{ s}$, có $\ge 5$ mẫu trong tối đa 60~s nhưng lưu lượng trung bình $> 0{,}5\text{ L/min}$. & Cảnh báo \\
 \bottomrule
 \end{tabular}
 \caption{Tổng hợp 6 luật cảnh báo theo trạng thái trong luồng \textbf{Q4}.}
