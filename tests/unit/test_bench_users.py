@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.bench_users import (  # noqa: E402
-    PAGE_WEIGHTS, parse_steps, pick_page, should_abort, summarize_pipeline, summarize_requests)
+    PAGE_WEIGHTS, batch_runs, parse_steps, pick_page, should_abort, summarize_pipeline, summarize_requests, timeline)
 
 
 def row(endpoint, status, ms):
@@ -31,6 +31,25 @@ class BenchUsersTest(unittest.TestCase):
         counts = Counter(pick_page(rng) for _ in range(20000))
         for page, weight in PAGE_WEIGHTS.items():
             self.assertAlmostEqual(counts[page] / 20000, weight, delta=0.02)
+
+    def test_batch_runs_are_seen_when_computed_at_changes(self):
+        old = {"batch_computed_at": "2026-12-27T03:22:43.549Z", "batch_last_event": "2026-12-27T03:14:57.833Z"}
+        new = {"batch_computed_at": "2026-12-27T04:22:40.000Z", "batch_last_event": "2026-12-27T04:14:57.000Z"}
+        t = 1798345380.0  # 2026-12-27T04:23:00Z
+        samples = [{"t": t - 30, **old}, {"t": t - 25}, {"t": t - 15, "batch_computed_at": None}, {"t": t, **new}, {"t": t + 15, **new}]
+        self.assertEqual(batch_runs(samples), [{"computed_at": new["batch_computed_at"], "last_event": new["batch_last_event"],
+                                                "seen_at": t, "freshness_s": 483.0}])
+        self.assertEqual(batch_runs(samples[:3]), [])  # lần đọc đầu chỉ là mốc so sánh
+
+    def test_timeline_buckets_requests_and_pipeline_together(self):
+        rows = [{**row("latest", 200, 100.0), "t": 0.0, "user_load": True}, {**row("latest", 502, 900.0), "t": 59.0, "user_load": True},
+                {**row("_health", 200, 5.0), "t": 30.0, "user_load": False}, {**row("latest", 200, 300.0), "t": 61.0, "user_load": True}]
+        samples = [{"t": 10.0, "status": "ok", "p95_latency_ms": 8000.0, "spark_lag_events": 0, "ingest_rate_1m": 16.0},
+                   {"t": 70.0, "status": "ok", "p95_latency_ms": 9000.0, "spark_lag_events": 3, "ingest_rate_1m": 16.5}]
+        first, second = timeline(rows, samples)
+        self.assertEqual((first["requests"], first["error_rate"], first["api_p95_ms"], first["spark_p95_max_ms"]), (2, 0.5, 100.0, 8000.0))
+        self.assertEqual((second["requests"], second["error_rate"], second["spark_lag_max"]), (1, 0.0, 3))
+        self.assertEqual(timeline([], []), [])
 
     def test_abort_needs_enough_samples_and_a_real_error_rate(self):
         self.assertIsNone(should_abort([False] * 10, 0, 0.05))  # chưa đủ mẫu
