@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Dict, Iterable, List, Optional, Protocol, runtime_checkable
 
 
 class DependencyUnavailable(RuntimeError):
@@ -102,6 +102,11 @@ class TimeSeriesRepository(Protocol):
     """
 
     def get_latest(self, greenhouse_id: str, zone_id: str, sensor_type: str) -> Optional[SensorPoint]: ...
+
+    def get_latest_many(self, greenhouse_id: str, zone_id: str,
+                        sensor_types: Iterable[str]) -> Dict[str, Optional[SensorPoint]]:
+        """Như ``get_latest`` cho nhiều cảm biến của một zone, trong một lượt đi về với nguồn dữ liệu."""
+        ...
 
     def query_readings(
         self,

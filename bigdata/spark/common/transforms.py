@@ -24,7 +24,11 @@ REQUIRED_TEXT = ("message_id", "device_id", "greenhouse_id", "scope", "sensor_ty
 # Mã lỗi, theo thứ tự kiểm tra (record chỉ mang lỗi đầu tiên gặp phải).
 ERROR_REASONS = ("invalid_envelope", "invalid_json", "not_object", "invalid_utf8", "payload_too_large",
                  "invalid_schema", "unsupported_schema_version", "unknown_sensor_type", "scope_mismatch",
-                 "unit_mismatch", "out_of_range", "naive_timestamp", "invalid_timestamp", "future_event")
+                 "identity_mismatch", "unit_mismatch", "out_of_range", "naive_timestamp", "invalid_timestamp", "future_event")
+
+# Định danh một bản tin (lake.json: silver `row_identity`). `message_id` do thiết bị đặt, có thể chỉ là số đếm, nên hai
+# thiết bị hoặc hai lần khởi động được phép trùng nhau; gửi lại (retry) giữ nguyên cả ba trường.
+EVENT_IDENTITY = ("device_id", "boot_id", "message_id")
 
 # Cột của iot.sensor_readings, đúng thứ tự trong packages/contracts/cql/schema.cql (Q2).
 SENSOR_READINGS_COLUMNS = ("greenhouse_id", "zone_id", "sensor_type", "day", "event_time", "message_id", "device_id",
@@ -103,6 +107,13 @@ def _validate(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future
     scope_bad = ((F.col("scope") != F.col("c_scope"))
                  | ((F.col("c_scope") == "greenhouse") & F.col("zone_id").isNotNull())
                  | ((F.col("c_scope") == "zone") & _blank(F.col("zone_id"))))
+    # Thiết bị chỉ được khai đúng mình: device_id là {gh}-{zone}-{sensor} (scope nhà kính: {gh}-{sensor}) và bản tin phải
+    # tới từ topic của chính nó. Replay/backfill ghi thẳng Kafka không có topic (null) thì chỉ kiểm tra device_id.
+    topic = F.col("e.mqtt_topic")
+    identity_bad = ((F.col("device_id") != F.concat_ws("-", "greenhouse_id", "zone_id", "sensor_type"))
+                    | (topic.isNotNull()
+                       & (topic != F.concat_ws("/", F.lit("greenhouse"), "greenhouse_id",
+                                               F.coalesce("zone_id", "c_topic_zone"), F.lit("sensor"), "sensor_type"))))
     out_of_range = F.isnan(value) | (value < F.col("c_valid_min")) | (value > F.col("c_valid_max"))
     future = _future_event(max_future_s)
 
@@ -112,6 +123,7 @@ def _validate(raw: DataFrame, catalog: DataFrame, greenhouse_tz: str, max_future
               .when(F.col("schema_version") != 1, F.lit("unsupported_schema_version"))
               .when(F.col("c_sensor_type").isNull(), F.lit("unknown_sensor_type"))
               .when(scope_bad, F.lit("scope_mismatch"))
+              .when(identity_bad, F.lit("identity_mismatch"))
               .when(F.col("unit") != F.col("c_unit"), F.lit("unit_mismatch"))
               .when(out_of_range, F.lit("out_of_range"))
               .when(~F.col("event_time").rlike(TZ_SUFFIX), F.lit("naive_timestamp"))
@@ -363,20 +375,28 @@ def cassandra_rows(readings: DataFrame, greenhouse_scope_key: str) -> DataFrame:
 
 # --- Q3: gộp cửa sổ 1 phút --------------------------------------------------------------------
 
+def with_event_key(readings: DataFrame) -> DataFrame:
+    """Thêm `event_key`: `EVENT_IDENTITY` gói thành một chuỗi JSON (không nhập nhằng dấu phân cách).
+
+    Một cột chuỗi, không phải ba cột: khóa state của `dropDuplicatesWithinWatermark` giữ nguyên kiểu so với bản cũ
+    (chỉ `message_id`), nên Q3 chạy tiếp được từ checkpoint đã có."""
+    return readings.withColumn("event_key", F.to_json(F.struct(*EVENT_IDENTITY)))
+
+
 def aggregate_1m(readings: DataFrame, greenhouse_scope_key: str, watermark: str = "2 minutes") -> DataFrame:
-    """Bản valid → cửa sổ tumbling 1 phút theo event-time, mỗi `message_id` đếm một lần.
+    """Bản valid → cửa sổ tumbling 1 phút theo event-time, mỗi bản tin (`EVENT_IDENTITY`) đếm một lần.
 
     Streaming (append): watermark rồi `dropDuplicatesWithinWatermark`, hai phép stateful nối nhau được Spark 3.5
     hỗ trợ ở append mode (không ở update mode). Cửa sổ chỉ được phát khi đã chốt: watermark = event_time lớn nhất
     đã thấy − `watermark`, nên độ trễ ≈ 1 phút + watermark. Bản ghi tới sau watermark bị bỏ ở speed layer (Spark
     đếm vào numRowsDroppedByWatermark), batch job tính lại từ lịch sử. DataFrame tĩnh (batch job, test) không hỗ
-    trợ dropDuplicatesWithinWatermark nên dùng dropDuplicates: cùng ngữ nghĩa "mỗi message_id một lần".
+    trợ dropDuplicatesWithinWatermark nên dùng dropDuplicates: cùng ngữ nghĩa "mỗi bản tin một lần".
     """
-    valid = readings.filter(F.col("quality") == "valid")
+    valid = with_event_key(readings.filter(F.col("quality") == "valid"))
     if valid.isStreaming:
-        valid = valid.withWatermark("event_ts", watermark).dropDuplicatesWithinWatermark(["message_id"])
+        valid = valid.withWatermark("event_ts", watermark).dropDuplicatesWithinWatermark(["event_key"])
     else:
-        valid = valid.dropDuplicates(["message_id"])
+        valid = valid.dropDuplicates(["event_key"])
     return (valid.groupBy(F.window("event_ts", "1 minute").alias("w"), F.col("greenhouse_id"),
                           F.coalesce(F.col("zone_id"), F.lit(greenhouse_scope_key)).alias("zone_id"), F.col("sensor_type"))
             .agg(F.avg("value").alias("avg_value"), F.min("value").alias("min_value"),
@@ -401,13 +421,15 @@ ALERT_INPUT_COLUMNS = ("greenhouse_id", "zone_id", "sensor_type", "kind", "ts", 
 # event_time không tin được: luật cảnh báo xếp bản ghi theo event_time và bỏ bản cũ hơn bản đã xử lý, nên một bản ghi
 # năm 2099 sẽ làm mọi bản ghi thật sau đó của thiết bị bị coi là trễ.
 UNTRUSTED_EVENT_TIME = ("future_event", "naive_timestamp", "invalid_timestamp")
+# Bản tin khai sai mã không nói gì về thiết bị mà nó mạo nhận: tính vào thì che mất `device_silent` của thiết bị thật.
+UNTRUSTED_IDENTITY = ("identity_mismatch",)
 
 
 def alert_inputs_from_readings(readings: DataFrame) -> DataFrame:
-    """Bản ghi (cả invalid) có đủ thiết bị và event_time tin được → đầu vào luật cảnh báo, ts là epoch ms."""
-    trusted_time = ~F.coalesce(F.col("error_reason"), F.lit("")).isin(*UNTRUSTED_EVENT_TIME)
+    """Bản ghi (cả invalid) có đủ thiết bị, danh tính và event_time tin được → đầu vào luật cảnh báo, ts là epoch ms."""
+    trusted = ~F.coalesce(F.col("error_reason"), F.lit("")).isin(*UNTRUSTED_EVENT_TIME, *UNTRUSTED_IDENTITY)
     return (readings.filter(F.col("greenhouse_id").isNotNull() & F.col("sensor_type").isNotNull()
-                            & F.col("event_ts").isNotNull() & trusted_time)
+                            & F.col("event_ts").isNotNull() & trusted)
             .select("greenhouse_id", "zone_id", "sensor_type", F.lit("reading").alias("kind"),
                     F.unix_millis("event_ts").alias("ts"), "value", "status", "quality", "error_reason",
                     F.lit(None).cast("string").alias("pump_state")))

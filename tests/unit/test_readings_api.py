@@ -149,7 +149,7 @@ class FakeRedis:
     def __init__(self, hashes, sets):
         self.hashes, self.sets = hashes, sets
 
-    def scan_iter(self, match):
+    def scan_iter(self, match, count=None):
         prefix, suffix = match.split("*")
         return [k for k in self.sets if k.startswith(prefix) and k.endswith(suffix)]
 
@@ -240,7 +240,7 @@ class ReadApiTest(unittest.TestCase):
             age = 100 if sensor == "soil_ph" else 1  # soil_ph: stale_after 180 s → chưa stale; temperature 15 s
             return SensorPoint(gh, None if sensor == "water_level" else zone, sensor, 1.0, "u",
                                now - timedelta(seconds=age if sensor != "temperature" else 30), status="normal")
-        self.repo.get_latest.side_effect = latest
+        self.repo.get_latest_many.side_effect = lambda gh, zone, sensors: {s: latest(gh, zone, s) for s in sensors}
         body = self.client.get("/api/bigdata/zones/gh01/z2/latest").json()
         self.assertEqual(len(body["readings"]), 10)
         self.assertIsNone(body["readings"]["co2"])

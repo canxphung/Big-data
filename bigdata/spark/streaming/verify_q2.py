@@ -5,10 +5,10 @@
 
 Đọc Kafka `iot.sensor.raw` (batch) cho các record có `ingest_time` trong [bây giờ − window, bây giờ − settle],
 áp dụng cùng transform với Q2, rồi so với các dòng Cassandra của những ngày liên quan theo khóa logic
-(greenhouse, zone, sensor, day, message_id):
+(greenhouse, zone, sensor, day, device_id, boot_id, message_id):
 
 - thiếu: bản valid có trong Kafka mà không có dòng nào trong Cassandra;
-- trùng: một `message_id` có hơn một dòng (khác `event_time`) trong Cassandra.
+- trùng: một bản tin (device_id, boot_id, message_id) có hơn một dòng (khác `event_time`) trong Cassandra.
 
 `settle` chừa thời gian cho batch đang chạy ghi xong. Thoát 0 khi thiếu = 0 và trùng = 0.
 """
@@ -23,10 +23,10 @@ if __package__ in (None, ""):
 
 from common import kafka_conf  # noqa: E402
 from common.catalog import load_catalog  # noqa: E402
-from common.transforms import cassandra_rows, catalog_frame, parse_readings  # noqa: E402
+from common.transforms import EVENT_IDENTITY, cassandra_rows, catalog_frame, parse_readings  # noqa: E402
 from streaming.stream_processor import build_spark, config_from_env  # noqa: E402
 
-LOGICAL_KEY = ["greenhouse_id", "zone_id", "sensor_type", "day", "message_id"]
+LOGICAL_KEY = ["greenhouse_id", "zone_id", "sensor_type", "day", *EVENT_IDENTITY]
 
 
 def main() -> int:
@@ -71,8 +71,8 @@ def main() -> int:
     duplicates = stored.groupBy(*LOGICAL_KEY).count().filter("count > 1").count()
 
     print(f"Cửa sổ ingest_time: {args.window_min:g} phút, bỏ {args.settle_s:g} s cuối; ngày: {sorted(str(d) for d in days)}")
-    print(f"Kafka: {total} record, {invalid} invalid, {expected_count} bản valid khác nhau (theo message_id)")
-    print(f"Cassandra: thiếu {missing_count}, message_id có nhiều dòng {duplicates}")
+    print(f"Kafka: {total} record, {invalid} invalid, {expected_count} bản valid khác nhau (theo device_id, boot_id, message_id)")
+    print(f"Cassandra: thiếu {missing_count}, bản tin có nhiều dòng {duplicates}")
     if missing_count:
         missing.show(10, truncate=False)
     ok = expected_count > 0 and missing_count == 0 and duplicates == 0

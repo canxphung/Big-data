@@ -90,9 +90,10 @@ def zone_latest(gh: str, zone: str):
     try:
         repo = get_service_factory().create_time_series_repository()
         now = datetime.now(timezone.utc)
+        points = repo.get_latest_many(gh, zone, SENSORS)
         readings = {}
         for sensor, definition in SENSORS.items():
-            point = repo.get_latest(gh, zone, sensor)
+            point = points[sensor]
             if point is None:
                 readings[sensor] = None
                 continue

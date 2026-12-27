@@ -178,7 +178,7 @@ class RedisDownRoutesTest(unittest.TestCase):
         redis.scan_iter.side_effect = RedisTimeoutError("Timeout reading from socket")
         redis.hgetall.side_effect = RedisConnectionError("Error connecting to redis:6379")
         latest = MagicMock()
-        latest.get_latest.side_effect = RedisConnectionError("Error connecting to redis:6379")
+        latest.get_latest_many.side_effect = RedisConnectionError("Error connecting to redis:6379")
         status_reader = MagicMock(redis=redis)
         pump = MagicMock()
         pump.send.side_effect = RedisConnectionError("Error connecting to redis:6379")

@@ -77,3 +77,28 @@ nhỏ mỗi phút, và mỗi dòng mang cả `raw_value`. B1 đang đọc Cassan
 - Ngày bị ghi lại thì đọc lại cả bronze của ngày đó (10–20 s ở tải demo), không xử lý tăng dần theo file.
 - Ghi đè động chỉ thay partition có trong kết quả mới. Bronze chỉ tăng nên không còn partition cũ thừa; nếu catalog
   đổi làm một nhà kính mất hết bản valid của một ngày, partition cũ của nó phải xóa tay.
+
+## Bổ sung (2026-12-26): định danh bản tin và thiết bị khai sai mã
+
+`lake.json` 1.6.0. Thay phần "mỗi `message_id` một dòng" ở quyết định 1.
+
+1. **Khóa loại trùng là `(device_id, boot_id, message_id)`** (`EVENT_IDENTITY` trong `common/transforms.py`), dùng
+   chung cho B0, B1 và Q3.
+   - Contract chỉ yêu cầu `message_id` là chuỗi ổn định qua retry. Thiết bị đánh số 1, 2, 3 thì hai thiết bị, kể cả
+     ở hai nhà kính khác nhau, trùng `message_id`, và khóa cũ bỏ mất một bản thật.
+   - Bản gửi lại phải giữ nguyên cả ba trường. Simulator và replay đang làm đúng như vậy.
+2. **Lý do lỗi mới `identity_mismatch`:** `device_id` không phải `{gh}-{zone}-{sensor}` (scope nhà kính:
+   `{gh}-{sensor}`) của chính payload, hoặc bản tin tới từ topic khác với các trường đó. Bản này là `invalid`: ở lại
+   bronze, không vào silver, Cassandra, Redis, và không vào Q4 (nếu vào sẽ che mất `device_silent` của thiết bị thật).
+   Replay/backfill ghi thẳng Kafka không có `mqtt_topic` thì chỉ kiểm tra `device_id`.
+3. **Checkpoint Q3 cũ dùng tiếp được.** Khóa state vẫn là một cột chuỗi (`event_key`, JSON của ba trường). Bản tin tới
+   trước lúc nâng cấp và được gửi lại sau đó, trong vòng 2 phút, bị Q3 đếm hai lần; B0/B1 không bị.
+4. **Không cần tính lại silver cũ** nếu manifest ghi `conflicting_message_ids = 0`. Ngày khác 0 thì
+   `make batch JOB=compact DATE=... FORCE=1` rồi `JOB=daily`.
+
+Còn lại, chưa giải quyết:
+
+- Chưa có chủ sở hữu. Hai người cùng cấu hình `gh01/z1` và gửi đúng topic của nó vẫn bị trộn vào nhau: cần tài khoản
+  và ACL theo thiết bị ở MQTT broker (`mosquitto.conf` đang `allow_anonymous true`) và ánh xạ user với nhà kính.
+- Khóa của `iot.sensor_readings` không có `boot_id`: cùng luồng, cùng `event_time` (ms) và cùng `message_id` ở hai lần
+  khởi động vẫn đè nhau trong Cassandra. Đổi khóa phải tạo lại bảng.

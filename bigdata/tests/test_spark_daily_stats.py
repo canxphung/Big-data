@@ -42,8 +42,8 @@ class DailyStatsTest(unittest.TestCase):
         from batch.daily_stats import daily_stats
 
         readings = self.spark.createDataFrame(
-            rows, "greenhouse_id string, zone_id string, sensor_type string, event_time timestamp, message_id string, "
-                  "value double, status string")
+            rows, "greenhouse_id string, zone_id string, sensor_type string, event_time timestamp, device_id string, "
+                  "boot_id string, message_id string, value double, status string")
         keys = self.spark.createDataFrame(topology_keys(CATALOG),
                                           "greenhouse_id string, zone_id string, sensor_type string, period_s int")
         covered_s, partial = coverage(DAY, TZ, computed_at)
@@ -62,7 +62,7 @@ class DailyStatsTest(unittest.TestCase):
         rows += [("gh01", "_greenhouse", "water_level", START + timedelta(minutes=m), f"w{m}", 50.0 + m, "normal")
                  for m in range(3)]
         rows += [("gh01", "z1", "water_flow", START + timedelta(minutes=m), f"f{m}", 0.0, "unknown") for m in range(2)]
-        return [(gh, z, s, t.replace(tzinfo=None), m, v, st) for gh, z, s, t, m, v, st in rows]
+        return [(gh, z, s, t.replace(tzinfo=None), f"{gh}-{z}-{s}", "b1", m, v, st) for gh, z, s, t, m, v, st in rows]
 
     def test_final_day(self):
         stats = self.run_stats(self.sample_rows(), END + timedelta(hours=1))
@@ -86,7 +86,8 @@ class DailyStatsTest(unittest.TestCase):
 
     def test_partial_day_caps_completeness(self):
         computed_at = START + timedelta(seconds=40)  # 40 s đầu ngày: kỳ vọng 8 bản temperature
-        rows = [("gh01", "z1", "temperature", (START + timedelta(seconds=s)).replace(tzinfo=None), f"m{s}", 20.0, "normal")
+        rows = [("gh01", "z1", "temperature", (START + timedelta(seconds=s)).replace(tzinfo=None),
+                 "gh01-z1-temperature", "b1", f"m{s}", 20.0, "normal")
                 for s in range(0, 40, 4)]  # 10 bản > 8 kỳ vọng
         stats = self.run_stats(rows, computed_at)
         t = stats[("gh01", "z1", "temperature")]

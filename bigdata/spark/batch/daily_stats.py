@@ -8,7 +8,7 @@ Không có `--date`: hôm nay. `day` là ngày theo giờ địa phương `topol
    Nguồn mặc định là silver (B0, `date`/`greenhouse_id` là partition nên chỉ đọc đúng thư mục, giữ vĩnh viễn).
    `--source cassandra` đọc `iot.sensor_readings` (TTL 30 ngày; bộ lọc IN đủ partition key được đẩy xuống Cassandra),
    dùng để đối chiếu hai nguồn.
-2. Mỗi `message_id` đếm một lần (silver đã loại trùng; lọc thêm để completeness không tăng vì bản trùng).
+2. Mỗi bản tin (device_id, boot_id, message_id) đếm một lần (silver đã loại trùng; lọc thêm để completeness không tăng vì bản trùng).
 3. Mỗi (nhà kính, zone, cảm biến) của topology: count, avg/min/max/stddev, p95 (`percentile_approx`), tỷ lệ status
    normal trên số bản có status đánh giá được, completeness = min(count / expected_count, 1) với
    expected_count = floor(số giây đã tính / period_s của catalog). Ngày đang chạy: số giây tính tới lúc chạy
@@ -109,7 +109,8 @@ def read_readings(spark, keyspace: str, keys: Sequence[Tuple[str, str, str, int]
             .filter(F.col("greenhouse_id").isin(ghs) & F.col("zone_id").isin(zones)
                     & F.col("sensor_type").isin(sensors) & F.col("day").isin(utc_days(start, end))
                     & (F.col("event_time") >= F.lit(start)) & (F.col("event_time") < F.lit(end)))
-            .select("greenhouse_id", "zone_id", "sensor_type", "event_time", "message_id", "value", "status"))
+            .select("greenhouse_id", "zone_id", "sensor_type", "event_time", "device_id", "boot_id", "message_id",
+                    "value", "status"))
 
 
 def read_silver(spark, path: str, keys: Sequence[Tuple[str, str, str, int]], start: datetime, end: datetime):
@@ -119,18 +120,22 @@ def read_silver(spark, path: str, keys: Sequence[Tuple[str, str, str, int]], sta
     return (spark.read.parquet(path)
             .filter(F.col("date").isin(utc_days(start, end)) & F.col("greenhouse_id").isin(ghs)
                     & (F.col("event_time") >= F.lit(start)) & (F.col("event_time") < F.lit(end)))
-            .select("greenhouse_id", "zone_id", "sensor_type", "event_time", "message_id", "value", "status"))
+            .select("greenhouse_id", "zone_id", "sensor_type", "event_time", "device_id", "boot_id", "message_id",
+                    "value", "status"))
 
 
 def daily_stats(readings, keys_df, day: date, start: datetime, end: datetime, covered_s: int, is_partial: bool,
                 computed_at: datetime):
-    """`readings`: greenhouse_id, zone_id, sensor_type, event_time (timestamp), message_id, value, status.
+    """`readings`: greenhouse_id, zone_id, sensor_type, event_time (timestamp), device_id, boot_id,
+    message_id, value, status.
     `keys_df`: greenhouse_id, zone_id, sensor_type, period_s của topology. Trả DataFrame theo DAILY_STATS_COLUMNS."""
     from pyspark.sql import functions as F
 
+    from common.transforms import EVENT_IDENTITY
+
     key = ["greenhouse_id", "zone_id", "sensor_type"]
     rows = (readings.filter((F.col("event_time") >= F.lit(start)) & (F.col("event_time") < F.lit(end)))
-            .dropDuplicates(key + ["message_id"]))
+            .dropDuplicates([*key, *EVENT_IDENTITY]))
     rated = F.col("status").isin(*RATED_STATUSES)
     agg = rows.groupBy(*key).agg(
         F.count(F.lit(1)).alias("n"),

@@ -13,7 +13,7 @@ _HERE = Path(__file__).resolve()
 CATALOG_COLUMNS = (
     "sensor_type", "unit", "scope", "valid_min", "valid_max", "rule_type",
     "normal_min", "normal_max", "critical_below", "critical_above",
-    "active_start", "active_end", "outside_active_status",
+    "active_start", "active_end", "outside_active_status", "topic_zone",
 )
 
 
@@ -41,7 +41,9 @@ def _num(value) -> Optional[float]:
 
 
 def catalog_rows(catalog: dict) -> List[Dict[str, object]]:
-    """Mỗi cảm biến một dòng. Ngưỡng `None` nghĩa là không có cận đó (quy tắc trong build_catalog.py)."""
+    """Mỗi cảm biến một dòng. Ngưỡng `None` nghĩa là không có cận đó (quy tắc trong build_catalog.py).
+    `topic_zone`: đoạn zone trong MQTT topic của cảm biến scope nhà kính; None với cảm biến zone (dùng zone_id)."""
+    greenhouse_scope_key = catalog["topology"]["greenhouse_scope_key"]
     rows = []
     for sensor in catalog["sensors"]:
         rule = sensor["status_rule"]
@@ -60,5 +62,6 @@ def catalog_rows(catalog: dict) -> List[Dict[str, object]]:
             "active_start": active.get("start"),
             "active_end": active.get("end"),
             "outside_active_status": rule.get("outside_active_hours"),
+            "topic_zone": greenhouse_scope_key if sensor["scope"] == "greenhouse" else None,
         })
     return rows

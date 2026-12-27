@@ -58,6 +58,7 @@ CATALOG_SCHEMA = StructType([
     StructField("active_start", StringType()),
     StructField("active_end", StringType()),
     StructField("outside_active_status", StringType()),
+    StructField("topic_zone", StringType()),
 ])
 
 PUMP_STATE_SCHEMA = StructType([

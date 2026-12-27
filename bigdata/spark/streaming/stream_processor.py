@@ -10,7 +10,7 @@ Các query độc lập trong cùng một ứng dụng, mỗi query có checkpoi
   Connector. Khóa có `message_id` nên batch chạy lại chỉ ghi đè đúng dòng cũ. Lần chạy đầu bắt đầu từ
   `earliest` để lấy lại lịch sử còn trong retention của Kafka. Offset đã hết retention thì query dừng
   (`failOnDataLoss`), không im lặng bỏ lịch sử.
-- **Q3** (append): bản valid → watermark 2 phút → `dropDuplicatesWithinWatermark(message_id)` → cửa sổ 1 phút →
+- **Q3** (append): bản valid → watermark 2 phút → `dropDuplicatesWithinWatermark(event_key)` → cửa sổ 1 phút →
   `iot.sensor_agg_1m` với `is_final = true`. Chỉ ghi cửa sổ đã chốt (độ trễ ≈ 1 phút + watermark); bản ghi trễ hơn
   watermark bị bỏ và được log mỗi phút (numRowsDroppedByWatermark). Bắt đầu từ `earliest`.
 - **Q4**: bản ghi (cả invalid) + trạng thái bơm (`iot.actuator.state`, từ `earliest` để có trạng thái hiện tại) →
