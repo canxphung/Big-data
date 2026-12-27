@@ -36,6 +36,13 @@ class FakeResult:
         self.current_rows, self.paging_state = rows, paging_state
 
 
+class FakeFuture:
+    """ResponseFuture của driver: lỗi truy vấn chỉ ném ra ở `result()`."""
+
+    def __init__(self, run):
+        self.result = run
+
+
 class FakeSession:
     """Dữ liệu theo partition (gh, zone, sensor, day) → dòng sắp event_time giảm dần."""
 
@@ -52,7 +59,10 @@ class FakeSession:
         assert "ALLOW FILTERING" not in cql
         return FakePrepared(cql)
 
-    def execute(self, bound, paging_state=None):
+    def execute_async(self, bound, paging_state=None):
+        return FakeFuture(lambda: self._read(bound, paging_state))
+
+    def _read(self, bound, paging_state):
         if self.fail:
             raise self.fail
         gh, zone, sensor, day, lower, upper = bound.params
@@ -149,15 +159,11 @@ class FakeRedis:
     def __init__(self, hashes, sets):
         self.hashes, self.sets = hashes, sets
 
-    def scan_iter(self, match, count=None):
-        prefix, suffix = match.split("*")
-        return [k for k in self.sets if k.startswith(prefix) and k.endswith(suffix)]
-
     def get(self, key):
         return None
 
     def smembers(self, key):
-        return set(self.sets[key])
+        return set(self.sets.get(key, ()))
 
     def hget(self, key, field):
         return self.hashes.get(key, {}).get(field)
@@ -167,10 +173,13 @@ class FakeRedis:
 
         class Pipe:
             def hget(self, key, field):
-                calls.append((key, field))
+                calls.append((redis.hget, key, field))
+
+            def smembers(self, key):
+                calls.append((redis.smembers, key))
 
             def execute(self):
-                return [redis.hget(k, f) for k, f in calls]
+                return [read(*args) for read, *args in calls]
         return Pipe()
 
 

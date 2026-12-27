@@ -20,6 +20,7 @@ from src.adapters.bigdata.greenhouse_registry import (  # noqa: E402
     RegistryNotFound,
     RegistryStale,
 )
+from src.adapters.bigdata.redis_latest_repository import read_active_zones  # noqa: E402
 from src.adapters.bigdata.topology_sync import TOPOLOGY_TOPIC, sync_topology  # noqa: E402
 from src.core.control.scheduling.scheduler import IrrigationScheduler  # noqa: E402
 from src.infrastructure.database.redis_document_store import RedisDocumentStore  # noqa: E402
@@ -36,7 +37,7 @@ class InMemoryRedis:
         self.kv = {}
         self.sets = {k: set(v) for k, v in (active_sets or {}).items()}
         self.hashes = {k: dict(v) for k, v in (hashes or {}).items()}
-        self.scan_counts = []
+        self.round_trips = 0
 
     def get(self, key):
         return self.kv.get(key)
@@ -54,9 +55,7 @@ class InMemoryRedis:
         return 0
 
     def scan_iter(self, match, count=None):
-        self.scan_counts.append(count)
-        prefix, suffix = match.split("*")
-        return [k for k in sorted(self.sets) if k.startswith(prefix) and k.endswith(suffix)]
+        raise AssertionError("SCAN duyệt mọi key của Redis, không dùng trong đường xử lý request")
 
     def smembers(self, key):
         return set(self.sets.get(key, set()))
@@ -92,12 +91,19 @@ class InMemoryRedis:
                 ops.append(("hget", key, field))
                 return self
 
+            def smembers(self, key):
+                ops.append(("smembers", key))
+                return self
+
             def execute(self):
+                parent.round_trips += 1
                 results = []
                 for op in ops:
                     if op[0] == "set":
                         parent.kv[op[1]] = op[2]
                         results.append(True)
+                    elif op[0] == "smembers":
+                        results.append(parent.smembers(op[1]))
                     else:
                         results.append(parent.hget(op[1], op[2]))
                 ops.clear()
@@ -129,11 +135,18 @@ class GreenhouseRegistryTest(unittest.TestCase):
         self.client = make_client(self.redis)
         self.registry = GreenhouseRegistry(redis_client=self.client, clock=lambda: NOW)
 
-    def test_overview_scans_redis_in_large_batches(self):
-        # SCAN mặc định (~10 key mỗi lượt) làm GET /zones mất 13 s khi Redis ở xa.
-        self.registry.build_merged_overview(self.redis, now=NOW, zone_stale_after_s=15, zone_sensors=["temperature"])
-        self.assertTrue(self.redis.scan_counts)
-        self.assertTrue(all((c or 0) >= 1000 for c in self.redis.scan_counts), self.redis.scan_counts)
+    def test_overview_does_not_scan_redis(self):
+        # SCAN duyệt mọi key: Redis ở xa thì GET /zones từng mất 13 s (10 key/lượt), rồi 0,8 s (1000 key/lượt).
+        # `scan_iter` của Redis giả ném lỗi; các set đọc trong một pipeline, giá trị mới nhất trong một pipeline nữa.
+        body = self.registry.build_merged_overview(self.redis, now=NOW, zone_stale_after_s=15, zone_sensors=["temperature"])
+        self.assertEqual([g["greenhouse_id"] for g in body["greenhouses"]], ["gh01", "gh02", "gh03"])
+        self.assertEqual(self.redis.round_trips, 2)
+
+    def test_active_zones_keep_every_valid_greenhouse_id(self):
+        self.redis.sets = {"gh:gh99:active_zones": {"z2", "z10"}, "gh:gh00:active_zones": {"z1"},
+                           "gh:gh05:active_zones": set(), "gh:gh100:active_zones": {"z1"}}  # gh100 sai định dạng ghNN
+        self.assertEqual(read_active_zones(self.redis), {"gh00": {"z1"}, "gh99": {"z2", "z10"}})
+        self.assertEqual(list(read_active_zones(self.redis)), ["gh00", "gh99"])
 
     def test_demo_flow_create_zone_waiting_then_online(self):
         zone = self.registry.create_zone("gh01", zone_id="z5", name="Vườn cà chua", crop_type="Cà chua")

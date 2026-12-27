@@ -29,22 +29,21 @@ class FakePipe:
         self._ops = []
 
     def hget(self, key, field):
-        self._ops.append((key, field))
+        self._ops.append(lambda: self._redis.hashes.get(key, {}).get(field))
+        return self
+
+    def smembers(self, key):
+        self._ops.append(lambda: self._redis.smembers(key))
         return self
 
     def execute(self):
-        return [self._redis.hashes.get(k, {}).get(f) for k, f in self._ops]
+        return [op() for op in self._ops]
 
 
 class FakeRedis:
     def __init__(self):
         self.sets = {}
         self.hashes = {}
-
-    def scan_iter(self, match="*", count=None):
-        if match == "gh:*:active_zones":
-            return [k for k in self.sets if k.startswith("gh:") and k.endswith(":active_zones")]
-        return []
 
     def smembers(self, key):
         return set(self.sets.get(key, set()))

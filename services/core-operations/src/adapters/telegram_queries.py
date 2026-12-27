@@ -16,7 +16,7 @@ from config.sensor_catalog import SENSOR_CATALOG
 from src.adapters.bigdata.actuator_feedback import pump_state_key
 from src.adapters.bigdata.pipeline_metrics_reader import read_pipeline_metrics
 from src.adapters.bigdata.pump_commands import GREENHOUSE_ID_RE, ZONE_ID_RE
-from src.adapters.bigdata.redis_latest_repository import ACTIVE_ZONES_SCAN_COUNT, latest_key, parse_utc
+from src.adapters.bigdata.redis_latest_repository import latest_key, parse_utc, read_active_zones
 from src.core.ports import DependencyUnavailable
 
 DEPENDENCY_ERRORS = (DependencyUnavailable, RedisError)
@@ -172,17 +172,7 @@ def _list_greenhouses(redis, target_gh: Optional[str] = None) -> List[Tuple[str,
     if target_gh is not None:
         members = [_text(z) for z in (redis.smembers(f"gh:{target_gh}:active_zones") or ())]
         return [(target_gh, sorted(members, key=_zone_order))]
-    greenhouses: List[Tuple[str, List[str]]] = []
-    for raw_key in sorted(_text(k) for k in redis.scan_iter(match="gh:*:active_zones", count=ACTIVE_ZONES_SCAN_COUNT)):
-        parts = raw_key.split(":")
-        if len(parts) != 3:
-            continue
-        gh = parts[1]
-        if not _valid_gh(gh):
-            continue
-        members = [_text(z) for z in (redis.smembers(raw_key) or ())]
-        greenhouses.append((gh, sorted(members, key=_zone_order)))
-    return greenhouses
+    return [(gh, sorted(zones, key=_zone_order)) for gh, zones in read_active_zones(redis).items()]
 
 
 def _read_pump_info(factory, gh: str, zone: str) -> Tuple[Optional[str], Optional[str], Optional[Dict[str, Any]], Optional[str]]:
