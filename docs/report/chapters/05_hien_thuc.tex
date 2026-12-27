@@ -27,9 +27,9 @@ zone.soil_moisture = _clamp(zone.soil_moisture - evapotranspiration + irrigation
 
 \textbf{Chức năng:} Thu nhận toàn bộ bản tin cảm biến, trạng thái/kết quả bơm và nhãn lỗi từ Mosquitto để đẩy vào Kafka (\emph{uplink}), đồng thời lắng nghe topic lệnh bơm trên Kafka để chuyển tiếp xuống thiết bị qua MQTT (\emph{downlink}).
 
-\textbf{Cách hiện thực:} Cầu nối sử dụng bộ theo dõi các gói tin đang bay để bảo đảm xác nhận hai pha. Trên đường uplink, cầu nối bọc nguyên vẹn dữ liệu nhận được vào cấu trúc vỏ bọc chuẩn và đẩy sang Kafka với mức xác nhận toàn bộ bản sao (\code{acks=all}), bật producer chống trùng và nén \code{zstd}; gói xác nhận \code{PUBACK} chỉ được trả về cho Mosquitto sau khi hàm callback xác nhận Kafka đã ghi thành công. Ở chiều downlink, cầu nối tắt cơ chế tự động commit offset của Kafka và chỉ commit sau khi nhận \code{PUBACK} từ broker MQTT (tự thử lại sau 15~s nếu chưa nhận được xác nhận).
+\textbf{Cách hiện thực:} Cầu nối theo dõi các gói tin đang chờ để trì hoãn xác nhận MQTT cho tới khi Kafka ghi xong. Trên đường uplink, cầu nối bọc nguyên vẹn dữ liệu nhận được vào cấu trúc vỏ bọc chuẩn và đẩy sang Kafka với mức \code{acks=all} (chờ mọi bản sao trong tập đồng bộ ISR xác nhận; cụm cục bộ chỉ có một bản sao), bật producer chống trùng và nén \code{zstd}; gói xác nhận \code{PUBACK} chỉ được trả về cho Mosquitto sau khi hàm callback xác nhận Kafka đã ghi thành công. Ở chiều downlink, cầu nối tắt cơ chế tự động commit offset của Kafka và chỉ commit sau khi nhận \code{PUBACK} từ broker MQTT (tự thử lại sau 15~s nếu chưa nhận được xác nhận).
 
-\begin{codebox}{Trích \code{bigdata/ingestion/mqtt\_bridge/uplink.py}: cơ chế xác nhận hai pha}
+\begin{codebox}{Trích \code{bigdata/ingestion/mqtt\_bridge/uplink.py}: trì hoãn xác nhận MQTT}
 \begin{CodeBlock}
 envelope = build_envelope(
     topic, payload, qos=qos, retain=retain, dup=dup, ingest_time=self._clock(),
@@ -66,8 +66,8 @@ Số phân vùng shuffle & 4 phân vùng & Giảm từ đề xuất 12 phân vù
 Kho lưu trạng thái & Bộ nhớ JVM mặc định & Ở tải mặc định, trạng thái của \textbf{Q3/Q4} đủ nhỏ để giữ trong heap; khi số thiết bị tăng nhiều thì nên chuyển sang RocksDB. \\
 Chu kỳ kích hoạt (\textbf{Q2--Q5}) & 5~s & Cân bằng độ trễ đầu-cuối (p95 $\approx 7{,}08\text{ s}$) và mức tiêu thụ CPU ($\approx 80{,}7\%$). \\
 Chu kỳ ghi HDFS (\textbf{Q1} / \textbf{Q6}) & 60~s / 5 phút & Gom dữ liệu giảm số lượng tệp nhỏ trên HDFS. \\
-Giới hạn offset mỗi chu kỳ & 50.000 (\textbf{Q2, Q3}) / 200.000 (\textbf{Q1, Q4, Q5}) & Ngăn tràn heap khi hệ thống bắt đầu đọc bù tồn đọng. \\
-Ngưỡng trễ Watermark (\textbf{Q3}) & 2 phút & Cửa sổ 1 phút chờ dữ liệu đến muộn tối đa 2 phút trước khi chốt. \\
+Giới hạn offset mỗi chu kỳ & 50.000 (\textbf{Q2, Q3}) / 200.000 (\textbf{Q1, Q4, Q5}) & Ngăn tràn heap khi hệ thống bắt đầu đọc bù tồn đọng. Với chu kỳ 60~s, \textbf{Q1} đọc tối đa khoảng 3.333 bản ghi/giây. \\
+Ngưỡng trễ Watermark (\textbf{Q3}) & 2 phút & Cửa sổ 1 phút chốt khi watermark (thời gian sự kiện mới nhất trừ 2 phút) vượt cuối cửa sổ; bản ghi trễ hơn có thể bị loại khỏi \textbf{Q3}. \\
 Thu thập chỉ số sức khỏe & Vòng lặp đọc \code{recentProgress} mỗi 10~s & Giảm giao tiếp Py4J so với listener mỗi sự kiện và dễ kiểm thử. \\
 \bottomrule
 \end{tabular}
@@ -135,7 +135,7 @@ Hình~\ref{fig:ui-spark-live} minh họa cả hai giao diện theo dõi Spark UI
 
 \textbf{Chức năng:} Đánh giá 6 luật cảnh báo trên từng cảm biến hoặc khu vực, chỉ phát sự kiện ra Kafka và Cassandra khi một đợt sự cố thực sự chuyển trạng thái: mở mới, đổi mức nghiêm trọng (giữ nguyên mã cảnh báo) hoặc tự động đóng khi cảm biến hồi phục.
 
-\textbf{Cách hiện thực:} Bảng~\ref{tab:ch5-alert-rules} tóm tắt điều kiện của 6 luật. Để tránh lỗi dao động bật/tắt liên tục quanh biên ngưỡng, luật vượt ngưỡng yêu cầu đủ 3 mẫu vi phạm liên tiếp; hai luật thủy lực đánh giá trễ 10~s để chờ đồng bộ trạng thái bơm từ topic riêng; riêng luật mất tín hiệu sử dụng bộ đếm quá hạn theo thời gian xử lý của Spark.
+\textbf{Cách hiện thực:} Bảng~\ref{tab:ch5-alert-rules} tóm tắt điều kiện của 6 luật. Để tránh lỗi dao động bật/tắt liên tục quanh biên ngưỡng, luật vượt ngưỡng yêu cầu đủ 3 mẫu vi phạm liên tiếp (mẫu gửi lặp và mẫu cũ hơn mẫu đã xử lý không được tính); hai luật thủy lực đánh giá trễ 10~s để chờ đồng bộ trạng thái bơm từ topic riêng; riêng luật mất tín hiệu sử dụng bộ đếm quá hạn theo thời gian xử lý của Spark.
 
 \begin{table}[H]
 \centering
@@ -224,6 +224,7 @@ grouped = (valid.groupBy("date", *EVENT_IDENTITY)
   \item Chỉ coi là gai đơn lẻ khi cả $d_1$ và $d_2$ khác 0 và cùng dấu (tức điểm $v_t$ nhô vọt lên hoặc tụt sâu xuống so với cả hai lân cận), khi đó lấy biên độ cô lập $\min(|d_1|, |d_2|)$; ngược lại gán bằng 0.
   \item Chia biên độ cô lập này cho độ lệch chuẩn của các hiệu sai bậc nhất trong 1 giờ liền trước (có chặn dưới bằng một sàn nhiễu tối thiểu cho từng cảm biến). Nhờ chuẩn hóa trên biến thiên tức thời thay vì mức tuyệt đối, xu hướng lên xuống chậm theo chu kỳ ngày--đêm bị triệt tiêu tự nhiên.
 \end{enumerate}
+Một điểm bị đánh dấu khi điểm Z lớn hơn 4. Mỗi điểm cần ít nhất 10 hiệu sai trong 1 giờ liền trước mới được chấm, và sàn nhiễu bằng 0,1\% độ rộng khoảng hợp lệ của cảm biến. Vì cần cả điểm liền sau, phương pháp dùng cho phân tích lô, không dùng để cảnh báo tức thời.
 
 \begin{codebox}{Trích \code{bigdata/spark/batch/correlation\_anomaly.py}: tính điểm \code{zscore\_local} (\textbf{B2})}
 \begin{CodeBlock}
@@ -246,7 +247,7 @@ x = x.withColumn("z_local", F.when((F.col("diff_n") >= cfg.min_trailing) & iso.i
 
 \textbf{Cách hiện thực:} Tập dữ liệu được chia tuần tự theo thời gian thực thành ba phần huấn luyện, thẩm định và kiểm thử kèm khoảng trống loại bỏ ở hai đầu mỗi tập (504 mẫu mỗi tập trên dữ liệu 30 ngày) để tránh rò rỉ dữ liệu giữa các tập. Thay vì dự báo trực tiếp giá trị tuyệt đối $\theta_{t+30\text{m}}$, đường ống MLlib dự báo mức thay đổi $\Delta\theta = \theta_{t+30\text{m}} - \theta_t$ rồi cộng ngược vào $\theta_t$. Siêu tham số của ba mô hình được chọn theo RMSE trên tập thẩm định: hồi quy tuyến tính (hệ số điều chuẩn 0; 0,01; 0,1), Random Forest (50 hoặc 100 cây, độ sâu 8 hoặc 12) và Gradient Boosted Trees (50 hoặc 100 cây, độ sâu 4 hoặc 6, tốc độ học 0,1). Cả ba được đối chiếu với đường cơ sở giữ nguyên giá trị hiện tại. Khi dữ liệu trên hồ chưa tích lũy đủ tối thiểu 14 ngày, tác vụ kết thúc an toàn với trạng thái thiếu dữ liệu thay vì phát sinh lỗi dừng hệ thống.
 
-\textbf{Bản thử nghiệm trên web:} Trang chi tiết khu vực có nút \emph{Xem dự báo}, chỉ dùng cho khu vực mô phỏng. Trình duyệt đọc 35 phút số đo gần nhất qua API, dựng lại đúng 16 đặc trưng và chạy một mô hình GBT đóng gói sẵn. Mô hình này được huấn luyện riêng trên 14 ngày mô phỏng của một nhà kính, không phải mô hình ở Bảng~\ref{tab:ch6-b3-eval}.
+\textbf{Bản thử nghiệm trên web:} Trang chi tiết khu vực có nút \emph{Xem dự báo}, chỉ dùng cho khu vực mô phỏng. Trình duyệt đọc 35 phút số đo gần nhất qua API, dựng lại đúng 16 đặc trưng và chạy một mô hình GBT đóng gói sẵn. Mô hình này được huấn luyện riêng trên 14 ngày mô phỏng của một nhà kính, không phải mô hình ở Bảng~\ref{tab:ch6-b3-eval}. Số phút kể từ lần tưới gần nhất của mô hình web có trần 35 phút thay vì 180, giống nhau khi huấn luyện và khi chạy, nên 35 phút số đo là đủ.
 
 \begin{codebox}{Trích \code{bigdata/spark/batch/train\_soil\_moisture.py}: đường ống MLlib dự báo mức thay đổi (\textbf{B3})}
 \begin{CodeBlock}
