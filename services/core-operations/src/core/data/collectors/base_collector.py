@@ -30,15 +30,13 @@ class BaseCollector(Generic[T], ABC):
     Lớp cơ sở trừu tượng cho các bộ thu thập dữ liệu cảm biến.
     """
     
-    def __init__(self, sensor_type: SensorType, sensor_source=None, document_store=None,
-                 redis_client=None, config=None, feed_key=None):
+    def __init__(self, sensor_type: SensorType, sensor_source=None, redis_client=None, config=None, feed_key=None):
         """
         Khởi tạo bộ thu thập.
         
         Args:
             sensor_type: Loại cảm biến
             sensor_source: SensorSource inject; mặc định lấy từ ServiceFactory
-            document_store: DocumentStore inject
             redis_client: RedisClient inject (cache)
             config: ConfigLoader inject
         """
@@ -50,7 +48,6 @@ class BaseCollector(Generic[T], ABC):
         self.config = config or factory.get_config_loader()
         self.sensor_source = sensor_source or factory.create_sensor_source()
         self.redis_client = redis_client or factory.create_redis_client()
-        self.document_store = document_store or factory.create_document_store("sensor_data")
         
         # Lấy khóa feed từ cấu hình
         self.feed_key = feed_key or self.config.get_sensor_feed_key(sensor_type.value)
@@ -239,9 +236,6 @@ class BaseCollector(Generic[T], ABC):
             # Lưu vào cache với TTL tùy chỉnh
             self._cache_reading(reading, ttl=600)  # 10 phút
             
-            # Lưu vào storage
-            self._store_reading(reading)
-            
             return reading
             
         except Exception as e:
@@ -320,19 +314,6 @@ class BaseCollector(Generic[T], ABC):
             logger.error(f"Error caching reading for {self.sensor_type}: {str(e)}")
             return False
     
-    def _async_store_reading(self, reading: SensorReading):
-        """Store reading to the document store async (non-blocking)."""
-        import threading
-        
-        def store_worker():
-            try:
-                self._store_reading(reading)
-            except Exception as e:
-                logger.error(f"Background store failed for {self.sensor_type}: {e}")
-        
-        thread = threading.Thread(target=store_worker, daemon=True)
-        thread.start()
-    
     def collect_historical_data(self, limit: int = 10, use_cache: bool = True) -> List[SensorReading]:
         """Collect historical data với cache support."""
         # Thử lấy từ cache trước
@@ -361,10 +342,6 @@ class BaseCollector(Generic[T], ABC):
                     continue
                 readings.append(reading)
                 
-            # Cache tất cả readings
-            for reading in readings:
-                self._async_store_reading(reading)
-                
             return readings
             
         except Exception as e:
@@ -372,30 +349,6 @@ class BaseCollector(Generic[T], ABC):
             return self.get_recent_readings_from_cache(limit)
     
 
-    def _store_reading(self, reading: SensorReading) -> bool:
-        """
-        Lưu đọc cảm biến vào storage dài hạn.
-        
-        Args:
-            reading: Đọc cảm biến cần lưu
-            
-        Returns:
-            bool: Thành công hay thất bại
-        """
-        try:
-            # Lưu vào document store
-            data = reading.dict()
-            # Chuyển đổi datetime thành ISO string
-            if isinstance(data.get('timestamp'), datetime):
-                data['timestamp'] = data['timestamp'].isoformat()
-                
-            self.document_store.store_sensor_data(self.sensor_type.value, data)
-            return True
-            
-        except Exception as e:
-            logger.error(f"Error storing reading for {self.sensor_type}: {str(e)}")
-            return False
-    
     # def get_latest_reading_from_cache(self) -> Optional[SensorReading]:
     #     """
     #     Lấy đọc cảm biến mới nhất từ cache.

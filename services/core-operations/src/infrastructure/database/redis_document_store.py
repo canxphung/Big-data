@@ -3,7 +3,8 @@
 All paths share one JSON tree so parent/child writes are consistent. WATCH
 serializes concurrent mutations. Redis AOF/volume and backup are still required
 for durability; this implementation is intended for small configuration and
-history datasets, not high-volume telemetry.
+history datasets, not high-volume telemetry: every read, whatever the path, loads
+and decodes the whole tree. Histories therefore keep only their newest entries.
 """
 import copy
 import json
@@ -13,6 +14,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Tuple
 
 from redis.exceptions import WatchError
+
+HISTORY_KEEP = 200  # bản ghi mới nhất giữ lại cho mỗi danh sách lịch sử
 
 
 class RedisDocumentStore:
@@ -99,20 +102,38 @@ class RedisDocumentStore:
             return None, root
         self._mutate(apply)
 
-    def push(self, path: str, data: Any) -> str:
+    def push(self, path: str, data: Any, keep: int = HISTORY_KEEP) -> str:
+        """Thêm vào danh sách ở `path`, chỉ giữ `keep` phần tử mới nhất (id bắt đầu bằng thời gian nên xếp được)."""
         item_id = f"{time.time_ns():020d}_{uuid.uuid4().hex}"
-        self.set("/".join((path or "", item_id)), data)
-        return item_id
+
+        def append(items):
+            items = items if isinstance(items, dict) else {}
+            items[item_id] = data
+            return item_id, {key: items[key] for key in sorted(items)[-keep:]}
+        return self.transact(path, append)
+
+    def move_out(self, path: str, key: str, ttl_s: int) -> bool:
+        """Chuyển nhánh `path` ra key Redis riêng, tự hết hạn sau `ttl_s`. False nếu nhánh không tồn tại."""
+        client, parts = self.redis_client.redis, self._parts(path)
+        while True:
+            with client.pipeline() as pipe:
+                try:
+                    pipe.watch(self.KEY)
+                    raw = pipe.get(self.KEY)
+                    root = json.loads(raw) if raw else {}
+                    branch = self._read(root, parts)
+                    if branch is None:
+                        return False
+                    pipe.multi()
+                    pipe.set(key, json.dumps(branch, ensure_ascii=False), ex=ttl_s)
+                    pipe.set(self.KEY, json.dumps(self._write(root, parts, None), ensure_ascii=False))
+                    pipe.execute()
+                    return True
+                except WatchError:
+                    continue
 
     def delete(self, path: str) -> None:
         self.set(path, None)
-
-    def store_sensor_data(self, sensor_type: str, data: Dict[str, Any]) -> str:
-        data.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
-        return self.push(f"sensor_data/{sensor_type}", data)
-
-    def get_latest_sensor_data(self, sensor_type: str, limit: int = 10) -> List[Dict[str, Any]]:
-        return self._history(f"sensor_data/{sensor_type}", limit)
 
     def store_irrigation_event(self, event_data: Dict[str, Any]) -> str:
         event_data.setdefault("timestamp", datetime.now(timezone.utc).isoformat())

@@ -10,14 +10,15 @@ CORE_PATH = pathlib.Path(__file__).resolve().parents[2] / 'services' / 'core-ope
 sys.path.insert(0, str(CORE_PATH))
 
 from src.infrastructure.database import connections
-from src.infrastructure.database.redis_document_store import RedisDocumentStore
+from src.infrastructure.database.redis_document_store import HISTORY_KEEP, RedisDocumentStore
 from src.adapters.bigdata.device_adapter import BigDataDeviceAdapter
-from src.infrastructure.factory import ServiceFactory
+from src.infrastructure.factory import OLD_SENSOR_DATA_KEY, ServiceFactory
 
 
 class MemoryRedis:
     def __init__(self):
         self.values = {}
+        self.expiries = {}
 
     def get(self, key):
         return self.values.get(key)
@@ -29,6 +30,7 @@ class MemoryRedis:
 class MemoryPipeline:
     def __init__(self, redis):
         self.redis = redis
+        self.pending = {}
 
     def __enter__(self):
         return self
@@ -45,11 +47,13 @@ class MemoryPipeline:
     def multi(self):
         pass
 
-    def set(self, key, value):
-        self.pending = (key, value)
+    def set(self, key, value, ex=None):
+        self.pending[key] = value
+        if ex is not None:
+            self.redis.expiries[key] = ex
 
     def execute(self):
-        self.redis.values[self.pending[0]] = self.pending[1]
+        self.redis.values.update(self.pending)
 
 
 class BigDataNoCredentialsTest(unittest.TestCase):
@@ -87,6 +91,34 @@ class BigDataNoCredentialsTest(unittest.TestCase):
             root.store_irrigation_event({'timestamp': '2026-01-01', 'duration': 5})
             self.assertEqual(root.get_irrigation_history(1)[0]['duration'], 5)
             self.assertEqual(root.get_irrigation_history(0), [])
+
+    def test_histories_keep_only_the_newest_entries(self):
+        store = RedisDocumentStore('decisions', redis_client=MagicMock(redis=MemoryRedis()))
+        ids = [store.push('history', {'n': n}, keep=3) for n in range(5)]
+        self.assertEqual(store.get('history'), {ids[n]: {'n': n} for n in (2, 3, 4)})
+        for n in range(HISTORY_KEEP + 5):
+            store.store_irrigation_event({'timestamp': f'{n:04d}'})
+        self.assertEqual(len(store.get('irrigation_events')), HISTORY_KEEP)
+        self.assertEqual(store.get_irrigation_history(1)[0]['timestamp'], f'{HISTORY_KEEP + 4:04d}')
+
+    def test_startup_moves_old_sensor_copies_out_of_the_shared_document(self):
+        """Mọi lần đọc kho (cả GET /zones) tải nguyên cây JSON, nên bản chép cảm biến cũ phải nằm ngoài cây."""
+        redis = MemoryRedis()
+        old = {'sensor_data': {'temperature': {'1': {'value': 27.5}}}}
+        rest = {'greenhouse_registry': {'greenhouses': {'gh01': {'name': 'Nhà 1'}}}, 'config': {'a': 1}}
+        redis.values[RedisDocumentStore.KEY] = json.dumps({'sensor_data': old, **rest})
+        factory = ServiceFactory()
+        factory.override('document_store:', RedisDocumentStore(redis_client=MagicMock(redis=redis)))
+        for _ in range(2):  # lần khởi động sau không còn gì để chuyển, không được ghi đè bản đã cất
+            factory._move_out_old_sensor_data()
+            self.assertEqual(json.loads(redis.values[RedisDocumentStore.KEY]), rest)
+            self.assertEqual(json.loads(redis.values[OLD_SENSOR_DATA_KEY]), old)
+        self.assertEqual(redis.expiries, {OLD_SENSOR_DATA_KEY: 30 * 86400})
+
+    def test_startup_survives_a_store_error(self):
+        factory = ServiceFactory()
+        factory.override('document_store:', MagicMock(move_out=MagicMock(side_effect=ConnectionError('redis'))))
+        factory._move_out_old_sensor_data()
 
     def test_adapter_reads_hash_and_never_fakes_commands_or_values(self):
         redis = MagicMock()

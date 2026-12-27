@@ -30,6 +30,8 @@ from .database.connections import get_redis_client
 
 logger = logging.getLogger(__name__)
 
+OLD_SENSOR_DATA_KEY = "core:document_store:v1:old_sensor_data"
+
 
 def _all_cassandra_hosts_down(session) -> bool:
     """Driver đã đánh dấu mọi host nó biết là down. Session giả (test) hay metadata chưa có: coi là còn dùng được."""
@@ -347,10 +349,19 @@ class ServiceFactory:
             "ready": all(connections[name] == "ok" for name in required),
         }
 
+    def _move_out_old_sensor_data(self) -> None:
+        """Bản cũ chép mọi lần đọc cảm biến vào kho tài liệu (~1,9 MB mỗi ngày) mà không nơi nào đọc lại, nên mỗi lần mở
+        /zones phải tải cả đống đó. Dữ liệu gốc ở Cassandra và hồ dữ liệu; bản chép giữ thêm 30 ngày ở key riêng."""
+        try:
+            if self.create_document_store().move_out("sensor_data", OLD_SENSOR_DATA_KEY, ttl_s=30 * 86400):
+                logger.info("Đã chuyển nhánh sensor_data khỏi kho tài liệu sang %s", OLD_SENSOR_DATA_KEY)
+        except Exception as exc:  # noqa: BLE001 - chỉ làm chậm, không được chặn khởi động
+            logger.warning("Chưa chuyển được nhánh sensor_data khỏi kho tài liệu: %s", exc)
+
     def init_all_services(self) -> None:
         """Khởi tạo tất cả các service."""
         # Không gọi init_database_connections() ở đây nữa vì nó đã được gọi trong lifespan
         self.create_redis_client()
-        self.create_document_store()
+        self._move_out_old_sensor_data()
         self.create_sensor_source()
         logger.info("All services initialized")
