@@ -1,6 +1,6 @@
 \chapter{Triển khai, thực nghiệm và đánh giá}
 
-Chương này trình bày kết quả triển khai thực tế, chuỗi thực nghiệm hiệu năng (\textbf{E1--E5}), kiểm thử chịu lỗi (\textbf{F1--F11}), kiểm chứng dài ngày trên dữ liệu nhà kính thật AGC 2019, đánh giá chất lượng phân tích (\textbf{B2--B3}), đo đạc tài nguyên và bảng đối chiếu cuối cùng với các mục tiêu đặt ra tại Chương~1.
+Chương này trình bày kết quả triển khai thực tế, chuỗi thực nghiệm hiệu năng (\textbf{E1--E8}, gồm cả thử nghiệm nhiều người dùng đồng thời và đo kiến trúc Lambda tổng thể), kiểm thử chịu lỗi (\textbf{F1--F11}), kiểm chứng dài ngày trên dữ liệu nhà kính thật AGC 2019, đánh giá chất lượng phân tích (\textbf{B2--B3}), đo đạc tài nguyên và bảng đối chiếu cuối cùng với các mục tiêu đặt ra tại Chương~1.
 
 \section{Môi trường triển khai và vận hành trực quan}
 
@@ -49,9 +49,9 @@ Hình~\ref{fig:ui-bigdata-screens} và Hình~\ref{fig:ui-hdfs-live} minh họa g
 \label{fig:ui-hdfs-live}
 \end{figure}
 
-\section{Đánh giá hiệu năng (E1--E5)}
+\section{Đánh giá hiệu năng (E1--E8)}
 
-Các phép đo hiệu năng \textbf{E1--E5} được thực thi tự động trên môi trường cô lập khi ứng dụng xử lý luồng đặt giới hạn bộ nhớ 3~GiB (trước khi nâng trần bộ nhớ hiện hành lên 4~GiB theo kết luận phân tích tài nguyên ở Mục~\ref{sec:ch6-resources}).
+Các phép đo hiệu năng \textbf{E1--E5} được thực thi tự động trên môi trường cô lập khi ứng dụng xử lý luồng đặt giới hạn bộ nhớ 3~GiB (trước khi nâng trần bộ nhớ hiện hành lên 4~GiB theo kết luận phân tích tài nguyên ở Mục~\ref{sec:ch6-resources}). Hai phép đo \textbf{E6} và \textbf{E7} chạy trên bản triển khai đám mây đang hoạt động (Spark, API và web trên một máy ảo; Event Hubs, Cosmos DB, Redis và kho đối tượng R2 là dịch vụ quản lý), còn \textbf{E8} chạy riêng nhánh lô.
 
 \subsection{E1 — Thang thông lượng từ 100 đến 5.000 msg/s}
 Mỗi bậc tải được làm nóng 2 phút rồi đo liên tục trong 5 phút; bậc tải ổn định cao nhất được chạy xác nhận lại trong 15 phút. Ký hiệu tô-pô $G \times Z \times k$ biểu thị số nhà kính, số khu vực mỗi nhà kính và hệ số tăng tốc tần suất gửi $k$ (nhịp gửi nhanh gấp $k$ lần mặc định). Bảng~\ref{tab:ch6-e1} và Hình~\ref{fig:e1-bench} cho thấy hệ thống duy trì độ trễ đầu-cuối ổn định tới mức gần 2.000 bản ghi/giây, sau đó xuất hiện điểm nghẽn khi thử đẩy lên 5.000 bản ghi/giây.
@@ -129,6 +129,87 @@ Phép đo kiểm đếm toàn vẹn dữ liệu trên một ngày UTC đã khép
 
 \subsection{E5 — Phục hồi sau dừng đột ngột tiến trình xử lý luồng}
 Khi dừng đột ngột (\code{SIGKILL}) container xử lý luồng và chờ 2 phút để tích lũy 2.023 bản ghi tồn đọng rồi khởi động lại với checkpoint lưu bền, hệ thống tự động bắt kịp toàn bộ tồn đọng trong \textbf{40,62~s} (đạt mục tiêu $< 60\text{ s}$). Kiểm tra đối chiếu sau phục hồi xác nhận 4.064/4.064 bản ghi khớp hoàn toàn (0 thiếu, 0 trùng) và toàn bộ 111/111 khóa trạng thái mới nhất trên Redis không bị lùi thời gian.
+
+\subsection{E6 — Nhiều người dùng đồng thời}
+\label{sec:ch6-e6}
+Mỗi người dùng ảo đăng nhập, mở một trang (trang chính 25\%, dashboard 25\%, chi tiết khu vực 40\%, cảnh báo 10\%) và làm mới dữ liệu theo đúng chu kỳ của giao diện web; mỗi bậc giữ 60~s, chỉ gọi API đọc và tự dừng khi lỗi vượt 5\%. Máy đo cách máy chủ khoảng 200~ms đường truyền nên mọi độ trễ dưới đây đã gồm khoảng này. Phép đo được lặp lại sau mỗi lần sửa điểm nghẽn mà chính nó phát hiện (Bảng~\ref{tab:ch6-e6}).
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{R{1.7cm}L{4.1cm}L{4.1cm}L{4.1cm}}
+\toprule
+\textbf{Người dùng} & \textbf{Trước khi sửa} & \textbf{Sau lần sửa 1 và 2} & \textbf{Sau lần sửa 3} \\
+\midrule
+10 & 6,8 yc/s; 0,73\%; 5.202~ms & 14,2 yc/s; 0\%; 858~ms & \textbf{14,8 yc/s; 0\%; 342~ms} \\
+50 & 19,7 yc/s; 6,96\%; 10.636~ms (tự dừng) & 59,9 yc/s; 0\%; 1.766~ms & \textbf{68,9 yc/s; 0\%; 410~ms} \\
+100 & không chạy & 42,0 yc/s; 0,08\%; 7.074~ms & \textbf{120,3 yc/s; 0,01\%; 580~ms} \\
+200 & không chạy & 30,2 yc/s; 1,65\%; 9.927~ms (tự dừng) & \textbf{119,8 yc/s; 0,06\%; 2.332~ms} \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả \textbf{E6}: thông lượng (yêu cầu/giây), tỷ lệ lỗi và độ trễ p95 theo số người dùng đồng thời.}
+\label{tab:ch6-e6}
+\end{table}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Sửa lần 1 và 2 — các lượt đi về tuần tự:} API quét toàn bộ Redis để tìm khu vực và hỏi cảnh báo lần lượt từng ngày, trong khi mỗi lượt tới dịch vụ đám mây mất hàng chục mili giây; 25 hàm xử lý gọi I/O đồng bộ ngay trên vòng lặp sự kiện làm mọi yêu cầu khác phải chờ. Các truy vấn được gộp hoặc chạy song song, các hàm này chuyển sang nhóm luồng riêng.
+  \item \textbf{Sửa lần 3 — khóa Redis phình theo thời gian:} Một tác vụ nền chép mọi số đo vào khóa JSON dùng chung cho cấu hình (ước tính 1,9~MB mỗi ngày) mà không nơi nào đọc lại. Mỗi lần mở danh sách khu vực phải tải và giải mã trọn khóa này. Bỏ việc chép giúp thông lượng ở 100 người dùng tăng gần 3 lần.
+\end{enumerate}
+
+Sau ba lần sửa, hệ thống phục vụ \textbf{100 người dùng đồng thời với p95 dưới 0,6~s}. Ở 200 người dùng, tỷ lệ lỗi vẫn chỉ 0,06\% nhưng thông lượng không tăng thêm, và yêu cầu còn chờ thêm trung vị 4,4~s ở phía máy đo trước khi được gửi (không tính trong bảng): trần hiện tại khoảng 120 yêu cầu/giây, do API chạy một tiến trình. Nhánh tốc độ không bị ảnh hưởng ở mọi bậc (p95 đầu-cuối 8,3--8,5~s, tồn đọng bằng 0). Giới hạn của phép đo: 5 tài khoản dùng chung, tỷ lệ trang là giả định và mỗi bậc đo một lượt.
+
+\subsection{E7 — Hai nhánh Lambda cùng chạy dưới tải người dùng}
+\label{sec:ch6-e7}
+Phép đo giữ 50 người dùng ảo trong 14 phút trên bản triển khai đám mây, trùm lên một chu kỳ xử lý lô hằng giờ (đo trước lần sửa 2 và 3 của \textbf{E6}), để trả lời câu hỏi mà các bài đo từng thành phần không trả lời được: nhánh lô, nhánh tốc độ và tầng phục vụ có làm chậm nhau không.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{4.4cm}R{3.0cm}R{4.6cm}R{2.0cm}}
+\toprule
+\textbf{Giai đoạn} & \textbf{API p50 / p95 (ms)} & \textbf{E2E p95 của Spark, trung vị / cao nhất (ms)} & \textbf{Tồn đọng} \\
+\midrule
+Trước khi lô chạy & 492 / 2.730 & 8.417 / 8.696 & 0 \\
+Trong lúc lô chạy (7,7 phút) & 432 / 2.560 & 8.427 / \textbf{15.908} & 0 \\
+Sau khi lô xong & 712 / 4.646 & 8.310 / 9.209 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả \textbf{E7}: 50 người dùng đồng thời trước, trong và sau một chu kỳ xử lý lô.}
+\label{tab:ch6-e7}
+\end{table}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Tầng phục vụ:} 40.899 yêu cầu, 48,6 yêu cầu/giây, 11 lỗi (0,03\%), tất cả là truy vấn chuỗi tổng hợp 1 phút kéo dài quá 15~s.
+  \item \textbf{Nhánh tốc độ:} Độ trễ p95 vọt lên 15,9~s trong khoảng 2 phút đầu của chu kỳ lô rồi tự về 8,4~s, không tồn đọng. Mới đo một chu kỳ nên chưa khẳng định được đỉnh này do nhánh lô gây ra.
+  \item \textbf{Nhánh lô:} Từ sự kiện mới nhất đọc được tới lúc ghi kết quả mất 7,7 phút, tương đương chu kỳ liền trước không có tải (7,8 phút).
+  \item \textbf{Hai nhánh cho kết quả khớp nhau:} Trên 36 chuỗi (12 khu vực $\times$ nhiệt độ, độ ẩm đất, $\text{CO}_2$) của ngày 26/12/2026, giá trị trung bình ngày của hai nhánh lệch trung bình 0,007\% (lớn nhất 0,037\%), giá trị nhỏ nhất và lớn nhất khớp cả 36 chuỗi. Nhánh tốc độ có 410.667 bản ghi, ít hơn 0,64\% so với 413.303 của nhánh lô; ngày 25/12 thiếu 0,62\%. Đây là vai trò bù chính xác của nhánh lô trong kiến trúc Lambda, dù nguyên nhân từng bản ghi thiếu chưa được truy.
+\end{itemize}
+
+\subsection{E8 — Nhánh lô theo lượng lịch sử với dữ liệu thật}
+\label{sec:ch6-e8}
+Phép đo chạy đúng mã của nhánh lô (kiểm tra bản tin vào Bronze, \textbf{B0} sang Silver, \textbf{B1} thống kê ngày) trên dữ liệu USCRN với khoảng thời gian dài dần, trong giới hạn bộ nhớ 2~GiB và \code{local[2]} như dịch vụ lô khi triển khai. Dữ liệu nằm trên đĩa cục bộ của một máy 4 lõi có lúc chạy thêm việc khác, nên kết quả cho biết thời gian \emph{tăng thế nào} theo dữ liệu, không phải tốc độ tuyệt đối trên máy chủ, và không gồm Kafka hay Cassandra.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{2.6cm}R{2.0cm}R{2.3cm}R{1.7cm}R{1.9cm}R{2.1cm}R{1.7cm}}
+\toprule
+\textbf{Khoảng dữ liệu} & \textbf{Số đo} & \textbf{Bronze / Silver (GB)} & \textbf{Tổng (phút)} & \textbf{Số đo/giây} & \textbf{B0 / B1 mỗi ngày (s)} & \textbf{RAM đỉnh (MB)} \\
+\midrule
+1 tháng, lần 1 & 3.848.695 & 0,49 / 0,15 & 3,9 & 16.433 & 2,55 / 1,15 & 1.399 \\
+1 tháng, lần 2 & 3.848.695 & 0,49 / 0,15 & 3,5 & 18.189 & 2,40 / 1,02 & 1.419 \\
+3 tháng & 11.639.127 & 1,48 / 0,46 & 11,6 & 16.793 & 3,10 / 1,25 & 1.598 \\
+1 năm & \textbf{46.965.618} & 5,94 / 1,90 & \textbf{56,2} & 13.922 & 4,10 / 2,40 & \textbf{1.620} \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả \textbf{E8}: thời gian nhánh lô theo lượng lịch sử (thời gian mỗi ngày là trung vị).}
+\label{tab:ch6-e8}
+\end{table}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Không mất bản ghi, không tràn bộ nhớ:} Số dòng Bronze khớp số đo đếm riêng từ tệp nguồn ở mọi mức. RAM đỉnh chỉ tăng từ 1,4 lên 1,6~GB khi dữ liệu tăng 12 lần, vì mỗi lượt chỉ xử lý một ngày.
+  \item \textbf{Thời gian tăng nhanh hơn dữ liệu một chút:} Dữ liệu một năm gấp 12,2 lần một tháng nhưng thời gian gấp khoảng 15 lần. Thời gian xử lý \emph{mỗi ngày} dữ liệu tăng dần theo tổng lịch sử trong hồ (\textbf{B0} từ khoảng 2,5 lên 4,1~s), dù lượng dữ liệu mỗi ngày gần như không đổi. Nguyên nhân chưa được tách riêng. Hai lượt đo một tháng lệch nhau khoảng 10\%, nên các chênh lệch nhỏ hơn mức này không có ý nghĩa.
+\end{itemize}
 
 \section{Kiểm thử chịu lỗi toàn hệ thống (F1--F11)}
 
