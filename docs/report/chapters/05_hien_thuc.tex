@@ -291,7 +291,7 @@ return Pipeline(stages=stages)
 \label{fig:batch-dag}
 \end{figure}
 
-Tác vụ do bộ lịch chạy và tác vụ chạy tay bằng lệnh \code{make} đều phải lấy cùng một khóa tệp của hệ điều hành (\code{fcntl.flock}), nên trên một máy mỗi lúc chỉ có một tác vụ lô được ghi vào hồ dữ liệu và trạng thái lịch sử. Khi tiến trình giữ khóa dừng đột ngột, hệ điều hành tự nhả khóa nên không có khóa treo. Khóa này chưa có tác dụng nếu nhiều máy cùng dùng một hồ dữ liệu. Luồng nạp bù dữ liệu lịch sử (\emph{backfill}) cũng đi qua khóa này nhưng ghi vào topic Kafka và thư mục HDFS cô lập riêng, rồi chạy lần lượt \textbf{B0} $\to$ \textbf{B2} $\to$ \textbf{B3} trên dữ liệu đó (thiết kế ở Mục~\ref{sec:adr-backfill}).
+Tác vụ do bộ lịch chạy và tác vụ chạy tay bằng lệnh \code{make} đều phải lấy cùng một khóa tệp của hệ điều hành (\code{fcntl.flock}), nên trên một máy mỗi lúc chỉ có một tác vụ lô được ghi vào hồ dữ liệu và trạng thái lịch sử. Khi tiến trình giữ khóa dừng đột ngột, hệ điều hành tự nhả khóa nên không có khóa treo. Khóa này chưa có tác dụng nếu nhiều máy cùng dùng một hồ dữ liệu. Luồng nạp bù dữ liệu lịch sử (\emph{backfill}) dùng topic Kafka và thư mục HDFS cô lập riêng. Bước sinh bản tin vào Kafka không cần khóa vì chưa chạm tới hồ dữ liệu; từ bước nạp vào HDFS trở đi, các tác vụ \textbf{B0} $\to$ \textbf{B2} $\to$ \textbf{B3} trên dữ liệu đó đều chạy lần lượt dưới cùng khóa này (thiết kế ở Mục~\ref{sec:adr-backfill}).
 
 \textbf{Kiểm chứng:} Bảng~\ref{tab:ch5-batch-verify} liệt kê cách kiểm tra từng cơ chế. Kiểm thử tự động không cần dựng cụm. Cột kết quả lấy từ các lượt chạy trên cụm cục bộ (xem lại bằng \code{make batch-status}), riêng phép xóa dữ liệu cũ được thử trên một hồ dữ liệu nhỏ.
 
@@ -303,8 +303,8 @@ Tác vụ do bộ lịch chạy và tác vụ chạy tay bằng lệnh \code{mak
 \textbf{Cơ chế} & \textbf{Kiểm thử tự động} & \textbf{Kết quả khi chạy} \\
 \midrule
 Thứ tự phụ thuộc, chạy lại khi lỗi & \code{test\_batch\_scheduler.py}: 23 ca, gồm \textbf{B0} lỗi, \textbf{B2} chờ \textbf{B1}, \textbf{B3} chạy bù và giãn cách thử lại & Một chu kỳ đủ bước: \textbf{B0} 55~s, \textbf{B1} 18~s, \textbf{B2} 165~s. \textbf{B3} dừng đúng quy tắc vì mới có 2/14 ngày dữ liệu. \\
-Khóa \code{flock} & Hai tiến trình tranh khóa; \code{kill -9} tiến trình đang giữ khóa & Tác vụ chạy tay chờ hết chu kỳ của bộ lịch rồi mới chạy; ngược lại, bộ lịch cũng chờ tác vụ chạy tay. \\
-Dọn dữ liệu cũ & \code{test\_retention.py}: 5 ca; một ca Spark kiểm tra \textbf{B0} vẫn chạy sau khi xóa ngày cũ nhất & Trên hồ dữ liệu thử có 5 ngày Bronze, xóa đúng 2 ngày Bronze quá 365 ngày và giữ nguyên Silver. Cụm vận hành chưa có ngày nào quá hạn nên chưa phải xóa. \\
+Khóa \code{flock} & \code{test\_batch\_scheduler.py}: hai bên tranh khóa; \code{kill -9} tiến trình đang giữ khóa & Tác vụ chạy tay chờ hết chu kỳ của bộ lịch rồi mới chạy; ngược lại, bộ lịch cũng chờ tác vụ chạy tay. \\
+Dọn dữ liệu cũ & \code{test\_retention.py}: 5 ca; \code{test\_spark\_compact.py}: một ca kiểm tra \textbf{B0} vẫn chạy sau khi xóa ngày cũ nhất & Trên hồ dữ liệu thử có 5 ngày Bronze, xóa đúng 2 ngày Bronze quá 365 ngày và giữ nguyên Silver. Cụm vận hành chưa có ngày nào quá hạn nên chưa phải xóa. \\
 Nạp bù & \code{test\_backfill.py}: 9 ca; \code{test\_spark\_backfill.py}: 2 ca & Ba lần nạp tập \code{bf-14d} cho cùng số đếm, đạt 10/10 phép đối chiếu với bản kê. \\
 \bottomrule
 \end{tabular}
