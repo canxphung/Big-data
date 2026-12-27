@@ -1,4 +1,4 @@
-# Báo cáo Benchmark E1–E7 & Năng lực tải (A07-06, A02-06)
+# Báo cáo Benchmark E1–E8 & Năng lực tải (A07-06, A02-06)
 
 - **Script / Target tái hiện:** [`scripts/bench.py`](../../scripts/bench.py) · `make bench EXPERIMENT=E1|E2|E3|E4|ALL RUN_ID=...`
 - **Commit đo:**
@@ -182,31 +182,33 @@ Tổng dung lượng 108 volume thuộc 12 project cô lập: **`~13,42 GB`** (`
 - **Cách đo:** [`scripts/bench_users.py`](../../scripts/bench_users.py), chỉ gọi `GET` sau khi đăng nhập. Mỗi người dùng ảo mở một trang (tỉ lệ trang chính 25%, dashboard 25%, chi tiết zone 40%, cảnh báo 10%) và làm mới theo đúng chu kỳ của web. Mỗi bậc giữ 60 s, tự dừng khi lỗi vượt 5%.
 - **Điều kiện:** site thật, 3 nhà kính × 4 zone, simulator vẫn chạy ~15 msg/s. Máy đo cách site ~200 ms (`/health` do nginx trả, p50 199–205 ms ở mọi bậc), nên mọi độ trễ dưới đây đã gồm ~200 ms này.
 
-| Người dùng | Trước `b7fc3ea` (26/12): req/s · lỗi · p50 / p95 ms | `b7fc3ea` (27/12) | `9038b83` (27/12) |
-| ---: | --- | --- | --- |
-| 10 | 6,81 · 0,73% · 539 / 5.202 | 13,53 · 0% · 250 / 1.287 | 14,22 · 0% · 254 / 858 |
-| 50 | 19,73 · 6,96% · 5.503 / 10.636 (tự dừng sau 8 s) | 52,84 · 0% · 594 / 3.005 | 59,91 · 0% · 435 / 1.766 |
-| 100 | không chạy | 43,31 · 0,58% · 4.013 / 6.973 | 41,95 · 0,08% · 4.247 / 7.074 |
-| 200 | không chạy | 29,84 · 2,73% · 5.871 / 8.609 (tự dừng sau 27 s) | 30,24 · 1,65% · 5.738 / 9.927 (tự dừng) |
+| Người dùng | Trước `b7fc3ea` (26/12): req/s · lỗi · p50 / p95 ms | `b7fc3ea` (27/12) | `9038b83` (27/12) | `7ff7956` (27/12) |
+| ---: | --- | --- | --- | --- |
+| 10 | 6,81 · 0,73% · 539 / 5.202 | 13,53 · 0% · 250 / 1.287 | 14,22 · 0% · 254 / 858 | **14,78 · 0% · 255 / 342** |
+| 50 | 19,73 · 6,96% · 5.503 / 10.636 (tự dừng sau 8 s) | 52,84 · 0% · 594 / 3.005 | 59,91 · 0% · 435 / 1.766 | **68,87 · 0% · 255 / 410** |
+| 100 | không chạy | 43,31 · 0,58% · 4.013 / 6.973 | 41,95 · 0,08% · 4.247 / 7.074 | **120,32 · 0,01% · 288 / 580** |
+| 200 | không chạy | 29,84 · 2,73% · 5.871 / 8.609 (tự dừng sau 27 s) | 30,24 · 1,65% · 5.738 / 9.927 (tự dừng) | **119,79 · 0,06% · 1.377 / 2.332** |
 
-- Spark không bị ảnh hưởng: e2e p95 8,3–8,5 s và lag 0 ở mọi bậc của cả hai bản đo ngày 27/12.
-- Từ bậc 100, request còn chờ trong hàng đợi của máy đo (p95 7 s ở bậc 100, 22–23 s ở bậc 200) trước khi được gửi; bảng không gồm phần chờ này nên người dùng thật sẽ thấy chậm hơn.
+- Spark không bị ảnh hưởng: e2e p95 8,3–8,5 s và lag 0 ở mọi bậc của cả ba bản đo ngày 27/12.
+- Khi API bão hòa, request còn chờ trong hàng đợi của máy đo trước khi được gửi; bảng không gồm phần chờ này nên người dùng thật sẽ thấy chậm hơn. Hai bản trước: p95 7 s ở bậc 100, 22–23 s ở bậc 200. `7ff7956`: không chờ ở bậc 100, còn trung vị 4,4 s và p95 5,5 s ở bậc 200.
+- **Kết luận:** 100 người dùng đồng thời chạy tốt. Ở 200 người dùng lỗi vẫn thấp nhưng thông lượng đứng ở ~120 req/s.
 
 **Đo riêng từng API trên site** (6 s mỗi mức):
 
-| API × số kết nối | `b7fc3ea`: req/s · p50 ms | `9038b83`: req/s · p50 ms |
-| --- | ---: | ---: |
-| `/catalog` × 50 | 233,9 · 205 | 224,8 · 208 |
-| `/latest` × 50 | 193,6 · 239 | 188,5 · 242 |
-| `/alerts` × 30 | 16,2 · – | 61,7 · 453 |
-| `/alerts` × 60 | 24,5 · 2.118 | 63,4 · 656, thêm 239 lỗi 503 |
-| `/aggregates` 24 giờ × 10 | 2,1 · 4.017 | 2,6 · 3.118 |
-| `/zones` × 20 | 5,7 · 2.995 | 5,9 · 3.067 |
-| `/control/status` × 8 | 2,6 · 2.755 (`/catalog` kèm theo 5.232) | 5,0 · 1.383 (`/catalog` kèm theo 280) |
+| API × số kết nối | `b7fc3ea`: req/s · p50 ms | `9038b83`: req/s · p50 ms | `7ff7956`: req/s · p50 ms |
+| --- | ---: | ---: | ---: |
+| `/catalog` × 50 | 233,9 · 205 | 224,8 · 208 | 235,4 · 205 |
+| `/latest` × 50 | 193,6 · 239 | 188,5 · 242 | 189,8 · 239 |
+| `/alerts` × 30 | 16,2 · – | 61,7 · 453 | 60,0 · 470 |
+| `/alerts` × 60 | 24,5 · 2.118 | 63,4 · 656, thêm 239 lỗi 503 | 77,3 · 672, 0 lỗi |
+| `/aggregates` 24 giờ × 10 | 2,1 · 4.017 | 2,6 · 3.118 | 2,1 · 3.548 |
+| `/zones` × 20 | 5,7 · 2.995 | 5,9 · 3.067 | 63,4 · 305 |
+| `/control/status` × 8 | 2,6 · 2.755 (`/catalog` kèm theo 5.232) | 5,0 · 1.383 (`/catalog` kèm theo 280) | 24,1 · 330 (`/catalog` kèm theo 206) |
 
-- **Nguyên nhân bão hòa từ 100 người dùng:** `/zones` và `/control/status` đọc kho tài liệu `core:document_store:v1`, một key JSON phải tải và giải mã trọn vẹn mỗi lần. Luồng thu thập nền chép thêm ~1,9 MB số đo mỗi ngày vào đó. Giả lập key 13 MB (7 ngày) tốn 155 ms CPU mỗi lượt `/zones` và trần 62 req/s với 100 kết nối, sát mức đo trên site; bỏ phần chép thì 7,5 ms và 297 req/s. Kích thước key trên site là ước tính, chưa đọc trực tiếp.
+- **Nguyên nhân bão hòa từ 100 người dùng của `9038b83`:** `/zones` và `/control/status` đọc kho tài liệu `core:document_store:v1`, một key JSON phải tải và giải mã trọn vẹn mỗi lần. Luồng thu thập nền chép thêm ~1,9 MB số đo mỗi ngày vào đó. Giả lập key 13 MB (7 ngày) tốn 155 ms CPU mỗi lượt `/zones` và trần 62 req/s với 100 kết nối, sát mức đo trên site; bỏ phần chép thì 7,5 ms và 297 req/s. Kích thước key trên site là ước tính, chưa đọc trực tiếp.
 - **503 của `/alerts`:** 8 truy vấn cùng lúc cho mỗi request chạm giới hạn lưu lượng của Cosmos DB ở 60 kết nối liên tục, cao hơn nhiều nhịp `/alerts` của 200 người dùng (~6 req/s đo được khi đã bão hòa). Đã thêm chờ và hỏi lại.
-- Hai bản sửa trên chưa được đo trên site.
+- Cả hai đã sửa trong `7ff7956`.
+- **Trần còn lại (~120 req/s)** là CPU của tiến trình API duy nhất (suy ra từ CPU mỗi request đo cục bộ nhân với số request, chưa đo trực tiếp trên VM). `/aggregates` chiếm khoảng 30–40%, trong đó gần nửa là đóng gói JSON.
 
 **Giới hạn:** 5 tài khoản dùng chung cho mọi người dùng ảo; tỉ lệ trang là giả định; mỗi bậc chỉ đo một lượt.
 
@@ -235,3 +237,24 @@ Tổng dung lượng 108 volume thuộc 12 project cô lập: **`~13,42 GB`** (`
 Nhánh tốc độ ít hơn khoảng 0,6% số bản ghi; batch tính lại từ hồ dữ liệu nên đủ hơn. Nguyên nhân từng bản chênh chưa được truy.
 
 **Giới hạn:** một chu kỳ batch, một lượt đo; chưa tách được đỉnh 15,9 s là do batch hay do dao động khác của VM.
+
+---
+
+## E8 — Nhánh lô theo lượng lịch sử, dữ liệu thật NOAA USCRN
+
+- **Cách đo:** [`scripts/fetch_uscrn.py`](../../scripts/fetch_uscrn.py) tải dữ liệu, [`scripts/bench_batch.py`](../../scripts/bench_batch.py) chạy từng mức: nạp Bronze, B0, B1. Spark `local[2]`, driver 1 GB, cgroup 2 GiB như `spark_batch`. Máy 4 lõi, đĩa cục bộ, nên số đo không gồm mạng tới R2, Kafka hay Cassandra.
+
+| Mức | Số đo | Bronze / Silver | Bronze + B0 + B1 | Số đo/giây | B0 / B1 mỗi ngày (trung vị) | RAM ẩn danh đỉnh |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 tháng (6/2024) | 3.848.695 | 490 / 151 MB | 114,0 + 81,3 + 38,9 s | 16.433 | 2,55 / 1,15 s | 1.399 MB |
+| 1 tháng, lặp lại | 3.848.695 | 491 / 151 MB | 100,8 + 76,2 + 34,6 s | 18.189 | 2,40 / 1,02 s | 1.419 MB |
+| 3 tháng (4–6/2024) | 11.639.127 | 1.481 / 461 MB | 275,9 + 289,5 + 127,7 s | 16.793 | 3,10 / 1,25 s | 1.598 MB |
+| 1 năm (2024) | 46.965.618 | 5.944 / 1.902 MB | 949,9 + 1.533,5 + 890,1 s (56,2 phút) | 13.922 | 4,10 / 2,40 s | 1.620 MB |
+| 3 năm (2022–2024) | 138.452.959 | 17.544 / 5.602 MB | 2.852,7 + 6.924,3 + 5.815,2 s (259,9 phút) | 8.880 | 6,20 / 5,23 s | 1.599 MB |
+
+- Số dòng Bronze bằng số đo đếm riêng từ file nguồn ở mọi mức; 0 lần chạm OOM.
+- Số đo ngoài dải của catalog bị loại khỏi Silver: 7,04% (tháng 6), 6,15% (3 tháng), 3,98% (cả năm 2024), 4,08% (3 năm).
+- Bước nạp Bronze giữ ~2,6 s mỗi ngày dữ liệu ở mức 1 năm và 3 năm. Thời gian B0 và B1 mỗi ngày tăng theo tổng lịch sử trong hồ dù lượng dữ liệu mỗi ngày gần như không đổi: dữ liệu gấp 36 lần, tổng thời gian gấp ~70 lần.
+- Nguyên nhân nhiều khả năng là liệt kê tệp: `read_bronze` và `read_silver` mở cả thư mục rồi mới lọc theo ngày. Chưa đo tách riêng.
+
+**Giới hạn:** số đo ngoài trời ở Mỹ, không phải nhà kính, không có số đo đất. Từ mức 3 tháng trở lên, cùng máy có lúc còn chạy test, máy phát tải của E6, E7 và biên dịch báo cáo.

@@ -2,7 +2,7 @@
 
 \section{Nguồn dữ liệu và mô hình vật lý}
 
-Hợp đồng bản tin của hệ thống hỗ trợ tiếp nhận dữ liệu từ nhiều nguồn khác nhau (có trường phân biệt nguồn phát như bộ mô phỏng, bộ phát lại dữ liệu thật hay thiết bị phần cứng ngoài thực địa). Trong phạm vi hiện thực đã triển khai bốn luồng cấp dữ liệu hoạt động:
+Hợp đồng bản tin của hệ thống hỗ trợ tiếp nhận dữ liệu từ nhiều nguồn khác nhau (có trường phân biệt nguồn phát như bộ mô phỏng, bộ phát lại dữ liệu thật hay thiết bị phần cứng ngoài thực địa). Trong phạm vi hiện thực đã triển khai bốn nguồn cấp dữ liệu cho đường ống, cùng một bộ nạp ngoại tuyến số đo khí hậu USCRN chỉ dùng để đo nhánh lô (\textbf{E8}):
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{Bộ mô phỏng vật lý thời gian thực:} Sinh chuỗi thời gian gắn kết vật lý cho $G \times Z$ khu vực và cơ cấu bơm qua MQTT QoS~1, cho phép mở rộng quy mô từ vài chục luồng phát triển lên hàng nghìn luồng đo tải, đồng thời hỗ trợ chèn 8 dạng lỗi có nhãn chuẩn.
   \item \textbf{Bộ sinh dữ liệu lịch sử cô lập (\emph{backfill}):} Dùng chung mô hình vật lý và bộ sinh lỗi theo hạt giống ngẫu nhiên xác định nhưng chạy ngoại tuyến ở tốc độ cao vào kênh Kafka riêng, tạo các tập dữ liệu 14 ngày hoặc 30 ngày phục vụ kiểm thử phân tích lô và huấn luyện học máy.
@@ -25,7 +25,7 @@ trong đó $\phi_{\text{sun}}(t) = \max\!\left(0,\, \sin\frac{\pi(h - 6)}{12}\ri
 
 \section{Các tập dữ liệu sử dụng trong đề tài}
 
-Hệ thống kết hợp các tập dữ liệu tổng hợp có kiểm soát (có sẵn nhãn chuẩn để chấm điểm bất thường và huấn luyện mô hình dự báo) với tập dữ liệu cảm biến thật ngoài phòng thí nghiệm. Bảng~\ref{tab:ch3-datasets} tổng hợp năm tập dữ liệu chính cùng mục đích sử dụng tương ứng.
+Hệ thống kết hợp các tập dữ liệu tổng hợp có kiểm soát (có sẵn nhãn chuẩn để chấm điểm bất thường và huấn luyện mô hình dự báo) với dữ liệu cảm biến thật. Bảng~\ref{tab:ch3-datasets} tổng hợp sáu tập dữ liệu chính cùng mục đích sử dụng tương ứng.
 
 \begin{table}[ht]
 \centering\small\setlength{\tabcolsep}{3.5pt}
@@ -35,13 +35,14 @@ Hệ thống kết hợp các tập dữ liệu tổng hợp có kiểm soát (c
 \textbf{Tập dữ liệu} & \textbf{Nguồn \& Thời gian} & \textbf{Quy mô bản ghi} & \textbf{Lỗi / Nhãn chuẩn} & \textbf{Mục đích sử dụng} \\
 \midrule
 Tập trực tuyến (\code{demo}) & Mô phỏng vật lý ($3\times 4$, 111 luồng, liên tục) & $\approx 16{,}70\text{ msg/s}$ ($\approx 1{,}44\text{ triệu}$/ngày; ngày 06/12: 1.424.172) & Chèn 8 dạng lỗi + nhãn chuẩn kèm theo & Giám sát trực tuyến, \textbf{E2}, \textbf{E4}, kiểm thử chịu lỗi \textbf{F1--F11} \\
-Tập 14 ngày (\code{bf-14d}) & Sinh lịch sử ngoại tuyến, 17--30/11 & 20.253.920 bản thô $\to$ 20.140.896 Silver (1,06~GB) & 334.132 nhãn lỗi (trễ, trùng, gai, kẹt, mất tín hiệu) & Kiểm định phát hiện bất thường \textbf{B2} quy mô lớn \\
+Tập 14 ngày (\code{bf-14d}) & Sinh lịch sử ngoại tuyến, 17--30/11 & 20.253.920 bản thô $\to$ 20.140.896 Silver (1,06~GB) & 334.132 nhãn lỗi (trễ, trùng, gai, sai định dạng, kẹt, mất tín hiệu) & Kiểm định phát hiện bất thường \textbf{B2} quy mô lớn \\
 Tập 30 ngày (\code{bf-30d}) & Sinh lịch sử ngoại tuyến, 01--30/10 & 43.389.770 bản thô $\to$ 43.148.159 Silver (2,30~GB) $\to$ 102.168 mẫu 5 phút & 713.848 nhãn chuẩn đầy đủ & Huấn luyện và đánh giá mô hình dự báo \textbf{B3} (19/5/6 ngày) \\
 \code{intel-lab-\allowbreak 2004} & Intel Berkeley Lab \cite{intel2004}, 28/02--03/04/2004 & 2.313.682 dòng gốc (54 nút); tập con 12 nút: 711.874 dòng (2.135.468 tin) & Lỗi phần cứng thật: 15,93\% nhiệt độ và 11,51\% độ ẩm ngoài dải & Kiểm chứng phát lại MQTT, lọc bản ghi lỗi và mất gói thực tế \\
 \code{agc-2019} & Autonomous Greenhouse Challenge \cite{agc2019}, 16/12/2019--30/05/2020 & 286.662 dòng 5 phút (6 khoang) $\to$ 2.251.035 tin; đã phát 1.202.241 tin (88 ngày đầu) & Lỗi thật: 5 giá trị ngoài dải ($\text{CO}_2$ $-499$~ppm, độ ẩm âm); 4,8\% ô vùng rễ trống & Kiểm chứng toàn cụm 45,5 giờ trên dữ liệu nhà kính thật (Mục~\ref{sec:ch6-agc}) \\
+\code{uscrn-\allowbreak subhourly01} & Mạng trạm khí hậu USCRN của NOAA \cite{uscrn2013}, 2022--2024 & 49.686.000 dòng 5 phút từ 475 tệp trạm--năm (6,71~GB); 160 trạm, 138.452.959 số đo, riêng năm 2024 là 46.965.618 & Lỗi thật; 4,08\% số đo ngoài dải của danh mục & Đo nhánh lô theo lượng lịch sử \textbf{E8} (Mục~\ref{sec:ch6-e8}) \\
 \bottomrule
 \end{tabular}
-\caption{Tổng hợp năm tập dữ liệu tổng hợp và thực tế sử dụng trong đề tài.}
+\caption{Tổng hợp sáu tập dữ liệu tổng hợp và thực tế sử dụng trong đề tài.}
 \label{tab:ch3-datasets}
 \end{table}
 
@@ -59,6 +60,13 @@ Bộ dữ liệu của cuộc thi Autonomous Greenhouse Challenge lần thứ ha
   \item \textbf{Ánh xạ sang danh mục cảm biến:} Nhiệt độ, độ ẩm không khí và $\text{CO}_2$ lấy trực tiếp từ tệp khí hậu; ánh sáng được quy đổi từ tổng bức xạ quang hợp (PAR) theo hệ số xấp xỉ 54~lux cho mỗi $\mu\text{mol/m}^2\text{/s}$ nên chỉ là giá trị ước lượng; pH lấy từ nước thoát của giá thể; độ ẩm, độ dẫn điện (EC) và nhiệt độ vùng rễ lấy từ cảm biến đặt trong tấm rockwool. Bộ dữ liệu không có mực nước bồn và lưu lượng tưới tức thời nên chỉ phủ 8/10 loại cảm biến. Mỗi khoang được gán thành một khu vực: \code{gh21/z1--z4} và \code{gh22/z1--z2}.
   \item \textbf{Lỗi và khoảng trống thật:} Bộ nạp bỏ 192 dòng không có giá trị nào, giữ lại 286.662 dòng. Khoảng 4,8\% ô của cảm biến vùng rễ bị trống (13.889 ô mỗi đại lượng), phần khí hậu có 426 ô trống. Khoang \emph{Reference} chứa 5 giá trị ngoài dải vật lý ($\text{CO}_2 = -499$~ppm hai lần và độ ẩm $-14{,}3$, $-19{,}7$, $-22{,}2\%$); các giá trị này được phát nguyên văn để đường ống tự gắn nhãn \code{out\_of\_range}.
   \item \textbf{Nhịp phát:} Mặc định phát nhanh gấp 60 lần, tức mỗi dòng 5 phút gốc được phát sau 5~s, khớp chu kỳ cảm biến nhiệt độ của danh mục. Cả vụ tạo 2.251.035 bản tin trong khoảng 66,4 giờ, tương đương 9,4 bản tin/giây. Do tệp gốc không ghi múi giờ, thời gian sự kiện được lấy theo giờ thực lúc phát.
+\end{itemize}
+
+\textbf{Đặc tính thực tế của tập dữ liệu USCRN:}
+Mạng trạm khí hậu tham chiếu của Cơ quan Khí quyển và Đại dương Hoa Kỳ (NOAA) \cite{uscrn2013} công bố số đo đều 5 phút, mỗi trạm một tệp mỗi năm. Đây là số đo \emph{ngoài trời}, không phải nhà kính, nên đề tài chỉ dùng để thử nhánh lô với lượng dữ liệu thật lớn, không dùng để kết luận về cây trồng:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Ánh xạ sang danh mục cảm biến:} Nhiệt độ và độ ẩm không khí lấy trực tiếp; ánh sáng quy đổi từ bức xạ mặt trời theo hệ số 122~lux cho mỗi $\text{W/m}^2$ \cite{michael2020}. Sản phẩm 5 phút không có số đo đất. Ô trống được bỏ qua, mọi giá trị khác giữ nguyên văn.
+  \item \textbf{Giá trị ngoài dải:} Nắng trên khoảng 537~$\text{W/m}^2$ vượt trần 65.535~lux của danh mục nên bị gắn nhãn \code{out\_of\_range}. Tính trên cả ba đại lượng, số đo ngoài dải chiếm 4,08\% cả ba năm, 3,98\% năm 2024 và 7,04\% riêng tháng 6/2024; các bản ghi này vẫn nằm ở Bronze và bị loại khỏi Silver.
 \end{itemize}
 
 \section{Mô hình tô-pô và phân nhóm 10 loại cảm biến}
@@ -90,7 +98,7 @@ Giá thể / Đất chậm & Nhiệt độ đất (30~s), độ pH đất, độ
 
 Mọi giao tiếp xuyên tầng tuân thủ hợp đồng JSON Schema thống nhất:
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Bản tin gốc từ thiết bị (\code{sensor\_event.v1}):} Gồm phiên bản lược đồ, mã định danh thông điệp ổn định qua mọi lần thử lại (dùng để khử trùng), mã thiết bị, mã nhà kính/khu vực, phạm vi đo, loại cảm biến, giá trị, đơn vị, dấu thời gian sự kiện theo chuẩn UTC, số thứ tự gói và mã phiên khởi động thiết bị.
+  \item \textbf{Bản tin gốc từ thiết bị (\code{sensor\_event.v1}):} Gồm phiên bản lược đồ, mã thông điệp giữ nguyên qua mọi lần thử lại, mã thiết bị, mã nhà kính/khu vực, phạm vi đo, loại cảm biến, giá trị, đơn vị, dấu thời gian sự kiện theo chuẩn UTC, số thứ tự gói và mã phiên khởi động thiết bị. Khử trùng dựa trên bộ ba mã thiết bị, mã phiên khởi động và mã thông điệp, vì mã thông điệp do thiết bị tự đặt và có thể trùng giữa hai thiết bị.
   \item \textbf{Vỏ bọc thu nhận (\code{raw\_envelope.v1}):} Tại cầu nối thu nhận, nội dung nguyên bản từ MQTT (kể cả chuỗi JSON hỏng hoặc lỗi mã hóa ký tự) được giữ nguyên và bọc thêm thời điểm tiếp nhận, kênh thu nhận, chủ đề MQTT gốc, cờ trùng lặp và thông tin lỗi giải mã nếu có.
 \end{itemize}
 
@@ -136,12 +144,12 @@ Thử nghiệm \code{r2000} & $30 \times 6 \times 8$ & 1.650 & 1.992,00 & 172.10
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{4 lỗi điểm rời rạc:}
     \begin{itemize}
-      \item \emph{Gai đột biến (spike, tỷ lệ 0,001):} cộng hoặc trừ $5\sigma_s$, tức gấp 5 lần độ lệch chuẩn nhiễu của cảm biến (90\% nằm trong khoảng hợp lệ để kiểm thử thuật toán phát hiện bất thường ở tầng lô; 10\% cố ý vượt khoảng hợp lệ để kích hoạt cảnh báo thời gian thực).
+      \item \emph{Gai đột biến (spike, tỷ lệ 0,001):} cộng hoặc trừ $5\delta_s$, trong đó $\delta_s$ là mức biến thiên ngắn hạn đặt sẵn cho từng loại cảm biến, lớn hơn nhiều nhiễu đo $\sigma_s$ ở trên (ví dụ $\delta_s = 1^\circ\text{C}$ với nhiệt độ, tức gai $\pm 5^\circ\text{C}$; $2\%$ với độ ẩm đất và $40\text{ ppm}$ với $\text{CO}_2$) (90\% nằm trong khoảng hợp lệ để kiểm thử thuật toán phát hiện bất thường ở tầng lô; 10\% cố ý vượt khoảng hợp lệ để kích hoạt cảnh báo thời gian thực).
       \item \emph{Trùng lặp (duplicate, tỷ lệ 0,005):} phát lại cùng mã thông điệp sau độ trễ 0--10~s để kiểm thử khử trùng.
       \item \emph{Đến muộn (late, tỷ lệ 0,01):} giữ nguyên dấu thời gian đo nhưng trì hoãn gửi từ 30--300~s (vượt qua ngưỡng watermark 2 phút ở một phần bản ghi).
       \item \emph{Sai định dạng (malformed, tỷ lệ 0,0005):} chia đều thành cắt cụt JSON, thiếu trường bắt buộc hoặc sai đơn vị đo (ví dụ độ F thay vì độ C).
     \end{itemize}
-  \item \textbf{4 lỗi kéo dài theo đợt:}
+  \item \textbf{4 lỗi kéo dài theo đợt} (hai lỗi bơm và rò rỉ mặc định chỉ được chèn bằng lệnh, không xuất hiện ngẫu nhiên)\textbf{:}
     \begin{itemize}
       \item \emph{Kẹt giá trị (stuck, 900~s):} khóa giá trị cảm biến đứng yên để kiểm tra luật phát hiện cảm biến kẹt.
       \item \emph{Ngắt kết nối nút (dropout, 120--300~s):} dừng gửi toàn bộ cảm biến của một nút để kiểm chứng cảnh báo mất tín hiệu và gắn cờ dữ liệu cũ.
@@ -150,7 +158,7 @@ Thử nghiệm \code{r2000} & $30 \times 6 \times 8$ & 1.650 & 1.992,00 & 172.10
     \end{itemize}
 \end{enumerate}
 
-Song song với cơ chế tạo lỗi, bộ kiểm tra hợp lệ dùng chung cho cả nhánh luồng và nhánh lô thực hiện 10 bước kiểm soát: kiểm tra cấu trúc vỏ bọc, giải mã JSON/UTF-8 và giới hạn kích thước gói tin, kiểm tra đầy đủ trường và phiên bản lược đồ, đối chiếu loại cảm biến, phạm vi đo và đơn vị chuẩn trong danh mục, kiểm tra khoảng giá trị vật lý hợp lệ, và xác thực dấu thời gian hợp lệ (không thiếu múi giờ, không vượt quá thời điểm hiện tại hơn 60~s).
+Song song với cơ chế tạo lỗi, bộ kiểm tra hợp lệ dùng chung cho cả nhánh luồng và nhánh lô gắn cho mỗi bản ghi hỏng một trong 15 mã lỗi, qua các bước: kiểm tra cấu trúc vỏ bọc, giải mã JSON/UTF-8 và giới hạn kích thước gói tin, kiểm tra đầy đủ trường và phiên bản lược đồ, đối chiếu loại cảm biến, phạm vi đo và đơn vị chuẩn trong danh mục, đối chiếu mã thiết bị với chủ đề MQTT đã gửi, kiểm tra khoảng giá trị vật lý hợp lệ, và xác thực dấu thời gian hợp lệ (không thiếu múi giờ, không vượt quá thời điểm hiện tại hơn 60~s).
 
 \section{Yêu cầu chức năng}
 

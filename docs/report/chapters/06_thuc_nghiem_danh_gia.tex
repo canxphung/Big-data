@@ -1,6 +1,6 @@
 \chapter{Triển khai, thực nghiệm và đánh giá}
 
-Chương này trình bày kết quả triển khai thực tế, chuỗi thực nghiệm hiệu năng (\textbf{E1--E5}), kiểm thử chịu lỗi (\textbf{F1--F11}), kiểm chứng dài ngày trên dữ liệu nhà kính thật AGC 2019, đánh giá chất lượng phân tích (\textbf{B2--B3}), đo đạc tài nguyên và bảng đối chiếu cuối cùng với các mục tiêu đặt ra tại Chương~1.
+Chương này trình bày kết quả triển khai thực tế, chuỗi thực nghiệm hiệu năng (\textbf{E1--E8}, gồm cả thử nghiệm nhiều người dùng đồng thời và đo kiến trúc Lambda tổng thể), kiểm thử chịu lỗi (\textbf{F1--F11}), kiểm chứng dài ngày trên dữ liệu nhà kính thật AGC 2019, đánh giá chất lượng phân tích (\textbf{B2--B3}), đo đạc tài nguyên và bảng đối chiếu cuối cùng với các mục tiêu đặt ra tại Chương~1.
 
 \section{Môi trường triển khai và vận hành trực quan}
 
@@ -8,7 +8,7 @@ Hệ thống được triển khai và đo kiểm trên máy chủ Linux x86\_64
 
 Hình~\ref{fig:ui-bigdata-screens} và Hình~\ref{fig:ui-hdfs-live} minh họa giao diện giám sát vận hành trực quan trên web cùng giao diện quản trị NameNode của HDFS đang hoạt động thực tế. Trên màn hình chi tiết khu vực (Hình~\ref{fig:ui-bigdata-screens}b), đồ thị nhiệt độ cho thấy rõ một gai lỗi đột biến được bắt giữ và hiển thị theo thời gian thực ngay trong vùng ngưỡng xanh.
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \begin{subfigure}[b]{0.49\textwidth}
   \includegraphics[width=\textwidth]{\figpath/ui_bigdata_p1.png}
@@ -34,7 +34,7 @@ Hình~\ref{fig:ui-bigdata-screens} và Hình~\ref{fig:ui-hdfs-live} minh họa g
 \label{fig:ui-bigdata-screens}
 \end{figure}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \begin{subfigure}[b]{0.49\textwidth}
   \includegraphics[width=\textwidth]{\figpath/ui_hdfs_overview.png}
@@ -49,9 +49,9 @@ Hình~\ref{fig:ui-bigdata-screens} và Hình~\ref{fig:ui-hdfs-live} minh họa g
 \label{fig:ui-hdfs-live}
 \end{figure}
 
-\section{Đánh giá hiệu năng (E1--E5)}
+\section{Đánh giá hiệu năng (E1--E8)}
 
-Các phép đo hiệu năng \textbf{E1--E5} được thực thi tự động trên môi trường cô lập khi ứng dụng xử lý luồng đặt giới hạn bộ nhớ 3~GiB (trước khi nâng trần bộ nhớ hiện hành lên 4~GiB theo kết luận phân tích tài nguyên ở Mục~\ref{sec:ch6-resources}).
+Các phép đo hiệu năng \textbf{E1--E5} được thực thi tự động trên cụm cục bộ (riêng \textbf{E4} chỉ đọc trên cụm chính, các phép đo còn lại chạy ở môi trường cô lập) khi ứng dụng xử lý luồng đặt giới hạn bộ nhớ 3~GiB (trước khi nâng trần bộ nhớ hiện hành lên 4~GiB theo kết luận phân tích tài nguyên ở Mục~\ref{sec:ch6-resources}). Hai phép đo \textbf{E6} và \textbf{E7} chạy trên bản triển khai đám mây đang hoạt động (Mục~\ref{sec:ch4-deploy}), còn \textbf{E8} chạy riêng nhánh lô.
 
 \subsection{E1 — Thang thông lượng từ 100 đến 5.000 msg/s}
 Mỗi bậc tải được làm nóng 2 phút rồi đo liên tục trong 5 phút; bậc tải ổn định cao nhất được chạy xác nhận lại trong 15 phút. Ký hiệu tô-pô $G \times Z \times k$ biểu thị số nhà kính, số khu vực mỗi nhà kính và hệ số tăng tốc tần suất gửi $k$ (nhịp gửi nhanh gấp $k$ lần mặc định). Bảng~\ref{tab:ch6-e1} và Hình~\ref{fig:e1-bench} cho thấy hệ thống duy trì độ trễ đầu-cuối ổn định tới mức gần 2.000 bản ghi/giây, sau đó xuất hiện điểm nghẽn khi thử đẩy lên 5.000 bản ghi/giây.
@@ -75,14 +75,14 @@ Mỗi bậc tải được làm nóng 2 phút rồi đo liên tục trong 5 phú
 \label{tab:ch6-e1}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.98\textwidth]{\figpath/fig_e1_throughput_latency.pdf}
 \caption{Thực nghiệm \textbf{E1}: Lưu lượng vào Kafka so với mức danh nghĩa (trái) và độ trễ ingest/E2E (phải).}
 \label{fig:e1-bench}
 \end{figure}
 
-\textbf{Phân tích điểm nghẽn ở mức 5.000 msg/s:} Khi chạy thử tạo dữ liệu ra đầu ra chuẩn không qua mạng, bộ mô phỏng đạt đúng 4.980,77 msg/s. Tuy nhiên khi phát thực tế qua MQTT QoS~1, bộ phát đơn tiến trình bị bão hòa CPU ở mức trung bình 142,1\% (tốn 103,8~s đồng hồ thực để phát xong 1 phút chu kỳ mô phỏng), chỉ đẩy vào Kafka được \textbf{2.973,37 msg/s} (đạt 59,7\% mức danh nghĩa). Khi kéo dài bài thử mức 5.000 msg/s sang 15 phút, ứng dụng xử lý luồng sử dụng trung bình 476,4\% CPU và chạm trần RAM 3~GiB nên xảy ra 2 lần khởi động lại. Ngược lại, ở mức \textbf{1.994,72 msg/s} (\code{r2000} chạy 15 phút), hệ thống vận hành ổn định: không khởi động lại, không tràn bộ nhớ, độ dốc tồn đọng bằng 0 và độ trễ đầu-cuối đạt p95 là \textbf{6,93~s}.
+\textbf{Phân tích điểm nghẽn ở mức 5.000 msg/s:} Khi chạy thử tạo dữ liệu ra đầu ra chuẩn không qua mạng, bộ mô phỏng đạt đúng 4.980,77 msg/s. Tuy nhiên khi phát thực tế qua MQTT QoS~1, bộ phát đơn tiến trình bị bão hòa CPU ở mức trung bình 142,1\% (tốn 103,8~s đồng hồ thực để phát xong 1 phút chu kỳ mô phỏng), chỉ đẩy vào Kafka được \textbf{2.973,37 msg/s} (đạt 59,7\% mức danh nghĩa). Cũng ở lượt 5 phút này, ứng dụng xử lý luồng dùng trung bình 476,4\% CPU và chạm trần RAM 3~GiB; khi kéo dài bài thử sang 15 phút, ứng dụng này khởi động lại 2 lần. Ngược lại, ở mức \textbf{1.994,72 msg/s} (\code{r2000} chạy 15 phút), hệ thống vận hành ổn định: không khởi động lại, không tràn bộ nhớ, độ dốc tồn đọng bằng 0 và độ trễ đầu-cuối đạt p95 là \textbf{6,93~s}.
 
 \subsection{E2 — Đánh đổi độ trễ và CPU theo chu kỳ kích hoạt}
 Bài đo thực hiện trên cấu hình mặc định ($3\times 4$, 16,7~msg/s) trong 600~s cho mỗi mức chu kỳ kích hoạt (1~s, 5~s và 10~s). Bảng~\ref{tab:ch6-e2} và Hình~\ref{fig:e2-bench} chứng minh chu kỳ \textbf{5~s} là điểm cân bằng hợp lý nhất: mức này giảm hơn một nửa CPU so với chu kỳ 1~s (80,7\% so với 166,2\%) trong khi vẫn giữ độ trễ đầu-cuối tại \textbf{p95 = 7,08~s} (đạt mục tiêu $\le 10\text{ s}$ và bảo đảm cộng thêm tối đa 5~s chu kỳ làm mới giao diện vẫn thấp hơn ngưỡng mất tín hiệu 15~s). Ngược lại, chu kỳ 10~s đẩy độ trễ p95 lên 13,05~s, vượt mục tiêu 10~s và áp sát ngưỡng mất tín hiệu.
@@ -103,7 +103,7 @@ Bài đo thực hiện trên cấu hình mặc định ($3\times 4$, 16,7~msg/s)
 \label{tab:ch6-e2}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.78\textwidth]{\figpath/fig_e2_trigger_latency.pdf}
 \caption{Thực nghiệm \textbf{E2}: Đánh đổi giữa độ trễ đầu-cuối (ms) và mức tiêu thụ CPU của Spark Streaming.}
@@ -111,16 +111,16 @@ Bài đo thực hiện trên cấu hình mặc định ($3\times 4$, 16,7~msg/s)
 \end{figure}
 
 \subsection{E3 — Khả năng mở rộng luồng xử lý (\code{local[2]} vs.\ \code{local[4]})}
-Thực nghiệm đo trên mức tải cao khoảng 2.000~msg/s với 6 phân vùng Kafka nhằm kiểm tra biên an toàn thời gian xử lý so với chu kỳ kích hoạt 5.000~ms. Chuyển từ 2 luồng xử lý sang 4 luồng xử lý giúp rút ngắn thời gian trung bình mỗi đợt của luồng ghi Cassandra (\textbf{Q2}) từ 3.746~ms (đỉnh 5.461~ms) xuống còn 2.630~ms (đỉnh 3.239~ms, giảm \textbf{29,8\%}), và rút ngắn luồng cảnh báo (\textbf{Q4}) từ 4.844~ms (đỉnh 6.267~ms) xuống 3.693~ms (đỉnh 4.783~ms, giảm \textbf{23,8\%}), đưa toàn bộ các đợt xử lý về dưới ngưỡng 5.000~ms. Phép thử thay đổi số phân vùng Kafka sang 3 và 12 chưa được thực hiện trong phạm vi hiện tại.
+Thực nghiệm đo trên mức tải cao khoảng 2.000~msg/s với 6 phân vùng Kafka nhằm kiểm tra biên an toàn thời gian xử lý so với chu kỳ kích hoạt 5.000~ms. Chuyển từ 2 luồng xử lý sang 4 luồng xử lý giúp rút ngắn thời gian trung bình mỗi đợt của luồng ghi Cassandra (\textbf{Q2}) từ 3.746~ms (đỉnh 5.461~ms) xuống còn 2.630~ms (đỉnh 3.239~ms, giảm \textbf{29,8\%}), và rút ngắn luồng cảnh báo (\textbf{Q4}) từ 4.844~ms (đỉnh 6.267~ms) xuống 3.693~ms (đỉnh 4.783~ms, giảm \textbf{23,8\%}), đưa toàn bộ các đợt xử lý về dưới ngưỡng 5.000~ms. Độ trễ đầu-cuối không giảm theo (p95 7.143~ms với 2 luồng, 7.447~ms với 4 luồng), nên lợi ích đo được là biên an toàn của mỗi đợt xử lý chứ không phải độ trễ. Phép thử thay đổi số phân vùng Kafka sang 3 và 12 chưa được thực hiện trong phạm vi hiện tại.
 
 \subsection{E4 — Đối chiếu lưu trữ 4 chặng và độ trễ truy vấn}
 Phép đo kiểm đếm toàn vẹn dữ liệu trên một ngày UTC đã khép hoàn chỉnh (06/12/2026) và so sánh hiệu năng truy vấn qua 20 cửa sổ 1 giờ (khoảng 720 dòng/cửa sổ). Hình~\ref{fig:e4-bench} cho thấy kết quả hai phần rõ rệt:
 \begin{itemize}[leftmargin=1.5em]
   \item \textbf{Toàn vẹn và tỷ lệ nén qua 4 chặng:} Kafka lưu đúng \textbf{1.424.172 bản tin} (276,98~B/bản ghi), gồm 1.423.641 bản hợp lệ và 531 bản lỗi. Tầng HDFS Bronze giữ nguyên toàn bộ \textbf{1.424.172 dòng} (242,86~B/bản ghi, 0 thất thoát). Sau khi \textbf{B0} loại bỏ 531 bản ghi lỗi và khử 4.434 bản sao trùng lặp, tầng HDFS Silver còn \textbf{1.419.207 bản ghi} với kích thước chỉ \textbf{57,63~B/bản ghi} (giảm 4,8 lần so với Kafka). Số dòng tại bảng chuỗi thời gian Cassandra khớp chính xác \textbf{1.419.207 dòng} (64,97~B/bản ghi tính gộp 5 ngày).
-  \item \textbf{Độ trễ truy vấn API so với Spark SQL:} Trên cả 20 cửa sổ kiểm tra, số dòng trả về giữa hai phương thức khớp nhau hoàn toàn. Truy vấn qua API trên Cassandra đạt \textbf{p95 = 17,84~ms} ở lượt ấm (trung vị 15,84~ms; lần đầu lạnh p95 là 21,36~ms), nhanh hơn khoảng \textbf{13 lần} so với Spark SQL quét trực tiếp Parquet trên Silver (đạt \textbf{p95 = 239,37~ms} ở lượt ấm và 255,28~ms ở lượt đầu, chưa kể 962,78~ms khởi tạo JVM ban đầu).
+  \item \textbf{Độ trễ truy vấn API so với Spark SQL:} Trên cả 20 cửa sổ kiểm tra, số dòng trả về giữa hai phương thức khớp nhau hoàn toàn. Truy vấn qua API trên Cassandra đạt \textbf{p95 = 17,84~ms} ở lượt ấm (trung vị 15,84~ms; lần đầu lạnh p95 là 21,36~ms), nhanh hơn khoảng \textbf{13 lần} so với Spark SQL quét trực tiếp Parquet trên Silver (đạt \textbf{p95 = 239,37~ms} ở lượt ấm và 255,28~ms ở lượt đầu, chưa kể 962,78~ms khởi tạo JVM ban đầu). Các truy vấn này gửi lần lượt từ cùng máy chủ; độ trễ khi có nhiều người dùng qua mạng được đo ở \textbf{E6}.
 \end{itemize}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.98\textwidth]{\figpath/fig_e4_storage_query.pdf}
 \caption{Thực nghiệm \textbf{E4}: Chi phí dung lượng mỗi bản ghi qua 4 chặng (trái) và độ trễ truy vấn 20 cửa sổ (phải).}
@@ -130,6 +130,88 @@ Phép đo kiểm đếm toàn vẹn dữ liệu trên một ngày UTC đã khép
 \subsection{E5 — Phục hồi sau dừng đột ngột tiến trình xử lý luồng}
 Khi dừng đột ngột (\code{SIGKILL}) container xử lý luồng và chờ 2 phút để tích lũy 2.023 bản ghi tồn đọng rồi khởi động lại với checkpoint lưu bền, hệ thống tự động bắt kịp toàn bộ tồn đọng trong \textbf{40,62~s} (đạt mục tiêu $< 60\text{ s}$). Kiểm tra đối chiếu sau phục hồi xác nhận 4.064/4.064 bản ghi khớp hoàn toàn (0 thiếu, 0 trùng) và toàn bộ 111/111 khóa trạng thái mới nhất trên Redis không bị lùi thời gian.
 
+\subsection{E6 — Nhiều người dùng đồng thời}
+\label{sec:ch6-e6}
+Mỗi người dùng ảo đăng nhập, mở một trang (trang chính 25\%, dashboard 25\%, chi tiết khu vực 40\%, cảnh báo 10\%) và làm mới dữ liệu theo đúng chu kỳ của giao diện web; mỗi bậc giữ 60~s, chỉ gọi API đọc và tự dừng khi lỗi vượt 5\%. Máy đo cách máy chủ khoảng 200~ms đường truyền nên mọi độ trễ dưới đây đã gồm khoảng này. Phép đo được lặp lại sau mỗi lần sửa điểm nghẽn mà chính nó phát hiện (Bảng~\ref{tab:ch6-e6}).
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{R{1.7cm}L{4.1cm}L{4.1cm}L{4.1cm}}
+\toprule
+\textbf{Người dùng} & \textbf{Trước khi sửa} & \textbf{Sau lần sửa 1 và 2} & \textbf{Sau lần sửa 3} \\
+\midrule
+10 & 6,8 yc/s; 0,73\%; 5.202~ms & 14,2 yc/s; 0\%; 858~ms & \textbf{14,8 yc/s; 0\%; 342~ms} \\
+50 & 19,7 yc/s; 6,96\%; 10.636~ms (tự dừng) & 59,9 yc/s; 0\%; 1.766~ms & \textbf{68,9 yc/s; 0\%; 410~ms} \\
+100 & không chạy & 42,0 yc/s; 0,08\%; 7.074~ms & \textbf{120,3 yc/s; 0,01\%; 580~ms} \\
+200 & không chạy & 30,2 yc/s; 1,65\%; 9.927~ms (tự dừng) & \textbf{119,8 yc/s; 0,06\%; 2.332~ms} \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả \textbf{E6}: thông lượng (yêu cầu/giây), tỷ lệ lỗi và độ trễ p95 theo số người dùng đồng thời.}
+\label{tab:ch6-e6}
+\end{table}
+
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Sửa lần 1 và 2 — các lượt đi về tuần tự:} API quét toàn bộ Redis để tìm khu vực và hỏi cảnh báo lần lượt từng ngày, trong khi mỗi lượt tới dịch vụ đám mây mất hàng chục mili giây; 25 hàm xử lý gọi I/O đồng bộ ngay trên vòng lặp sự kiện làm mọi yêu cầu khác phải chờ. Các truy vấn được gộp hoặc chạy song song, các hàm này chuyển sang nhóm luồng riêng.
+  \item \textbf{Sửa lần 3 — khóa Redis phình theo thời gian:} Một tác vụ nền chép mọi số đo vào khóa JSON dùng chung cho cấu hình (ước tính 1,9~MB mỗi ngày) mà không nơi nào đọc lại. Mỗi lần mở danh sách khu vực phải tải và giải mã trọn khóa này. Bỏ việc chép giúp thông lượng ở 100 người dùng tăng gần 3 lần.
+\end{enumerate}
+
+Sau ba lần sửa, hệ thống phục vụ \textbf{100 người dùng đồng thời với p95 dưới 0,6~s}. Ở 200 người dùng, tỷ lệ lỗi vẫn chỉ 0,06\% nhưng thông lượng không tăng thêm, và yêu cầu còn chờ thêm trung vị 4,4~s ở phía máy đo trước khi được gửi (không tính trong bảng): trần hiện tại khoảng 120 yêu cầu/giây, do API chạy một tiến trình. Nhánh tốc độ không bị ảnh hưởng ở mọi bậc (p95 đầu-cuối 8,3--8,5~s, tồn đọng bằng 0). Giới hạn của phép đo: 5 tài khoản dùng chung, tỷ lệ trang là giả định và mỗi bậc đo một lượt.
+
+\subsection{E7 — Hai nhánh Lambda cùng chạy dưới tải người dùng}
+\label{sec:ch6-e7}
+Phép đo giữ 50 người dùng ảo trong 14 phút trên bản triển khai đám mây, trùm lên một chu kỳ xử lý lô hằng giờ (đo trước lần sửa 2 và 3 của \textbf{E6}), để trả lời câu hỏi mà các bài đo từng thành phần không trả lời được: nhánh lô, nhánh tốc độ và tầng phục vụ có làm chậm nhau không.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{4.4cm}R{3.0cm}R{4.6cm}R{2.0cm}}
+\toprule
+\textbf{Giai đoạn} & \textbf{API p50 / p95 (ms)} & \textbf{E2E p95 của Spark, trung vị / cao nhất (ms)} & \textbf{Tồn đọng} \\
+\midrule
+Trước khi lô chạy & 492 / 2.730 & 8.417 / 8.696 & 0 \\
+Trong lúc lô chạy (7,7 phút) & 432 / 2.560 & 8.427 / \textbf{15.908} & 0 \\
+Sau khi lô xong & 712 / 4.646 & 8.310 / 9.209 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả \textbf{E7}: 50 người dùng đồng thời trước, trong và sau một chu kỳ xử lý lô.}
+\label{tab:ch6-e7}
+\end{table}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Tầng phục vụ:} 40.899 yêu cầu, 48,6 yêu cầu/giây, 11 lỗi (0,03\%), tất cả là truy vấn chuỗi tổng hợp 1 phút kéo dài quá 15~s.
+  \item \textbf{Nhánh tốc độ:} Độ trễ p95 vọt lên 15,9~s trong khoảng 2 phút đầu của chu kỳ lô rồi tự về 8,4~s, không tồn đọng. Mới đo một chu kỳ nên chưa khẳng định được đỉnh này do nhánh lô gây ra.
+  \item \textbf{Nhánh lô:} Từ sự kiện mới nhất đọc được tới lúc ghi kết quả mất 7,7 phút, tương đương chu kỳ liền trước không có tải (7,8 phút).
+  \item \textbf{Hai nhánh cho kết quả khớp nhau:} Trên 36 chuỗi (12 khu vực $\times$ nhiệt độ, độ ẩm đất, $\text{CO}_2$) của ngày 26/12/2026, giá trị trung bình ngày của hai nhánh lệch trung bình 0,007\% (lớn nhất 0,037\%), giá trị nhỏ nhất và lớn nhất khớp cả 36 chuỗi. Nhánh tốc độ có 410.667 bản ghi, ít hơn 0,64\% so với 413.303 của nhánh lô; ngày 25/12 thiếu 0,62\%. Đây là vai trò bù chính xác của nhánh lô trong kiến trúc Lambda, dù nguyên nhân từng bản ghi thiếu chưa được truy.
+\end{itemize}
+
+\subsection{E8 — Nhánh lô theo lượng lịch sử với dữ liệu thật}
+\label{sec:ch6-e8}
+Phép đo chạy đúng mã của nhánh lô (kiểm tra bản tin vào Bronze, \textbf{B0} sang Silver, \textbf{B1} thống kê ngày) trên dữ liệu USCRN với khoảng thời gian dài dần, trong giới hạn bộ nhớ 2~GiB và \code{local[2]} như dịch vụ lô khi triển khai. Dữ liệu nằm trên đĩa cục bộ của một máy 4 lõi có lúc chạy thêm việc khác, nên kết quả cho biết thời gian \emph{tăng thế nào} theo dữ liệu, không phải tốc độ tuyệt đối trên máy chủ, và không gồm Kafka hay Cassandra.
+
+\begin{table}[ht]
+\centering\small\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{tabular}{L{2.6cm}R{2.0cm}R{2.3cm}R{1.7cm}R{1.9cm}R{2.1cm}R{1.7cm}}
+\toprule
+\textbf{Khoảng dữ liệu} & \textbf{Số đo} & \textbf{Bronze / Silver (GB)} & \textbf{Tổng (phút)} & \textbf{Số đo/giây} & \textbf{B0 / B1 mỗi ngày (s)} & \textbf{RAM đỉnh (MB)} \\
+\midrule
+1 tháng, lần 1 & 3.848.695 & 0,49 / 0,15 & 3,9 & 16.433 & 2,55 / 1,15 & 1.399 \\
+1 tháng, lần 2 & 3.848.695 & 0,49 / 0,15 & 3,5 & 18.189 & 2,40 / 1,02 & 1.419 \\
+3 tháng & 11.639.127 & 1,48 / 0,46 & 11,6 & 16.793 & 3,10 / 1,25 & 1.598 \\
+1 năm & 46.965.618 & 5,94 / 1,90 & 56,2 & 13.922 & 4,10 / 2,40 & \textbf{1.620} \\
+3 năm & \textbf{138.452.959} & 17,54 / 5,60 & \textbf{259,9} & 8.880 & 6,20 / 5,23 & 1.599 \\
+\bottomrule
+\end{tabular}
+\caption{Kết quả \textbf{E8}: thời gian nhánh lô theo lượng lịch sử (thời gian mỗi ngày là trung vị).}
+\label{tab:ch6-e8}
+\end{table}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Không mất bản ghi, không tràn bộ nhớ:} Số dòng Bronze khớp số đo đếm riêng từ tệp nguồn ở mọi mức. RAM đỉnh chỉ tăng từ 1,4 lên 1,6~GB khi dữ liệu tăng 36 lần, vì mỗi lượt chỉ xử lý một ngày.
+  \item \textbf{Thời gian tăng nhanh hơn dữ liệu:} So với một tháng, dữ liệu một năm gấp 12,2 lần và thời gian gấp khoảng 15 lần; dữ liệu ba năm gấp 36 lần nhưng thời gian gấp khoảng 70 lần. Bước nạp Bronze giữ đều khoảng 2,6~s cho mỗi ngày dữ liệu ở cả mức một năm và ba năm. Phần tăng nằm ở \textbf{B0} (từ khoảng 2,5 lên 6,2~s mỗi ngày) và \textbf{B1} (từ khoảng 1,1 lên 5,2~s), dù lượng dữ liệu mỗi ngày gần như không đổi. Hai tác vụ này mở cả thư mục Bronze hoặc Silver rồi mới lọc theo ngày, nên nguyên nhân nhiều khả năng là chi phí liệt kê tệp tăng theo tổng lịch sử; phép đo chưa tách riêng yếu tố này. Khi vận hành, mỗi chu kỳ chỉ xử lý vài ngày gần nhất nên phần tăng thêm chỉ là vài giây cho mỗi ngày; nó chỉ đáng kể khi phải tính lại toàn bộ lịch sử. Hai lượt đo một tháng lệch nhau khoảng 10\%, nên các chênh lệch nhỏ hơn mức này không có ý nghĩa.
+\end{itemize}
+
 \section{Kiểm thử chịu lỗi toàn hệ thống (F1--F11)}
 
 Chuỗi 11 kịch bản kiểm thử chịu lỗi được thực thi tự động trên môi trường cô lập. Ở lượt chạy đầu tiên, 9/11 kịch bản đạt ngay nhưng hai kịch bản \textbf{F5} và \textbf{F6} phát hiện hai lỗi vận hành thực tế ở tầng API phục vụ:
@@ -138,7 +220,7 @@ Chuỗi 11 kịch bản kiểm thử chịu lỗi được thực thi tự độ
   \item \textbf{Lỗi treo yêu cầu khi Redis tắt (F6):} Trong lúc Redis ngưng hoạt động, API trạng thái mới nhất bị treo quá 45~s thay vì trả nhanh mã 503 do thiếu thời gian chờ socket và hàm kiểm tra sức khỏe bất đồng bộ gọi I/O đồng bộ làm nghẽn vòng lặp sự kiện. Sau khi đặt timeout 3~s và tách khỏi vòng lặp sự kiện, hệ thống trả lỗi 503 tức thì khi sự cố xảy ra và tự phục hồi sau \textbf{14,67~s} khi Redis hoạt động trở lại.
 \end{enumerate}
 
-Bảng~\ref{tab:ch6-fault-matrix} tổng hợp kết quả sau khi khắc phục: toàn bộ 8 kịch bản đường ống dữ liệu (\textbf{F1--F8}) và 3 kịch bản vòng điều khiển bơm (\textbf{F9--F11}) đều đạt trạng thái \textbf{PASS (11/11)}.
+Bảng~\ref{tab:ch6-fault-matrix} tổng hợp kết quả sau khi khắc phục: toàn bộ 8 kịch bản đường ống dữ liệu (\textbf{F1--F8}) và 3 kịch bản vòng điều khiển bơm (\textbf{F9--F11}) đều đạt trạng thái \textbf{PASS (11/11)}, tức không mất, không trùng bản ghi và tự phục hồi. Riêng về thời gian, ba kịch bản vượt mốc 60~s của Chương~1: khởi động lại Kafka (\textbf{F2}, 84,79~s), dừng Spark Bronze (\textbf{F4}, 63,06~s) và đứt downlink (\textbf{F11}, 76,20~s, tính cả thời gian chạy trọn kịch bản).
 
 {\small\setlength{\tabcolsep}{4pt}
 \begin{longtable}{C{1.3cm}L{3.7cm}L{3.5cm}R{1.7cm}C{1.2cm}L{3.4cm}}
@@ -198,40 +280,45 @@ Lượt chạy cho ba nhận xét chính:
 
 \subsection{B2 — Ma trận tương quan và phát hiện bất thường}
 \begin{itemize}[leftmargin=1.5em]
-  \item \textbf{Ma trận tương quan Pearson $10 \times 10$ (trên 696 giờ dữ liệu):} Hình~\ref{fig:b2-heatmap} cho thấy các hệ số tương quan phản ánh đúng quy luật vật lý của mô hình nhà kính: nhiệt độ và độ ẩm không khí nghịch biến chặt ($-0{,}999$), ánh sáng và $\text{CO}_2$ nghịch biến mạnh do quang hợp ($-0{,}988$), nhiệt độ đất theo sát nhiệt độ không khí ($+0{,}971$), còn hai biến thủy lực dùng chung có tương quan âm nhẹ ($-0{,}322$).
-  \item \textbf{Hiệu quả phát hiện bất thường:} Bảng~\ref{tab:ch6-b2-eval} đối chiếu các phương pháp phát hiện lỗi trên hai ngày dữ liệu thực chạy. Kết quả khẳng định phương pháp \code{zscore\_local} vượt trội rõ rệt so với \code{zscore\_level} khi loại bỏ được các báo động giả dọc theo dốc nhiệt độ/ánh sáng ban ngày (đạt \textbf{F1 = 98,35\%} trên ngày 08/12 và 96,36\% trên ngày 06/12, trong khi \code{zscore\_level} tụt xuống 60,61\% ở ngày có nhiều biến động). Luồng cảnh báo \textbf{Q4} bắt trọn 100\% lỗi vượt ngưỡng vật lý, còn gom cụm K-Means theo trung bình giờ không nhạy với các sự cố ngắn hạn bên trong giờ.
+  \item \textbf{Ma trận tương quan Pearson $10 \times 10$ (696 mẫu khu vực--giờ, trung bình 58 giờ cho mỗi khu vực trong 12 khu vực):} Các hệ số ở Hình~\ref{fig:b2-heatmap} khớp với công thức của bộ mô phỏng: độ ẩm không khí được tính từ nhiệt độ ($-0{,}999$), $\text{CO}_2$ được tính từ ánh sáng ($-0{,}988$), nhiệt độ đất bám theo nhiệt độ không khí ($+0{,}971$), còn mực nước bồn chung của nhà kính có tương quan âm nhẹ với lưu lượng tưới của khu vực ($-0{,}322$). Các giá trị gần $\pm 1$ vì vậy cho thấy đường ống tính đúng, không phải bằng chứng về quan hệ nhân quả hay về nhà kính thật.
+  \item \textbf{Hiệu quả phát hiện bất thường:} Bảng~\ref{tab:ch6-b2-eval} đối chiếu các phương pháp với nhãn của lỗi được chèn vào dữ liệu mô phỏng, trên hai ngày chạy trực tuyến và một lượt nạp bù 14 ngày (\code{bf-14d}, 20,1 triệu bản ghi). \code{zscore\_local} tốt hơn \code{zscore\_level} ở cả ba lần đo vì loại được báo động giả lúc bơm bật/tắt và lúc nhiệt độ, ánh sáng thay đổi nhanh (F1-score \textbf{98,35\%} so với 94,12\% ngày 08/12; \textbf{99,72\%} so với 72,43\% trên 14 ngày). Một phần dữ liệu ngày 06/12 đã được dùng khi thiết kế phương pháp, nên hai lần đo sau mới là đánh giá độc lập. Kết quả chỉ áp dụng cho gai đơn lẻ có biên độ cố định $5\delta_s$ (Chương~3), chưa nói lên khả năng phát hiện lỗi trôi chậm. Luồng cảnh báo \textbf{Q4} bắt trọn lỗi vượt ngưỡng vật lý, còn gom cụm K-Means theo trung bình giờ gần như không phát hiện được lỗi chỉ kéo dài 3--15 phút.
 \end{itemize}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.68\textwidth]{\figpath/fig_b2_corr_heatmap.pdf}
-\caption{Thực nghiệm \textbf{B2}: Ma trận tương quan Pearson $10 \times 10$ trên dữ liệu lịch sử đến ngày 08/12/2026.}
+\caption{Thực nghiệm \textbf{B2}: Ma trận tương quan Pearson $10 \times 10$ trên 696 mẫu khu vực--giờ của dữ liệu mô phỏng, đến ngày 08/12/2026.}
 \label{fig:b2-heatmap}
 \end{figure}
 
-\begin{table}[ht]
+\begin{table}[!htb]
 \centering
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{3.4cm}L{2.3cm}R{2.1cm}R{2.0cm}R{2.0cm}R{2.1cm}}
 \toprule
-\textbf{Bộ phát hiện / Luật} & \textbf{Ngày đánh giá} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{Phát hiện / Tổng} \\
+\textbf{Bộ phát hiện / Luật} & \textbf{Ngày đánh giá} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-score} & \textbf{Phát hiện / Tổng} \\
 \midrule
 \code{zscore\_local} (gai lỗi) & 2026-12-06 & 93,38\% & 99,53\% & 96,36\% & 423 / 425 \\
 \code{zscore\_level} (gai lỗi) & 2026-12-06 & 43,85\% & 98,12\% & 60,61\% & 417 / 425 \\
 \textbf{\code{zscore\_local} (gai lỗi)} & \textbf{2026-12-08} & \textbf{98,23\%} & \textbf{98,48\%} & \textbf{98,35\%} & \textbf{388 / 394} \\
 \code{zscore\_level} (gai lỗi) & 2026-12-08 & 89,29\% & 99,49\% & 94,12\% & 392 / 394 \\
+\textbf{\code{zscore\_local} (gai lỗi)} & \textbf{14 ngày, 17--30/11} & \textbf{99,69\%} & \textbf{99,75\%} & \textbf{99,72\%} & \textbf{18.229 / 18.274} \\
+\code{zscore\_level} (gai lỗi) & 14 ngày, 17--30/11 & 57,74\% & 97,13\% & 72,43\% & 17.749 / 18.274 \\
 \textbf{Q4} ngoài dải & 2026-12-06 / 08 & 100\% & 100\% & 100\% & 49/49 và 60/60 \\
 K-Means (theo giờ) & 2026-12-06 / 08 & — & 0,0\% & — & 0/7 và 0/10 \\
+K-Means (theo giờ) & 14 ngày, 17--30/11 & 13,95\% & 1,20\% & 2,20\% & 6 / 502 \\
 \bottomrule
 \end{tabular}
-\caption{Kết quả định lượng phát hiện bất thường \textbf{B2} và \textbf{Q4} đối chiếu với nhãn chuẩn.}
+\caption{Kết quả định lượng phát hiện bất thường \textbf{B2} và \textbf{Q4} đối chiếu với nhãn của lỗi được chèn. K-Means chấm theo khu vực--giờ có lỗi kéo dài.}
 \label{tab:ch6-b2-eval}
 \end{table}
 
 \subsection{B3 — Dự báo độ ẩm đất +30 phút trên tập 30 ngày}
-Tập dữ liệu mô phỏng cô lập 30 ngày tạo ra 102.168 mẫu đặc trưng 5 phút, được chia tuần tự gồm 19 ngày huấn luyện (65.160 mẫu), 5 ngày thẩm định (16.776 mẫu) và 6 ngày cuối kiểm thử (20.232 mẫu), có loại bỏ 504 mẫu ở mỗi ranh giới để tránh rò rỉ tương lai. Bảng~\ref{tab:ch6-b3-eval} và Hình~\ref{fig:b3-results} tách kết quả đánh giá theo hai chế độ vận hành: không tưới và có tưới.
+Tập dữ liệu mô phỏng cô lập 30 ngày tạo ra 102.168 mẫu đặc trưng 5 phút, được chia theo thời gian gồm 19 ngày huấn luyện (65.160 mẫu), 5 ngày thẩm định (16.776 mẫu) và 6 ngày cuối kiểm thử (20.232 mẫu); mỗi tập đã bỏ 504 mẫu sát hai đầu để không dùng chung dữ liệu với tập kề bên. Siêu tham số được chọn theo RMSE trên tập thẩm định, sau đó mô hình được huấn luyện lại trên cả phần huấn luyện lẫn thẩm định và chấm một lần trên tập kiểm thử.
 
-\begin{table}[ht]
+Bảng~\ref{tab:ch6-b3-eval} tách kết quả thành hai nhóm: \emph{có tưới} gồm các mẫu có bơm chạy trong vòng 30 phút trước hoặc sau thời điểm phát dự báo, phần còn lại là \emph{không tưới}. Cách chia này cần biết trước tương lai nên chỉ dùng khi đánh giá, không phải đặc trưng đầu vào. RMSE và MAE tính bằng điểm phần trăm độ ẩm đất; $R^2$ âm nghĩa là dự báo kém hơn việc luôn đoán giá trị trung bình của nhóm.
+
+\begin{table}[H]
 \centering\small\setlength{\tabcolsep}{3.5pt}
 \renewcommand{\arraystretch}{1.22}
 \begin{tabular}{L{3.5cm}C{3.5cm}C{3.6cm}C{3.7cm}}
@@ -241,23 +328,31 @@ Tập dữ liệu mô phỏng cô lập 30 ngày tạo ra 102.168 mẫu đặc t
 Đường cơ sở (\emph{persistence}) & 2,128 / 0,406 / 0,941 & \textbf{0,303} / 0,214 / 0,999 & 16,422 / 11,831 / -3,254 \\
 Hồi quy tuyến tính & 1,768 / 0,409 / 0,960 & 0,334 / 0,266 / 0,999 & 13,538 / 8,998 / -1,891 \\
 Random Forest (100, d=8) & 1,016 / 0,169 / 0,987 & 0,543 / 0,114 / 0,996 & 6,720 / \textbf{3,459} / 0,288 \\
-\textbf{GBT} (50 cây, d=4) & \textbf{0,992 / 0,168 / 0,987} & 0,499 / \textbf{0,111} / 0,997 & \textbf{6,703} / 3,556 / \textbf{0,291} \\
+GBT (50 cây, d=4) & \textbf{0,992 / 0,168 / 0,987} & 0,499 / \textbf{0,111} / 0,997 & \textbf{6,703} / 3,556 / \textbf{0,291} \\
 \bottomrule
 \end{tabular}
-\caption{Đánh giá mô hình dự báo độ ẩm đất \textbf{B3} tách riêng cửa sổ không tưới và có tưới.}
+\caption{Đánh giá mô hình dự báo độ ẩm đất \textbf{B3} tách riêng nhóm không tưới và có tưới; số in đậm là sai số thấp nhất của cột.}
 \label{tab:ch6-b3-eval}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.92\textwidth]{\figpath/fig_b3_forecast_zone.pdf}
 \vspace{0.4em}
 \includegraphics[width=0.96\textwidth]{\figpath/fig_b3_feature_importance.pdf}
-\caption{Thực nghiệm \textbf{B3}: Đường cong dự báo +30 phút quanh chu kỳ tưới (trên) và tầm quan trọng 16 đặc trưng (dưới).}
+\caption{Thực nghiệm \textbf{B3}: Đường cong dự báo +30 phút quanh chu kỳ tưới (trên) và tầm quan trọng 16 đặc trưng cùng RMSE theo nhóm (dưới).}
 \label{fig:b3-results}
 \end{figure}
 
-Bảng~\ref{tab:ch6-b3-eval} chỉ ra một nhận xét quan trọng: trong 98,35\% thời gian không tưới, độ ẩm đất biến thiên rất chậm ($\approx 0{,}2\text{--}0{,}3\%$ mỗi 30 phút) nên đường cơ sở giữ nguyên giá trị hiện tại đạt sẵn $R^2 = 0{,}999$; ngược lại, khi máy bơm hoạt động (1,65\% số mẫu), đường cơ sở sụp đổ hoàn toàn với $\text{RMSE} = 16{,}422$ ($R^2 = -3{,}254$). Nhờ khai thác tín hiệu tỷ lệ thời gian bơm bật gần nhất (đóng góp 13,14\% tầm quan trọng), nồng độ $\text{CO}_2$ (16,39\%) và các biến trễ, mô hình \textbf{Gradient Boosted Trees (GBT)} giảm tới \textbf{59,2\% RMSE} trong cửa sổ có tưới (xuống còn 6,703) và giảm \textbf{53,4\% RMSE} trên toàn tập kiểm thử (2,128 xuống 0,992). Lưu ý khoa học là phép đánh giá trên thực hiện trên dữ liệu mô phỏng tuân theo phương trình cân bằng vật lý tường minh, do đó cần thẩm định lại trên dữ liệu cảm biến đất thực địa trước khi áp dụng cho điều khiển tưới tự động.
+Từ Bảng~\ref{tab:ch6-b3-eval} và Hình~\ref{fig:b3-results} rút ra bốn nhận xét:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Hai mô hình cây vượt đường cơ sở và tương đương nhau:} So với đường cơ sở, Random Forest giảm \textbf{52,3\%} và GBT giảm \textbf{53,4\%} RMSE trên toàn tập kiểm thử. Trên tập thẩm định Random Forest nhỉnh hơn (RMSE 1,213 so với 1,266), trên tập kiểm thử GBT nhỉnh hơn (0,992 so với 1,016), nên kết quả chưa đủ để kết luận mô hình nào tốt hơn.
+  \item \textbf{Phần cải thiện tập trung quanh lúc tưới:} Nhóm có tưới chỉ chiếm 1,65\% số mẫu nhưng tạo ra 98\% tổng bình phương sai số của đường cơ sở. Ở nhóm này GBT giảm \textbf{59,2\%} RMSE (16,422 xuống 6,703), song sai số còn lớn ($R^2 = 0{,}291$). 333 mẫu này chỉ ứng với khoảng 20 lần tưới, nên con số còn dao động khi đổi tập kiểm thử.
+  \item \textbf{Khi không tưới, đường cơ sở vẫn có RMSE thấp hơn:} Độ ẩm đất đổi rất chậm nên giữ nguyên giá trị hiện tại đã cho RMSE 0,303, thấp hơn GBT (0,499). MAE của GBT lại chỉ bằng khoảng một nửa (0,111 so với 0,214): mô hình thường sát hơn, nhưng đôi lúc sai lớn vì đoán trước một lần tưới chưa xảy ra trong 30 phút.
+  \item \textbf{Mô hình học được luật tưới của bộ mô phỏng:} Bộ mô phỏng luôn bật bơm khi độ ẩm xuống dưới 30\% và tắt khi vượt 60\%. Vì vậy các điểm dự báo của GBT ở đầu đợt tưới trong Hình~\ref{fig:b3-results} đã tăng dù được phát ra khi bơm chưa bật: độ ẩm hiện tại và các biến trễ cho biết ngưỡng sắp bị chạm. Sau khi bơm chạy, tỷ lệ số đo có nước chảy (13,14\% tầm quan trọng) mới cho biết khu vực đang được tưới. $\text{CO}_2$ đứng đầu (16,39\%) vì trong bộ mô phỏng nó đi theo ánh sáng, tức gián tiếp cho biết tốc độ bốc thoát hơi, chứ không phải nguyên nhân làm độ ẩm đất thay đổi.
+\end{enumerate}
+
+Do đó kết quả trên chỉ cho thấy đường ống huấn luyện và đánh giá hoạt động đúng trên dữ liệu mô phỏng. Khi người vận hành tưới theo cách khác, luật 30\%/60\% không còn đúng và mô hình phải được huấn luyện, đánh giá lại trên dữ liệu cảm biến đất thực địa trước khi dùng cho điều khiển tưới.
 
 \clearpage
 \section{Đánh giá tài nguyên hệ thống và đối chiếu mục tiêu Chương 1}
@@ -270,7 +365,7 @@ Bảng~\ref{tab:ch6-b3-eval} chỉ ra một nhận xét quan trọng: trong 98,3
   \item \textbf{Điều chỉnh quỹ bộ nhớ sau đo đạc:} Trong 30 phút chạy chế độ mặc định với giới hạn cũ, ứng dụng xử lý luồng chạm 99,5\% trần 3~GiB (3.057,7~MiB trên 3.072~MiB) và ứng dụng ghi Bronze chạm 77,4\% trần 1,5~GiB (mức này lên tới 83,4\% ở bài \textbf{E1} 2.000~msg/s kéo dài 15 phút). Từ kết quả này, cấu hình hệ thống hiện hành (Bảng~\ref{tab:ch5-spark-params}) đã nâng giới hạn bộ nhớ lên \textbf{4~GiB} cho xử lý luồng và \textbf{2~GiB} cho ghi thô Bronze (Hình~\ref{fig:resources-demo}), tạo khoảng đệm an toàn trong tổng quỹ ngân sách dưới 12~GiB trên máy chủ 16~GiB RAM.
 \end{itemize}
 
-\begin{figure}[ht]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=0.98\textwidth]{\figpath/fig_resources_demo.pdf}
 \caption{Mức RAM đỉnh của từng dịch vụ (trái) và độ ổn định độ trễ cùng tồn đọng bằng 0 trong 30 phút (phải).}
@@ -288,11 +383,11 @@ Bảng~\ref{tab:ch6-b3-eval} chỉ ra một nhận xét quan trọng: trong 98,3
 \midrule
 Thông lượng tải bền vững & $\ge$ \textbf{5.000 msg/s} & Ổn định 15 phút ở \textbf{1.994,72 msg/s} (\textbf{E1}, $\approx 40\%$ mục tiêu); nghẽn tại bộ phát MQTT ở 2.973 msg/s. & \textbf{Chưa đạt} \\
 Độ trễ đầu-cuối (p95) & $\le 10\text{ s}$ (mặc định) & \textbf{7,08~s} ở bài đo chuẩn hóa \textbf{E2} (chu kỳ 5~s); ở tải cao 1.995 msg/s đạt 6,93~s. & \textbf{Đạt} \\
-Truy vấn API lịch sử (p95) & $< 50\text{ ms}$ (cửa sổ 1h) & \textbf{17,84~ms} ở lượt ấm (lần đầu lạnh 21,36~ms, nhanh hơn Spark SQL $\approx 13\times$, \textbf{E4}). & \textbf{Vượt mục tiêu} \\
+Truy vấn API lịch sử (p95) & $< 50\text{ ms}$ (cửa sổ 1h) & \textbf{17,84~ms} ở lượt ấm (lần đầu lạnh 21,36~ms, nhanh hơn Spark SQL $\approx 13\times$, \textbf{E4}), đo tuần tự trên cụm cục bộ. & \textbf{Vượt mục tiêu} \\
 Toàn vẹn dữ liệu & 0 thất thoát qua các tầng & Kafka = Bronze (\textbf{1.424.172}), Silver = Cassandra (\textbf{1.419.207}), 0 thất thoát (\textbf{E4}). & \textbf{Đạt} \\
-Phục hồi sự cố & $< 60\text{ s}$, không mất/lùi & Phục hồi sau dừng đột ngột \textbf{40,62~s} (\textbf{E5}); tổng \textbf{11/11 PASS} (\textbf{F1--F11}). & \textbf{Đạt} \\
+Phục hồi sự cố & $< 60\text{ s}$, không mất/lùi & 11/11 kịch bản không mất, không lùi bản ghi; dừng đột ngột Spark luồng phục hồi sau \textbf{40,62~s} (\textbf{E5}). 8/11 kịch bản dưới 60~s; \textbf{F2} 84,79~s, \textbf{F4} 63,06~s và \textbf{F11} 76,20~s vượt mốc. & \textbf{Đạt một phần} \\
 Tài nguyên trên 16 GiB RAM & Không tràn bộ nhớ (OOM) & Đỉnh tải mặc định \textbf{7,87~GiB}, không tràn bộ nhớ; riêng bài thử 5.000~msg/s chạm trần 3~GiB, đã nâng giới hạn xử lý luồng lên 4~GiB. & \textbf{Đạt} (tải mặc định) \\
-Chất lượng \textbf{B2} \& \textbf{B3} & \textbf{B2} F1 cao; \textbf{B3} vượt đường cơ sở & \textbf{B2} \code{zscore\_local} đạt F1 \textbf{98,35\%}; \textbf{B3} GBT giảm \textbf{53,4\%} RMSE tổng (\textbf{59,2\%} lúc tưới). & \textbf{Đạt} \\
+Chất lượng \textbf{B2} \& \textbf{B3} & \textbf{B2} F1-score cao; \textbf{B3} vượt đường cơ sở & \textbf{B2} \code{zscore\_local} đạt F1-score \textbf{98,35\%}; \textbf{B3} hai mô hình cây giảm \textbf{52--53\%} RMSE tổng, riêng lúc không tưới RMSE vẫn cao hơn đường cơ sở. & \textbf{Đạt} (trên dữ liệu mô phỏng) \\
 \bottomrule
 \end{tabular}
 \caption{Bảng đối chiếu tổng hợp kết quả thực nghiệm Chương~6 với các mục tiêu Chương~1.}

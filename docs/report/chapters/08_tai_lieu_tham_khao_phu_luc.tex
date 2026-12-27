@@ -1,6 +1,6 @@
 % Tài liệu tham khảo và Phụ lục A--F
 
-\begin{thebibliography}{9}
+\begin{thebibliography}{99}
 \addcontentsline{toc}{chapter}{Tài liệu tham khảo}
 
 \bibitem{marz2015}
@@ -19,7 +19,7 @@ M.~Armbrust, A.~Ghodsi, R.~Xin, and M.~Zaharia, ``Lakehouse: A New Generation of
 Apache Software Foundation, \emph{Apache Kafka 3.8 Documentation — KRaft Mode and Log Compaction}, 2024. [Online]. Available: \url{https://kafka.apache.org/documentation/}
 
 \bibitem{spark35}
-Apache Software Foundation, \emph{Apache Spark 3.5.7 Documentation — Structured Streaming and MLlib Guide}, 2024. [Online]. Available: \url{https://spark.apache.org/docs/3.5.7/}
+Apache Software Foundation, \emph{Apache Spark 3.5.7 Documentation — Structured Streaming and MLlib Guide}, 2025. [Online]. Available: \url{https://spark.apache.org/docs/3.5.7/}
 
 \bibitem{cassandra41}
 Apache Software Foundation, \emph{Apache Cassandra 4.1 Documentation — Data Modeling and TimeWindowCompactionStrategy}, 2024. [Online]. Available: \url{https://cassandra.apache.org/doc/4.1/}
@@ -35,6 +35,12 @@ S.~Madden, \emph{Intel Lab Data (Intel Berkeley Research Lab Sensor Dataset, 54 
 
 \bibitem{agc2019}
 S.~Hemming \emph{et al.}, \emph{Autonomous Greenhouse Challenge, Second Edition (2019)}, Wageningen University \& Research, 4TU.ResearchData, 2020. [Online]. Available: \url{https://doi.org/10.4121/uuid:88d22c60-21b3-4ea8-90db-20249a5be2a7}
+
+\bibitem{uscrn2013}
+H.~J.~Diamond \emph{et al.}, ``U.S. Climate Reference Network after One Decade of Operations: Status and Assessment,'' \emph{Bulletin of the American Meteorological Society}, vol.~94, no.~4, pp.~485--498, 2013. [Online]. Available: \url{https://doi.org/10.1175/BAMS-D-12-00170.1}
+
+\bibitem{michael2020}
+P.~R.~Michael, D.~E.~Johnston, and W.~Moreno, ``A conversion guide: solar irradiance and lux illuminance,'' \emph{Journal of Measurements in Engineering}, vol.~8, no.~4, pp.~153--166, 2020.
 
 \end{thebibliography}
 
@@ -144,10 +150,10 @@ CREATE TABLE IF NOT EXISTS iot.soil_moisture_forecast (
 \endhead
 \code{gh:\{gh\}:z:\{zone\}:latest:\{sensor\}} & \code{hash} & Spark \textbf{Q5} & Không TTL; kiểm tra mất tín hiệu; Lua tăng đơn điệu \\
 \code{gh:\{gh\}:water\_level:latest} & \code{hash} & Spark \textbf{Q5} & Không TTL; ngưỡng mất tín hiệu 30~s; Lua đơn điệu \\
-\code{gh:\{gh\}:active\_zones} & \code{set} & API / Spark \textbf{Q5} & Tập khu vực đang hoạt động của từng nhà kính \\
-\code{gh:\{gh\}:z:\{zone\}:actuator:pump:state} & \code{hash} & Cầu nối uplink & Trạng thái bơm gần nhất do thiết bị xác nhận \\
+\code{gh:\{gh\}:active\_zones} & \code{set} & Spark \textbf{Q5} & Tập khu vực đang hoạt động của từng nhà kính \\
+\code{gh:\{gh\}:z:\{zone\}:actuator:pump:state} & \code{hash} & Dịch vụ API (đọc từ Kafka) & Trạng thái bơm gần nhất do thiết bị xác nhận \\
 \code{gh:\{gh\}:z:\{zone\}:pump:control} & \code{hash} & Dịch vụ API & Khóa giữ quyền có hạn (\code{PEXPIREAT}), hủy khi lỗi/hết hạn \\
-\code{cmd:\{command\_id\}} & \code{hash} & Dịch vụ API & Lưu vết thực thi lệnh phục vụ chống lặp \\
+\code{cmd:\{command\_id\}} & \code{hash} & Dịch vụ API & TTL 1 ngày; lưu vết thực thi lệnh phục vụ chống lặp \\
 \code{pipeline:metrics:latest} & \code{hash} & Spark driver (10~s) & Không TTL; đánh dấu cũ nếu quá 30~s chưa cập nhật \\
 \bottomrule
 \caption{Bảng mẫu khóa Redis phục vụ truy vấn nóng và trạng thái đường ống.}
@@ -184,7 +190,8 @@ Bảng~\ref{tab:app-makefile} liệt kê các mục tiêu \code{make} chính ph�
 \code{make down} & Dừng các container an toàn nhưng giữ nguyên các volume dữ liệu. \\
 \code{make test-all} & Chạy bộ kiểm thử đơn vị và kiểm thử hợp đồng dữ liệu ngoại tuyến. \\
 \code{make smoke} & Kiểm thử khói đầu-cuối từ tầng thu nhận MQTT tới API phục vụ trên cụm cô lập. \\
-\code{make fault-matrix CASE=ALL} & Thực thi tự động các kịch bản kiểm thử chịu lỗi \textbf{F1--F10} (\code{fault-downlink} cho \textbf{F11}). \\
+\code{make fault-matrix CASE=ALL} & Thực thi tự động các kịch bản kiểm thử chịu lỗi \textbf{F1--F11}, hoặc riêng từng kịch bản (\code{CASE=F5}). \\
+\code{scripts/bench\_users.py}, \code{bench\_batch.py} & Đo nhiều người dùng đồng thời và cả hai nhánh (\textbf{E6, E7}); đo nhánh lô (\textbf{E8}) sau khi tải dữ liệu bằng \code{make uscrn-data}. \\
 \code{make bench EXPERIMENT=ALL} & Chạy bộ thực nghiệm đo hiệu năng \textbf{E1--E4} và xuất báo cáo số liệu. \\
 \code{make verify-bronze / verify-archive} & Đối chiếu số bản ghi và vị trí offset giữa Kafka và hồ dữ liệu HDFS Bronze. \\
 \code{make batch} / \code{make batch-status} & Kích hoạt một chu kỳ xử lý lô hoặc kiểm tra trạng thái khóa và lịch sử \textbf{B0--B3}. \\

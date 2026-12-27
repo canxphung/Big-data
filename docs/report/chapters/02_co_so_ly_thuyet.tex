@@ -45,10 +45,10 @@ Nhờ nhu cầu vừa cảnh báo trong vài giây vừa lưu trữ dài hạn �
 
 \section{Mô hình Hồ dữ liệu Medallion (Bronze / Silver / Gold)}
 
-Mô hình \textbf{Medallion Lakehouse} \cite{armbrust2021} tổ chức hồ dữ liệu thành ba lớp tinh chế tăng dần nhằm bảo toàn tính truy vết (\emph{lineage}) và cho phép tái xử lý an toàn khi thay đổi thuật toán:
+Mô hình \textbf{Medallion}, cách tổ chức thường gặp trên nền tảng Lakehouse \cite{armbrust2021}, chia hồ dữ liệu thành ba lớp tinh chế tăng dần nhằm bảo toàn tính truy vết (\emph{lineage}) và cho phép tái xử lý an toàn khi thay đổi thuật toán:
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{Tầng Bronze (Thô, bất biến):} Lưu nguyên vẹn toàn bộ bản tin từ hàng đợi kèm siêu dữ liệu thu nhận (nguồn phát, vị trí offset, thời điểm nhận). Mọi bản ghi hỏng định dạng hoặc sai ngưỡng vật lý đều được giữ lại kèm nhãn phân loại lỗi để phục vụ kiểm toán.
-  \item \textbf{Tầng Silver (Sạch và đã khử trùng):} Lọc bỏ bản ghi không hợp lệ, loại trùng lặp theo mã định danh duy nhất, ép kiểu dữ liệu chuẩn và sắp xếp cục bộ trước khi ghi thành các phân vùng theo ngày.
+  \item \textbf{Tầng Silver (Sạch và đã khử trùng):} Lọc bỏ bản ghi không hợp lệ, loại trùng lặp theo định danh duy nhất của bản tin, ép kiểu dữ liệu chuẩn và sắp xếp cục bộ trước khi ghi thành các phân vùng theo ngày.
   \item \textbf{Tầng Gold (Tổng hợp nghiệp vụ và đặc trưng):} Chứa các bảng dữ liệu tinh gọn phục vụ trực tiếp cho phân tích và học máy như trung bình theo giờ, ma trận tương quan, danh sách điểm bất thường và tập đặc trưng trượt theo thời gian.
 \end{enumerate}
 
